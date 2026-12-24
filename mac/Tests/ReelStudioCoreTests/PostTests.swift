@@ -1,0 +1,86 @@
+import Foundation
+import Testing
+@testable import ReelStudioCore
+
+private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+private func post(_ status: PostStatus, due: Date? = now, reel: UUID = UUID(), on platform: Platform = .instagram) -> Post {
+  Post(reelID: reel, platform: platform, status: status, scheduledAt: due, approvedAt: status == .scheduled ? now : nil)
+}
+
+private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: PostStatus }
+
+@Suite struct PostTests {
+  /// Every status with every event: only the shared table's moves are allowed.
+  @Test func followsTheSharedTableAndNothingElse() throws {
+    let data = try Data(contentsOf: repoRoot.appending(path: "shared/cases/post-status.json"))
+    let rules = try JSONDecoder().decode([Rule].self, from: data)
+    #expect(rules.count == 13)
+    for status in PostStatus.allCases {
+      for event in PostEvent.allCases {
+        let before = post(status)
+        var after = before
+        if let rule = rules.first(where: { $0.from == status && $0.event == event }) {
+          try after.apply(event, at: now)
+          #expect(after.status == rule.to, "\(status) + \(event)")
+        } else {
+          #expect(throws: TransitionError(from: status, event: event)) { try after.apply(event, at: now) }
+          #expect(after == before)
+        }
+      }
+    }
+  }
+
+  @Test func approvalNeedsATime() {
+    var draft = post(.awaitingApproval, due: nil)
+    #expect(throws: TransitionError(from: .awaitingApproval, event: .approve)) { try draft.apply(.approve, at: now) }
+    #expect(draft.approvedAt == nil)
+  }
+
+  @Test func approvalIsRecordedAndEditingRemovesIt() throws {
+    var item = post(.awaitingApproval)
+    try item.apply(.approve, at: now)
+    #expect(item.approvedAt == now)
+    try item.apply(.edit, at: now)
+    #expect(item.approvedAt == nil)
+    #expect(item.status == .awaitingApproval)
+  }
+
+  @Test func lateBoundary() {
+    let item = post(.scheduled)
+    #expect(!item.isTooLate(at: now.addingTimeInterval(120 * 60)))
+    #expect(item.isTooLate(at: now.addingTimeInterval(120 * 60 + 1)))
+    #expect(!post(.published).isTooLate(at: now.addingTimeInterval(1_000_000)))
+  }
+
+  @Test func aLatePostNeverStarts() {
+    var item = post(.scheduled)
+    #expect(throws: TransitionError(from: .scheduled, event: .start)) {
+      try item.apply(.start, at: now.addingTimeInterval(120 * 60 + 1))
+    }
+  }
+
+  @Test func latePostsAreMarkedAndSaved() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel()
+      try await store.save(reel)
+      let late = post(.scheduled, reel: reel.id, on: .instagram)
+      let soon = post(.scheduled, due: now.addingTimeInterval(200 * 60), reel: reel.id, on: .facebook)
+      try await store.save(late)
+      try await store.save(soon)
+      let missed = try await store.expireLatePosts(at: now.addingTimeInterval(121 * 60))
+      #expect(missed.map(\.id) == [late.id])
+      let saved = try await ReelStore(directory: directory).posts()
+      #expect(saved.first { $0.id == late.id }?.status == .missed)
+      #expect(saved.first { $0.id == soon.id } == soon)
+    }
+  }
+
+  @Test func aPostNeedsItsReel() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      await #expect(throws: DatabaseError.self) { try await store.save(post(.draft)) }
+    }
+  }
+}

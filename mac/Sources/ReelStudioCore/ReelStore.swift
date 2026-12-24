@@ -69,6 +69,44 @@ public actor ReelStore {
   public func delete(_ id: UUID) throws {
     try database.run("DELETE FROM reels WHERE id = ?", [.text(id.uuidString)])
   }
+
+  public func save(_ post: Post) throws {
+    try database.run(
+      """
+      INSERT INTO posts (id, reel_id, platform, status, scheduled_at, approved_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET status = excluded.status, scheduled_at = excluded.scheduled_at,
+        approved_at = excluded.approved_at
+      """,
+      [
+        .text(post.id.uuidString), .text(post.reelID.uuidString), .text(post.platform.rawValue),
+        .text(post.status.rawValue), SQLValue(post.scheduledAt.map(StoredDate.text)),
+        SQLValue(post.approvedAt.map(StoredDate.text)),
+      ])
+  }
+
+  public func posts() throws -> [Post] {
+    try database.query("SELECT id, reel_id, platform, status, scheduled_at, approved_at FROM posts ORDER BY id") { row in
+      guard let platform = Platform(rawValue: try row.requiredText(2)),
+        let status = PostStatus(rawValue: try row.requiredText(3))
+      else { throw DatabaseError.failed("Unknown platform or status") }
+      return Post(
+        id: try StoredID.uuid(row.requiredText(0)), reelID: try StoredID.uuid(row.requiredText(1)), platform: platform,
+        status: status, scheduledAt: try row.text(4).map(StoredDate.date), approvedAt: try row.text(5).map(StoredDate.date))
+    }
+  }
+
+  /// Marks scheduled posts whose time passed too long ago, so nothing goes out hours late. Returns them.
+  public func expireLatePosts(at now: Date) throws -> [Post] {
+    var missed: [Post] = []
+    try database.transaction {
+      for var post in try posts() where post.isTooLate(at: now) {
+        try post.apply(.expire, at: now)
+        try save(post)
+        missed.append(post)
+      }
+    }
+    return missed
+  }
 }
 
 enum StoredID {
