@@ -19,7 +19,7 @@ cd mac && swift test
 لو عايز تشوفه بعينات، من غير ما يلمس بياناتك:
 
 ```bash
-cd mac && REELSTUDIO_DEMO=1 swift run ReelStudio
+./mac/scripts/build-app.sh --demo && open "mac/build/Reel Studio Demo.app"
 ```
 
 | عايز تعرف | افتح |
@@ -30,4 +30,4 @@ cd mac && REELSTUDIO_DEMO=1 swift run ReelStudio
 | خطط التنفيذ | [docs/plans](docs/plans) |
 | الشاشات | [Figma](https://www.figma.com/design/QiILXXwgbnHDDXgwCEq82n) |
 
-كل الحقوق محفوظة. الكود خاص ومش مفتوح المصدر.
+كل الحقوق محفوظة. الكود ظاهر للقراية بس، ومش مفتوح المصدر: ممنوع نسخه أو استخدامه أو توزيعه من غير إذن.
