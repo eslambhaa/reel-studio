@@ -18,3 +18,9 @@ let fontsDirectory = URL(filePath: #filePath)
 @Test func missingFontFolderIsNotACrash() {
   Theme.registerFonts(in: URL(filePath: "/nonexistent-\(UUID())"))
 }
+
+@MainActor @Test func topBarLeavesRoomForTheWindowButtons() {
+  // An Arabic app on an English Mac has the window's buttons on the left, over the bar's far end.
+  #expect(TopBar.endInset(titlebar: .leftToRight) >= 70)
+  #expect(TopBar.endInset(titlebar: .rightToLeft) == 12)
+}
