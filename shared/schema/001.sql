@@ -1,0 +1,25 @@
+CREATE TABLE reels (
+  id TEXT PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL,
+  video_path TEXT NOT NULL,
+  cover_path TEXT,
+  caption TEXT NOT NULL,
+  reply_keyword TEXT,
+  reply_link TEXT,
+  followers_only INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE posts (
+  id TEXT PRIMARY KEY NOT NULL,
+  reel_id TEXT NOT NULL REFERENCES reels(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL,
+  status TEXT NOT NULL,
+  scheduled_at TEXT,
+  approved_at TEXT,
+  published_at TEXT,
+  external_id TEXT,
+  external_url TEXT,
+  last_error TEXT,
+  UNIQUE (reel_id, platform)
+) STRICT;

@@ -1,0 +1,37 @@
+import Foundation
+
+public enum Platform: String, CaseIterable, Codable, Sendable { case instagram, facebook }
+
+public struct Reel: Identifiable, Equatable, Sendable {
+  public let id: UUID
+  public var title: String
+  public var videoPath: String
+  public var coverPath: String?
+  public var caption: String
+  public var replyKeyword: String?
+  public var replyLink: URL?
+  public var followersOnly: Bool
+  public let createdAt: Date
+
+  public init(
+    id: UUID = UUID(), title: String, videoPath: String, coverPath: String? = nil, caption: String = "",
+    replyKeyword: String? = nil, replyLink: URL? = nil, followersOnly: Bool = true, createdAt: Date = .now
+  ) {
+    self.id = id
+    self.title = title
+    self.videoPath = videoPath
+    self.coverPath = coverPath
+    self.caption = caption
+    self.replyKeyword = replyKeyword
+    self.replyLink = replyLink
+    self.followersOnly = followersOnly
+    self.createdAt = createdAt.wholeMilliseconds
+  }
+}
+
+extension Date {
+  /// The database keeps milliseconds, so values are rounded before they are compared.
+  var wholeMilliseconds: Date {
+    Date(timeIntervalSince1970: (timeIntervalSince1970 * 1000).rounded() / 1000)
+  }
+}

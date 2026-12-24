@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+@testable import ReelStudioCore
+
+let repoRoot = URL(filePath: #filePath)
+  .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+func withTemporaryDirectory(_ body: (URL) async throws -> Void) async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: directory) }
+  try await body(directory)
+}
+
+func databaseFile(_ directory: URL) -> URL { directory.appending(path: "reelstudio.sqlite") }
+
+func sampleReel(title: String = "3 أخطاء في الإضاءة 💡 (Part 2)", createdAt: Date = .now) -> Reel {
+  Reel(
+    title: title, videoPath: "/Movies/فيديو.mp4", coverPath: nil, caption: "سطر\nتاني",
+    replyKeyword: "إضاءة", replyLink: URL(string: "https://example.com/file?a=1&b=2"), followersOnly: true,
+    createdAt: createdAt)
+}
+
+@Suite struct ReelStoreTests {
+  @Test func reelSurvivesReopen() async throws {
+    try await withTemporaryDirectory { directory in
+      let reel = sampleReel()
+      try await ReelStore(directory: directory).save(reel)
+      #expect(try await ReelStore(directory: directory).reels() == [reel])
+    }
+  }
+
+  @Test func newestReelComesFirst() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let old = sampleReel(title: "قديم", createdAt: Date(timeIntervalSince1970: 100))
+      let new = sampleReel(title: "جديد", createdAt: Date(timeIntervalSince1970: 200))
+      try await store.save(new)
+      try await store.save(old)
+      #expect(try await store.reels().map(\.title) == ["جديد", "قديم"])
+    }
+  }
+
+  @Test func damagedFileIsKept() async throws {
+    try await withTemporaryDirectory { directory in
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let garbage = Data((0..<4096).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
+      try garbage.write(to: databaseFile(directory))
+      #expect(throws: DatabaseError.damaged) { try ReelStore(directory: directory) }
+      #expect(try Data(contentsOf: databaseFile(directory)) == garbage)
+    }
+  }
+
+  @Test func newerFileIsRefused() async throws {
+    try await withTemporaryDirectory { directory in
+      _ = try ReelStore(directory: directory)
+      try Database(file: databaseFile(directory)).execute("PRAGMA user_version = 999")
+      #expect(throws: DatabaseError.newerVersion(999)) { try ReelStore(directory: directory) }
+    }
+  }
+
+  @Test func deletingReelDeletesItsPosts() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel()
+      try await store.save(reel)
+      let other = try Database(file: databaseFile(directory))
+      try other.execute(
+        "INSERT INTO posts (id, reel_id, platform, status) VALUES ('p', '\(reel.id.uuidString)', 'instagram', 'draft')")
+      try await store.delete(reel.id)
+      #expect(try await store.reels().isEmpty)
+      #expect(try other.query("SELECT id FROM posts") { $0.text(0) }.isEmpty)
+    }
+  }
+
+  @Test func savingAgainUpdatesTheReelAndKeepsItsPosts() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      var reel = sampleReel()
+      try await store.save(reel)
+      let other = try Database(file: databaseFile(directory))
+      try other.execute(
+        "INSERT INTO posts (id, reel_id, platform, status) VALUES ('p', '\(reel.id.uuidString)', 'instagram', 'draft')")
+      reel.title = "عنوان جديد"
+      try await store.save(reel)
+      #expect(try await store.reels() == [reel])
+      #expect(try other.query("SELECT id FROM posts") { $0.text(0) } == ["p"])
+    }
+  }
+
+  @Test func quotesAreStoredAsText() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      try await store.save(sampleReel(title: "'); DROP TABLE reels;--"))
+      #expect(try await store.reels().first?.title == "'); DROP TABLE reels;--")
+    }
+  }
+
+  @Test func onlyTheOwnerCanReadTheFile() async throws {
+    try await withTemporaryDirectory { directory in
+      _ = try ReelStore(directory: directory)
+      let mode = try FileManager.default.attributesOfItem(atPath: databaseFile(directory).path)[.posixPermissions]
+      #expect(mode as? Int == 0o600)
+    }
+  }
+
+  @Test func schemaMatchesTheSharedFile() throws {
+    let shared = try String(contentsOf: repoRoot.appending(path: "shared/schema/001.sql"), encoding: .utf8)
+    #expect(Schema.migrations.first == shared)
+  }
+}
