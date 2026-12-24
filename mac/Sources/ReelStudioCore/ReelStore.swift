@@ -11,10 +11,17 @@ public actor ReelStore {
       try files.createDirectory(
         at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     } catch { throw DatabaseError.failed(error.localizedDescription) }
-    if !files.fileExists(atPath: file.path) {
-      guard files.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-        throw DatabaseError.failed("Cannot create \(file.lastPathComponent)")
-      }
+    func size(_ path: String) -> Int { (try? files.attributesOfItem(atPath: path)[.size] as? Int) ?? 0 }
+    // SQLite would start an empty file here and throw the leftovers away.
+    if size(file.path) == 0, ["-wal", "-journal"].contains(where: { size(file.path + $0) > 0 }) {
+      throw DatabaseError.damaged
+    }
+    // O_EXCL: never replaces a file another copy of the app has just made.
+    let descriptor = Darwin.open(file.path, O_CREAT | O_EXCL | O_RDWR, 0o600)
+    if descriptor >= 0 {
+      close(descriptor)
+    } else if errno != EEXIST {
+      throw DatabaseError.failed("Cannot create \(file.lastPathComponent)")
     }
     database = try Database(file: file)
     try Self.upgrade(database)
@@ -23,7 +30,9 @@ public actor ReelStore {
   private static func upgrade(_ database: Database) throws {
     func version() throws -> Int { Int(try database.query("PRAGMA user_version") { $0.integer(0) }.first ?? 0) }
     guard try version() <= Schema.migrations.count else { throw DatabaseError.newerVersion(try version()) }
-    try database.execute("PRAGMA journal_mode = WAL")
+    guard try version() >= 0 else { throw DatabaseError.damaged }
+    // Not WAL: that leaves recent work in a second file, which is lost when only the main one is kept.
+    try database.execute("PRAGMA journal_mode = DELETE")
     try database.transaction {
       // Read again inside the transaction: another window may have upgraded the file.
       for (index, sql) in Schema.migrations.enumerated().dropFirst(try version()) {
@@ -33,7 +42,20 @@ public actor ReelStore {
     }
   }
 
+  /// Changing a reel cancels the approval of its scheduled posts: only what was approved may go out.
   public func save(_ reel: Reel) throws {
+    try database.transaction {
+      let changed = try reels().first { $0.id == reel.id } != reel
+      try write(reel)
+      guard changed else { return }
+      for var post in try posts() where post.reelID == reel.id && post.status == .scheduled {
+        try post.apply(.edit, at: .now)
+        try save(post)
+      }
+    }
+  }
+
+  private func write(_ reel: Reel) throws {
     // An update, not a replace: replacing the row would delete the reel's posts.
     try database.run(
       """
@@ -50,19 +72,29 @@ public actor ReelStore {
       ])
   }
 
+  /// What can be read. `unreadable` counts rows that were skipped; they stay in the file untouched.
+  public func library() throws -> (reels: [Reel], posts: [Post], unreadable: Int) {
+    let (reels, posts) = (try storedReels(), try storedPosts())
+    let (goodReels, goodPosts) = (reels.compactMap(\.self), posts.compactMap(\.self))
+    return (goodReels, goodPosts, reels.count + posts.count - goodReels.count - goodPosts.count)
+  }
+
   /// Newest first.
-  public func reels() throws -> [Reel] {
+  public func reels() throws -> [Reel] { try storedReels().compactMap(\.self) }
+  public func posts() throws -> [Post] { try storedPosts().compactMap(\.self) }
+
+  private func storedReels() throws -> [Reel?] {
     try database.query(
       """
       SELECT id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at
       FROM reels ORDER BY created_at DESC, id
       """
     ) { row in
-      Reel(
-        id: try StoredID.uuid(row.requiredText(0)), title: try row.requiredText(1), videoPath: try row.requiredText(2),
-        coverPath: row.text(3), caption: try row.requiredText(4), replyKeyword: row.text(5),
+      try? Reel(
+        id: StoredID.uuid(row.requiredText(0)), title: row.requiredText(1), videoPath: row.requiredText(2),
+        coverPath: row.text(3), caption: row.requiredText(4), replyKeyword: row.text(5),
         replyLink: row.text(6).flatMap(URL.init(string:)), followersOnly: row.integer(7) != 0,
-        createdAt: try StoredDate.date(row.requiredText(8)))
+        createdAt: StoredDate.date(row.requiredText(8)))
     }
   }
 
@@ -85,16 +117,15 @@ public actor ReelStore {
       ])
   }
 
-  public func posts() throws -> [Post] {
+  private func storedPosts() throws -> [Post?] {
     try database.query("SELECT id, reel_id, platform, status, scheduled_at, approved_at FROM posts ORDER BY id") {
       row in
-      guard let platform = Platform(rawValue: try row.requiredText(2)),
-        let status = PostStatus(rawValue: try row.requiredText(3))
-      else { throw DatabaseError.failed("Unknown platform or status") }
-      return Post(
-        id: try StoredID.uuid(row.requiredText(0)), reelID: try StoredID.uuid(row.requiredText(1)), platform: platform,
-        status: status, scheduledAt: try row.text(4).map(StoredDate.date),
-        approvedAt: try row.text(5).map(StoredDate.date))
+      guard let platform = row.text(2).flatMap(Platform.init(rawValue:)),
+        let status = row.text(3).flatMap(PostStatus.init(rawValue:))
+      else { return nil }
+      return try? Post(
+        id: StoredID.uuid(row.requiredText(0)), reelID: StoredID.uuid(row.requiredText(1)), platform: platform,
+        status: status, scheduledAt: row.text(4).map(StoredDate.date), approvedAt: row.text(5).map(StoredDate.date))
     }
   }
 

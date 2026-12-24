@@ -59,6 +59,60 @@ func sampleReel(title: String = "3 أخطاء في الإضاءة 💡 (Part 2)"
     }
   }
 
+  /// The advice for a broken Mac is "copy the file", so the file alone must hold everything.
+  @Test func theMainFileAloneHoldsTheReels() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel()
+      try await store.save(reel)
+      try await withTemporaryDirectory { copy in
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: databaseFile(directory), to: databaseFile(copy))
+        #expect(try await ReelStore(directory: copy).reels() == [reel])
+      }
+      #expect(try await store.reels().count == 1)  // still open while it was copied
+    }
+  }
+
+  @Test(arguments: ["-wal", "-journal"]) func aLostMainFileIsNotReplacedByAnEmptyOne(leftover: String) async throws {
+    try await withTemporaryDirectory { directory in
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let side = URL(filePath: databaseFile(directory).path + leftover)
+      try Data("unsaved work".utf8).write(to: side)
+      #expect(throws: DatabaseError.damaged) { try ReelStore(directory: directory) }
+      #expect(try Data(contentsOf: side) == Data("unsaved work".utf8))
+      #expect(!FileManager.default.fileExists(atPath: databaseFile(directory).path))
+    }
+  }
+
+  @Test func impossibleVersionIsDamageNotACrash() async throws {
+    try await withTemporaryDirectory { directory in
+      _ = try ReelStore(directory: directory)
+      try Database(file: databaseFile(directory)).execute("PRAGMA user_version = -1")
+      #expect(throws: DatabaseError.damaged) { try ReelStore(directory: directory) }
+    }
+  }
+
+  @Test func oneUnreadableRowDoesNotHideTheRest() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel()
+      try await store.save(reel)
+      let good = Post(reelID: reel.id, platform: .instagram)
+      try await store.save(good)
+      let other = try Database(file: databaseFile(directory))
+      try other.execute(
+        "INSERT INTO posts (id, reel_id, platform, status) VALUES ('\(UUID())', '\(reel.id.uuidString)', 'tiktok', 'draft')"
+      )
+      _ = try await store.expireLatePosts(at: .now)
+      let library = try await store.library()
+      #expect(library.reels == [reel])
+      #expect(library.posts == [good])
+      #expect(library.unreadable == 1)
+      #expect(try other.query("SELECT id FROM posts") { $0.text(0) }.count == 2)
+    }
+  }
+
   @Test func deletingReelDeletesItsPosts() async throws {
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)

@@ -18,9 +18,13 @@ struct ReelStudioApp: App {
               let store = try? Self.openStore()
             {
               try? await Demo.fill(store)
-              await model.load()
             }
           #endif
+          // Every minute, and right after the Mac wakes: this clock keeps counting during sleep.
+          while !Task.isCancelled {
+            await model.load()
+            try? await Task.sleep(for: .seconds(60), clock: .continuous)
+          }
         }
     }
     .windowStyle(.hiddenTitleBar)

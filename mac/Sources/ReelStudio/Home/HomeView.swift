@@ -4,6 +4,7 @@ import SwiftUI
 struct HomeView: View {
   let reels: [Reel]
   let posts: [Post]
+  let now: Date
 
   var body: some View {
     if reels.isEmpty {
@@ -19,8 +20,8 @@ struct HomeView: View {
             Tile("ريلز منشورة", summary.publishedReels)
           }
           HStack(alignment: .top, spacing: 16) {
-            PostList("محتاجك", summary.needsYou, empty: "مفيش حاجة مستنياك.")
-            PostList("جاي", summary.upcoming, empty: "مفيش ريلز مجدولة.")
+            PostList("محتاجك", summary.needsYou, now: now, empty: "مفيش حاجة مستنياك.")
+            PostList("جاي", summary.upcoming, now: now, empty: "مفيش ريلز مجدولة.")
           }
         }
         .padding(EdgeInsets(top: 24, leading: 32, bottom: 24, trailing: 32))
@@ -67,10 +68,11 @@ private struct Tile: View {
 private struct PostList: View {
   let title: String
   let items: [HomeSummary.Item]
+  let now: Date
   let empty: String
 
-  init(_ title: String, _ items: [HomeSummary.Item], empty: String) {
-    (self.title, self.items, self.empty) = (title, items, empty)
+  init(_ title: String, _ items: [HomeSummary.Item], now: Date, empty: String) {
+    (self.title, self.items, self.now, self.empty) = (title, items, now, empty)
   }
 
   var body: some View {
@@ -85,7 +87,8 @@ private struct PostList: View {
           VStack(alignment: .leading, spacing: 0) {
             Text(item.reel.title).font(.plex(13.5, .medium)).foregroundStyle(Color(.fg)).lineLimit(1).help(
               item.reel.title)
-            Text(detail(item.post)).font(.plex(12)).foregroundStyle(Color(.muted)).lineLimit(1)
+            Text(detail(item.post)).font(.plex(12)).foregroundStyle(Color(.muted))
+              .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 0)
           item.post.status.badge
@@ -100,6 +103,7 @@ private struct PostList: View {
   }
 
   private func detail(_ post: Post) -> String {
-    [post.platform.title, post.scheduledAt.map { ArabicDate.text($0) }].compactMap(\.self).joined(separator: "، ")
+    [post.platform.title, post.scheduledAt.map { ArabicDate.text($0, now: now) }].compactMap(\.self).joined(
+      separator: "، ")
   }
 }

@@ -80,6 +80,33 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
     }
   }
 
+  @Test func changingAnApprovedReelCancelsItsApproval() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      var reel = sampleReel()
+      try await store.save(reel)
+      try await store.save(post(.scheduled, reel: reel.id))
+      try await store.save(reel)  // nothing changed
+      #expect(try await store.posts().map(\.status) == [.scheduled])
+      reel.caption = "كلام جديد"
+      try await store.save(reel)
+      let saved = try #require(try await store.posts().first)
+      #expect(saved.status == .awaitingApproval && saved.approvedAt == nil)
+    }
+  }
+
+  @Test func aNewTimeNeedsANewApproval() throws {
+    var item = post(.scheduled)
+    try item.reschedule(to: now.addingTimeInterval(60), at: now)
+    #expect(item.status == .awaitingApproval && item.approvedAt == nil)
+    #expect(item.scheduledAt == now.addingTimeInterval(60))
+    var draft = post(.draft, due: nil)
+    try draft.reschedule(to: now, at: now)
+    #expect(draft.status == .draft && draft.scheduledAt == now)
+    var live = post(.published)
+    #expect(throws: TransitionError(from: .published, event: .edit)) { try live.reschedule(to: now, at: now) }
+  }
+
   @Test func aPostNeedsItsReel() async throws {
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)

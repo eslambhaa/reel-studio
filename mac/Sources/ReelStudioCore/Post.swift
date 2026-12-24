@@ -24,7 +24,7 @@ public struct Post: Identifiable, Equatable, Sendable {
   public let platform: Platform
   public private(set) var status: PostStatus
   public private(set) var approvedAt: Date?
-  public var scheduledAt: Date?
+  public private(set) var scheduledAt: Date?
 
   public init(reelID: UUID, platform: Platform, scheduledAt: Date? = nil) {
     self.init(reelID: reelID, platform: platform, status: .draft, scheduledAt: scheduledAt, approvedAt: nil)
@@ -61,6 +61,12 @@ public struct Post: Identifiable, Equatable, Sendable {
     case (.publishing, .loseTrack): status = .unknown
     default: throw refused
     }
+  }
+
+  /// A new time is an edit, so an approved post needs approving again.
+  public mutating func reschedule(to date: Date, at now: Date) throws(TransitionError) {
+    if status != .draft { try apply(.edit, at: now) }
+    scheduledAt = date
   }
 
   public func isTooLate(at now: Date) -> Bool {

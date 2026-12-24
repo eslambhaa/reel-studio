@@ -13,26 +13,30 @@ struct TopBar: View {
   var body: some View {
     HStack {
       Spacer()
-      Button {
-        appearance = scheme == .dark ? .light : .dark
+      Menu {
+        Picker("المظهر", selection: $appearance) {
+          ForEach(Appearance.allCases, id: \.self) { Text($0.title) }
+        }
+        .pickerStyle(.inline)
       } label: {
-        Image(systemName: scheme == .dark ? "sun.max" : "moon")
-          .foregroundStyle(Color(.fg2))
+        Image(systemName: scheme == .dark ? "moon" : "sun.max")
           .frame(width: 36, height: 36)
           .contentShape(.rect)
-          .card(.strong, radius: 10)
       }
+      .menuStyle(.button)
       .buttonStyle(.plain)
-      .help(label)
-      .accessibilityLabel(label)
+      .menuIndicator(.hidden)
+      .foregroundStyle(Color(.fg2))
+      .frame(width: 36, height: 36)
+      .card(.strong, radius: 10)
+      .help("المظهر")
+      .accessibilityLabel("المظهر")
     }
     .padding(.leading, 12)
     .padding(.trailing, Self.endInset(titlebar: titlebar))
     .frame(height: 56)
     .background(TitlebarReader { titlebar = $0 })
   }
-
-  private var label: String { scheme == .dark ? "المظهر الفاتح" : "المظهر الداكن" }
 }
 
 private struct TitlebarReader: NSViewRepresentable {
