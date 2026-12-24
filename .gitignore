@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+build/
+DerivedData/
+xcuserdata/
+.swiftpm/
+node_modules/
+.env*
+!.env.example
+.dev.vars*
+*.sqlite*
+*.p12
+*.mobileprovision
+.superpowers/
