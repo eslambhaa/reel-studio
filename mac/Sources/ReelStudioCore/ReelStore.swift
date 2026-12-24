@@ -8,7 +8,8 @@ public actor ReelStore {
     let files = FileManager.default
     let file = directory.appending(path: "reelstudio.sqlite")
     do {
-      try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try files.createDirectory(
+        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     } catch { throw DatabaseError.failed(error.localizedDescription) }
     if !files.fileExists(atPath: file.path) {
       guard files.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
@@ -85,13 +86,15 @@ public actor ReelStore {
   }
 
   public func posts() throws -> [Post] {
-    try database.query("SELECT id, reel_id, platform, status, scheduled_at, approved_at FROM posts ORDER BY id") { row in
+    try database.query("SELECT id, reel_id, platform, status, scheduled_at, approved_at FROM posts ORDER BY id") {
+      row in
       guard let platform = Platform(rawValue: try row.requiredText(2)),
         let status = PostStatus(rawValue: try row.requiredText(3))
       else { throw DatabaseError.failed("Unknown platform or status") }
       return Post(
         id: try StoredID.uuid(row.requiredText(0)), reelID: try StoredID.uuid(row.requiredText(1)), platform: platform,
-        status: status, scheduledAt: try row.text(4).map(StoredDate.date), approvedAt: try row.text(5).map(StoredDate.date))
+        status: status, scheduledAt: try row.text(4).map(StoredDate.date),
+        approvedAt: try row.text(5).map(StoredDate.date))
     }
   }
 

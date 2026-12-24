@@ -1,10 +1,13 @@
 import Foundation
 import Testing
+
 @testable import ReelStudioCore
 
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-private func post(_ status: PostStatus, due: Date? = now, reel: UUID = UUID(), on platform: Platform = .instagram) -> Post {
+private func post(_ status: PostStatus, due: Date? = now, reel: UUID = UUID(), on platform: Platform = .instagram)
+  -> Post
+{
   Post(reelID: reel, platform: platform, status: status, scheduledAt: due, approvedAt: status == .scheduled ? now : nil)
 }
 

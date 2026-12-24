@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+
 @testable import ReelStudio
 
 let fontsDirectory = URL(filePath: #filePath)

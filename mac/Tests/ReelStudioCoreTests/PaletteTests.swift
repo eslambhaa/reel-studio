@@ -1,4 +1,5 @@
 import Testing
+
 @testable import ReelStudioCore
 
 @Test(arguments: [false, true]) func textIsReadable(dark: Bool) {
@@ -15,7 +16,8 @@ import Testing
 }
 
 @Test func contrastMatchesKnownExtremes() {
-  let black = RGBA(r: 0, g: 0, b: 0, a: 1), white = RGBA(r: 1, g: 1, b: 1, a: 1)
+  let black = RGBA(r: 0, g: 0, b: 0, a: 1)
+  let white = RGBA(r: 1, g: 1, b: 1, a: 1)
   #expect(abs(contrast(black, on: white) - 21) < 0.001)
   #expect(contrast(white, on: white) == 1)
 }

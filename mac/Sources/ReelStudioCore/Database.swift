@@ -8,7 +8,9 @@ public enum DatabaseError: Error, Equatable {
 }
 
 enum SQLValue {
-  case text(String), integer(Int64), null
+  case text(String)
+  case integer(Int64)
+  case null
 
   init(_ text: String?) { self = text.map(SQLValue.text) ?? .null }
 }
