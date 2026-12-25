@@ -95,17 +95,26 @@
     }
 
     /// Only on GitHub: noise like this crashed a whole Mac twice, when its video chip encoded it.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"))
-    func busyVideoStaysUnderTheLimit() async throws {
+    /// The small limit leaves as few bits for each second as a 15-minute reel gets.
+    @Test(
+      .enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"),
+      arguments: [(16, 7_875_000.0), (16, 1_670_000), (128, 1_670_000)])
+    func busyVideoIsNeverTooLarge(noise: Int, largest: Double) async throws {
       try await withTemporaryDirectory { directory in
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let (source, output) = (directory.appending(path: "in.mp4"), directory.appending(path: "out.mp4"))
-        try await SampleVideo.make(at: source, seconds: 12, width: 540, height: 960, noise: true)
-        let start = Date.now
-        try await VideoConverter.convert(source, to: output)
-        let size = try #require(try output.resourceValues(forKeys: [.fileSizeKey]).fileSize)
-        print("12 busy seconds: \(size) bytes in \(Date.now.timeIntervalSince(start)) s")
-        #expect(size < 15_750_000)  // 12 seconds at 10 Mbit/s, and 5% more
+        try await SampleVideo.make(at: source, seconds: 6, width: 540, height: 960, noise: noise)
+        let result = await Task { try await VideoConverter.convert(source, to: output, largest: largest) }.result
+        let size = (try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        print("busy seconds: noise \(noise), limit \(Int(largest)), \(size) bytes")
+        if noise == 128 {
+          // Nothing can make this small enough: it is refused, not sent too large.
+          #expect(throws: MediaError.failed) { try result.get() }
+          #expect(try names(in: directory) == ["in.mp4"])
+        } else {
+          try result.get()
+          #expect(size > 0 && Double(size) <= largest)
+        }
       }
     }
 

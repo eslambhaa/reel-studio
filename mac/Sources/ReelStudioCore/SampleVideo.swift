@@ -5,7 +5,7 @@
   public enum SampleVideo {
     public static func make(
       at file: URL, seconds: Double, width: Int, height: Int, rotated: Bool = false, red: Double = 0.2,
-      green: Double = 0.4, blue: Double = 0.6, sound: Bool = false, noise: Bool = false, half: Bool = false
+      green: Double = 0.4, blue: Double = 0.6, sound: Bool = false, noise: Int = 0, half: Bool = false
     ) async throws {
       nonisolated(unsafe) let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
       try await VideoConverter.away {
@@ -19,13 +19,13 @@
 
     private static func write(
       with writer: AVAssetWriter, seconds: Double, width: Int, height: Int, rotated: Bool, red: Double, green: Double,
-      blue: Double, sound: Bool, noise: Bool, half: Bool
+      blue: Double, sound: Bool, noise: Int, half: Bool
     ) throws {
       var settings: [String: Any] = [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
         AVVideoEncoderSpecificationKey: VideoConverter.withoutTheChip,
       ]
-      if noise { settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: 60_000_000] }
+      if noise > 0 { settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: 60_000_000] }
       let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
       // How phones store vertical video: a wide picture and a quarter turn.
       if rotated { input.transform = CGAffineTransform(rotationAngle: .pi / 2) }
@@ -47,10 +47,11 @@
       for y in 0..<height { for x in 0..<width * 4 { bytes[y * row + x] = half && x >= width * 2 ? 0 : pixel[x % 4] } }
       CVPixelBufferUnlockBaseAddress(buffer, [])
       // The first frame, and one just before the end, are enough to fill the time. Noise is new in every frame.
-      for time in noise ? (0..<Int(seconds * 30)).map({ Double($0) / 30 }) : [0, max(seconds - 0.1, 0.1)] {
-        if noise {
+      for time in noise > 0 ? (0..<Int(seconds * 30)).map({ Double($0) / 30 }) : [0, max(seconds - 0.1, 0.1)] {
+        if noise > 0 {
           CVPixelBufferLockBaseAddress(buffer, [])
           arc4random_buf(CVPixelBufferGetBaseAddress(buffer)!, row * height)
+          for i in 0..<row * height { bytes[i] = UInt8(clamping: 128 + (Int(bytes[i]) - 128) * noise / 128) }
           CVPixelBufferUnlockBaseAddress(buffer, [])
         }
         while !input.isReadyForMoreMediaData {

@@ -12,14 +12,20 @@ public enum VideoConverter {
   ]
   private static let soundRate = 128_000
   /// Meta's limit is 300 MB.
-  private static let largest = 250_000_000.0
+  static let largest = 250_000_000.0
 
   /// 5% is left for the file's own index.
-  static func videoBitRate(seconds: Double) -> Int { min(10_000_000, Int(largest * 8 * 0.95 / seconds) - soundRate) }
+  static func videoBitRate(seconds: Double, largest: Double = largest) -> Int {
+    min(10_000_000, Int(largest * 8 * 0.95 / seconds) - soundRate)
+  }
 
   /// `output` appears only when it is complete. The original is never touched.
   public static func convert(
     _ file: URL, to output: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }
+  ) async throws { try await convert(file, to: output, largest: largest, progress: progress) }
+
+  static func convert(
+    _ file: URL, to output: URL, largest: Double, progress: @escaping @Sendable (Double) -> Void = { _ in }
   ) async throws {
     do { _ = try await MediaStore.info(of: file) } catch {
       if Task.isCancelled { throw CancellationError() }
@@ -31,7 +37,7 @@ public enum VideoConverter {
     defer { try? FileManager.default.removeItem(at: folder) }
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      try await write(AVURLAsset(url: file), to: part, progress: progress)
+      try await write(AVURLAsset(url: file), to: part, largest: largest, progress: progress)
       let bytes = try part.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
       guard Double(bytes) <= largest else { throw MediaError.failed }
       try Task.checkCancellation()
@@ -49,9 +55,9 @@ public enum VideoConverter {
     return error.underlyingErrors.contains(where: isFullDisk)
   }
 
-  private static func write(_ asset: AVAsset, to file: URL, progress: @escaping @Sendable (Double) -> Void)
-    async throws
-  {
+  private static func write(
+    _ asset: AVAsset, to file: URL, largest: Double, progress: @escaping @Sendable (Double) -> Void
+  ) async throws {
     guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw MediaError.notAVideo }
     // All that would be heard, together: a screen recording keeps the voice apart. Phones add the same sound again in
     // another format, and turn that one off.
@@ -71,7 +77,7 @@ public enum VideoConverter {
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
       ])
     frames.videoComposition = try await fitting(video, duration: duration)
-    let rate = videoBitRate(seconds: duration.seconds)
+    let rate = videoBitRate(seconds: duration.seconds, largest: largest)
     let picture = AVAssetWriterInput(
       mediaType: .video,
       outputSettings: [
