@@ -23,13 +23,6 @@ jobs:
           persist-credentials: false
       - run: swift --version
       - run: swift build --build-tests
-      - name: swift test, and what it was doing if it hangs
-        run: |
-          swift test --skip-build & test=$!
-          for i in $(seq 90); do kill -0 $test 2>/dev/null || break; sleep 2; done
-          if kill -0 $test 2>/dev/null; then
-            for p in $(pgrep -f swiftpm-testing); do sample $p 1 -file /tmp/sample-$p.txt >/dev/null || true; head -c 60000 /tmp/sample-$p.txt; done
-            pkill -f swiftpm-testing; exit 1
-          fi
-          wait $test
+      - run: swift test --skip-build
+        timeout-minutes: 3  # they take seconds: longer is a hang
       - run: ./scripts/build-app.sh

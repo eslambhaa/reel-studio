@@ -14,7 +14,7 @@
 
     /// A saved, complete reel with a real video, open in the editor.
     func with(
-      wide: Bool = false, approved: Bool = false, _ body: (ReelEditor, Library) async throws -> Void
+      wide: Bool = false, approved: Bool = false, _ body: @MainActor (ReelEditor, Library) async throws -> Void
     ) async throws {
       defer { try? FileManager.default.removeItem(at: directory) }
       let library = try Library(directory: directory.appending(path: "data"))
@@ -105,11 +105,11 @@
     /// What is approved is what was on screen when the button was pressed.
     @Test func typingDuringTheApprovalChangesNothing() async throws {
       try await with { editor, library in
-        let approval = Task { await editor.approve(at: now) }
-        while !editor.isWorking { await Task.yield() }
-        editor.draft.reel.caption = "حرف متأخر"
-        editor.linkText = "example.com/late"
-        await approval.value
+        await during({ editor.isWorking }, of: { await editor.approve(at: now) }) {
+          editor.draft.reel.caption = "حرف متأخر"
+          editor.linkText = "example.com/late"
+          #expect(editor.draft == editor.entry.draft)  // refused at once, not later
+        }
         #expect(await editor.finishSaving())
         let entry = try await stored(library)
         #expect(entry.status == .scheduled && entry.reel.caption == "كابشن")
@@ -121,10 +121,9 @@
     @Test func typingWhileTheLastEditIsSavedIsNotApproved() async throws {
       try await with { editor, library in
         editor.draft.reel.caption = "آخر تعديل"
-        let approval = Task { await editor.approve(at: now) }
-        while !editor.isWorking { await Task.yield() }
-        editor.draft.reel.caption = String(repeating: "س", count: 3000)
-        await approval.value
+        await during({ editor.isWorking }, of: { await editor.approve(at: now) }) {
+          editor.draft.reel.caption = String(repeating: "س", count: 3000)
+        }
         #expect(await editor.finishSaving())
         let entry = try await stored(library)
         #expect(entry.posts.allSatisfy { $0.approvedAt == nil } && editor.failure != nil)
@@ -148,12 +147,12 @@
     @Test func leavingWaitsForTheCover() async throws {
       try await with { editor, library in
         let image = try cover(0.4)
-        let choosing = Task { await editor.chooseCover(image) }
-        while !editor.isWorking { await Task.yield() }
-        #expect(await editor.finish())
+        await during({ editor.isWorking }, of: { await editor.chooseCover(image) }) {
+          #expect(await editor.finish())
+          #expect(editor.entry.reel.coverPath != nil && !editor.isWorking)
+        }
         let entry = try await stored(library)
-        #expect(entry.reel.coverPath != nil && !editor.isWorking)
-        await choosing.value
+        #expect(entry.reel.coverPath != nil)
       }
     }
 
@@ -339,10 +338,10 @@
 
     @Test func typingDuringTheDeleteDoesNotBringTheReelBack() async throws {
       try await with { editor, library in
-        let deletion = Task { await editor.delete(discardFiles: { _ in }) }
-        while !editor.isWorking { await Task.yield() }
-        editor.draft.reel.caption = "حرف متأخر"
-        #expect(await deletion.value)
+        await during({ editor.isWorking }, of: { #expect(await editor.delete(discardFiles: { _ in })) }) {
+          editor.draft.reel.caption = "حرف متأخر"
+          #expect(editor.draft.reel.caption == "كابشن")  // refused at once, not later
+        }
         _ = await editor.finishSaving()
         let reels = try await library.store.reels()
         #expect(reels.isEmpty)

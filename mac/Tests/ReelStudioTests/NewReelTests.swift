@@ -9,7 +9,7 @@
     let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    func with(_ body: (Library, URL) async throws -> Void) async throws {
+    func with(_ body: @MainActor (Library, URL) async throws -> Void) async throws {
       defer { try? FileManager.default.removeItem(at: directory) }
       let library = try Library(directory: directory.appending(path: "data"))
       let file = directory.appending(path: "3 أخطاء في الإضاءة.mp4")
@@ -161,10 +161,9 @@
         try await SampleVideo.make(at: other, seconds: 5, width: 90, height: 160)
         let new = NewReel()
         await new.choose(file, in: library.media)
-        let choosing = Task { await new.choose(other, in: library.media) }
-        while !new.isChoosing { await Task.yield() }
-        #expect(await new.save(in: library, at: now) == nil)
-        await choosing.value
+        await during({ new.isChoosing }, of: { await new.choose(other, in: library.media) }) {
+          #expect(await new.save(in: library, at: now) == nil)
+        }
         #expect(!new.isChoosing && new.video == other && new.draft.reel.title == "التاني")
         #expect(await new.save(in: library, at: now) != nil)
       }
@@ -192,10 +191,9 @@
         await model.load()
         await model.newReel.choose(file, in: library.media)
         let new = model.newReel
-        let saving = Task { await model.saveNewReel(thenReview: false) }
-        while !new.isSaving { await Task.yield() }
-        #expect(await model.canQuit { _ in .cancel })
-        await saving.value
+        await during({ new.isSaving }, of: { await model.saveNewReel(thenReview: false) }) {
+          #expect(await model.canQuit { _ in .cancel })
+        }
         let saved = try await library.store.reels()
         #expect(saved.count == 1)
       }
