@@ -2,7 +2,9 @@
 
 تطبيق ماك (وبعده ويندوز) لصنّاع المحتوى: ينشر الريل، ويبعت الملف تلقائيًا للي يكتب الكلمة في الكومنتات. كل عميل بيستخدم حساباته المجانية، ومفاتيحه مابتوصلناش.
 
-**الحالة:** M1، أساس تطبيق الماك. بيفتح ويحفظ، ولسه مابيضيفش ريلز ولا بينشر.
+**الحالة:** M1b، الشكل الجديد: شريط جانبي، 4 ثيمات، وإعدادات. ولسه مابيضيفش ريلز ولا بينشر.
+
+![الرئيسية بعينات](docs/screens/home-light.png)
 
 ## التشغيل
 
@@ -26,6 +28,7 @@ cd mac && swift test
 |---|---|
 | المنتج ولمين | [docs/PRODUCT.md](docs/PRODUCT.md) |
 | التصميم والقرارات | [docs/DESIGN.md](docs/DESIGN.md) |
+| الشكل والألوان | [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md) |
 | بنشتغل إزاي، والمراحل | [docs/WORKFLOW.md](docs/WORKFLOW.md) |
 | خطط التنفيذ | [docs/plans](docs/plans) |
 | الشاشات | [Figma](https://www.figma.com/design/QiILXXwgbnHDDXgwCEq82n) |
