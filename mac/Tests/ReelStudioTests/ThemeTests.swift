@@ -6,9 +6,10 @@ import Testing
 
 @testable import ReelStudio
 
-let fontsDirectory = URL(filePath: #filePath)
+let resourcesDirectory = URL(filePath: #filePath)
   .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  .appending(path: "Sources/ReelStudio/Resources/Fonts")
+  .appending(path: "Sources/ReelStudio/Resources")
+let fontsDirectory = resourcesDirectory.appending(path: "Fonts")
 
 @Test func bundledFontLoadsInEveryWeight() {
   Theme.registerFonts(in: fontsDirectory)

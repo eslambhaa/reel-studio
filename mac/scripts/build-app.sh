@@ -15,6 +15,10 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c "$config" --show-bin-path)/ReelStudio" "$app/Contents/MacOS/ReelStudio"
 cp -R Sources/ReelStudio/Resources/Fonts "$app/Contents/Resources/Fonts"
+cp -R Sources/ReelStudio/Resources/Icons "$app/Contents/Resources/Icons"
+for icon in $(sed -n 's/^  case \([a-z, ]*\)$/\1/p' Sources/ReelStudio/Icon.swift | tr -d ','); do
+  [ -s "$app/Contents/Resources/Icons/$icon.svg" ] || { echo "Missing icon: $icon" >&2; exit 1; }
+done
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
