@@ -8,9 +8,8 @@ import Testing
   let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
 
   func addApproved(_ reel: Reel, to store: ReelStore, due: Date) async throws {
-    let post = Post(reelID: reel.id, platform: .instagram, scheduledAt: due)
-    try await store.add(post)
-    for event in [PostEvent.submit, .approve] { try await store.apply(event, to: post.id, at: .now) }
+    let entry = try await store.save(ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: due), at: .now)
+    for event in [PostEvent.submit, .approve] { try await store.apply(event, to: entry.posts[0].id, at: .now) }
   }
 
   @Test func startsOnHomeWithNothing() async throws {
@@ -32,7 +31,6 @@ import Testing
   @Test func loadingMarksLatePosts() async throws {
     let store = try ReelStore(directory: directory)
     let reel = Reel(title: "ريل", videoPath: "/v.mp4")
-    try await store.save(reel)
     try await addApproved(reel, to: store, due: .now.addingTimeInterval(-3 * 3600))
     let model = AppModel { store }
     await model.load()
@@ -44,7 +42,6 @@ import Testing
   @Test func aPostThatGetsLateWhileTheAppIsOpenMovesToNeedsYou() async throws {
     let store = try ReelStore(directory: directory)
     let reel = Reel(title: "ريل", videoPath: "/v.mp4")
-    try await store.save(reel)
     try await addApproved(reel, to: store, due: .now.addingTimeInterval(60))
     let model = AppModel { store }
     await model.load()

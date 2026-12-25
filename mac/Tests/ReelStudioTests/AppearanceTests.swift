@@ -43,10 +43,9 @@ import Testing
   let store = try ReelStore(directory: directory)
   for number in 1...40 {
     let reel = Reel(title: "ريل \(number)", videoPath: "/v.mp4")
-    try await store.save(reel)
-    let post = Post(reelID: reel.id, platform: .instagram, scheduledAt: .now.addingTimeInterval(Double(number) * 3600))
-    try await store.add(post)
-    try await store.apply(.submit, to: post.id, at: .now)
+    let due = Date.now.addingTimeInterval(Double(number) * 3600)
+    let entry = try await store.save(ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: due), at: .now)
+    try await store.apply(.submit, to: entry.posts[0].id, at: .now)
   }
   let model = AppModel { store }
   await model.load()

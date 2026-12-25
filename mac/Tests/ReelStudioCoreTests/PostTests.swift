@@ -39,6 +39,7 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
     #expect(PostStatus.leading([.published, .scheduled, .missed]) == .missed)
     #expect(PostStatus.leading([.scheduled, .awaitingApproval]) == .awaitingApproval)
     #expect(PostStatus.leading([.published, .draft]) == .draft)
+    #expect(PostStatus.leading([.publishing, .awaitingApproval]) == .awaitingApproval)
     #expect(PostStatus.leading([]) == .draft)
     #expect(PostStatus.allCases.allSatisfy { PostStatus.leading([$0]) == $0 })
   }

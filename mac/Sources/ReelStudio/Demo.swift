@@ -12,12 +12,9 @@
       {
         let reel = Reel(
           title: title, videoPath: "/demo.mp4", replyKeyword: keyword, createdAt: now.addingTimeInterval(-hours * 60))
-        try await store.save(reel)
-        for platform in platforms {
-          let post = Post(reelID: reel.id, platform: platform, scheduledAt: now.addingTimeInterval(hours * 3600))
-          try await store.add(post)
-          for event in events { try await store.apply(event, to: post.id, at: min(now, post.scheduledAt ?? now)) }
-        }
+        let due = now.addingTimeInterval(hours * 3600)
+        let entry = try await store.save(ReelDraft(reel: reel, platforms: Set(platforms), scheduledAt: due), at: now)
+        for post in entry.posts { for event in events { try await store.apply(event, to: post.id, at: min(now, due)) } }
       }
       try await add("3 أخطاء في الإضاءة", "إضاءة", 3, [.submit], [.instagram, .facebook])
       try await add("إزاي تصور من غير كاميرا", "موبايل", 25, [.submit, .approve], [.instagram, .facebook])
