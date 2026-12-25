@@ -339,6 +339,7 @@ struct TimePicker: View {
     .padding(20)
     .frame(width: 340)
     .background(.token(.card))
+    .environment(\.layoutDirection, .rightToLeft)  // a popover takes the Mac's direction, not the page's
   }
 
   /// Every five minutes, and the saved minute if it is something else.
