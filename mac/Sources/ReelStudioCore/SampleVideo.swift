@@ -5,16 +5,23 @@
   public enum SampleVideo {
     public static func make(
       at file: URL, seconds: Double, width: Int, height: Int, rotated: Bool = false, red: Double = 0.2,
-      green: Double = 0.4, blue: Double = 0.6
+      green: Double = 0.4, blue: Double = 0.6, sound: Bool = false, noise: Bool = false
     ) async throws {
       let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
-      let input = AVAssetWriterInput(
-        mediaType: .video,
-        outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
+      var settings: [String: Any] = [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+        AVVideoEncoderSpecificationKey: VideoConverter.withoutTheChip,
+      ]
+      if noise { settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: 60_000_000] }
+      let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
       // How phones store vertical video: a wide picture and a quarter turn.
       if rotated { input.transform = CGAffineTransform(rotationAngle: .pi / 2) }
       let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
       writer.add(input)
+      let silence = AVAssetWriterInput(
+        mediaType: .audio,
+        outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1])
+      if sound { writer.add(silence) }
       guard writer.startWriting() else { throw writer.error ?? MediaError.failed }
       writer.startSession(atSourceTime: .zero)
       var buffer: CVPixelBuffer?
@@ -26,15 +33,44 @@
       let pixel = [UInt8(blue * 255), UInt8(green * 255), UInt8(red * 255), 255]
       for y in 0..<height { for x in 0..<width * 4 { bytes[y * row + x] = pixel[x % 4] } }
       CVPixelBufferUnlockBaseAddress(buffer, [])
-      // The first frame, and one just before the end, are enough to fill the time.
-      for time in [0, max(seconds - 0.1, 0.1)] {
-        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+      // The first frame, and one just before the end, are enough to fill the time. Noise is new in every frame.
+      for time in noise ? (0..<Int(seconds * 30)).map({ Double($0) / 30 }) : [0, max(seconds - 0.1, 0.1)] {
+        if noise {
+          CVPixelBufferLockBaseAddress(buffer, [])
+          arc4random_buf(CVPixelBufferGetBaseAddress(buffer)!, row * height)
+          CVPixelBufferUnlockBaseAddress(buffer, [])
+        }
+        while !input.isReadyForMoreMediaData {
+          guard writer.status == .writing else { throw writer.error ?? MediaError.failed }
+          try await Task.sleep(for: .milliseconds(5))
+        }
         adaptor.append(buffer, withPresentationTime: CMTime(seconds: time, preferredTimescale: 600))
       }
       input.markAsFinished()
+      if sound {
+        silence.append(try quiet(seconds: seconds))
+        silence.markAsFinished()
+      }
       writer.endSession(atSourceTime: CMTime(seconds: seconds, preferredTimescale: 600))
       await writer.finishWriting()
       if let error = writer.error { throw error }
+    }
+
+    private static func quiet(seconds: Double) throws -> CMSampleBuffer {
+      let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+      let frames = CMItemCount(seconds * 44_100)
+      var data: CMBlockBuffer?
+      CMBlockBufferCreateWithMemoryBlock(
+        allocator: nil, memoryBlock: nil, blockLength: frames * 4, blockAllocator: nil, customBlockSource: nil,
+        offsetToData: 0, dataLength: frames * 4, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &data)
+      guard let data else { throw MediaError.failed }
+      CMBlockBufferFillDataBytes(with: 0, blockBuffer: data, offsetIntoDestination: 0, dataLength: frames * 4)
+      var sample: CMSampleBuffer?
+      CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+        allocator: nil, dataBuffer: data, formatDescription: format.formatDescription, sampleCount: frames,
+        presentationTimeStamp: .zero, packetDescriptions: nil, sampleBufferOut: &sample)
+      guard let sample else { throw MediaError.failed }
+      return sample
     }
   }
 #endif
