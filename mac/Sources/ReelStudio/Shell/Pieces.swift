@@ -1,13 +1,6 @@
 import ReelStudioCore
 import SwiftUI
 
-extension View {
-  func card(_ fill: ColorToken = .sheet, radius: CGFloat = 18) -> some View {
-    background(Color(fill), in: .rect(cornerRadius: radius))
-      .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(Color(.border)) }
-  }
-}
-
 /// A status in words and an icon, never by colour alone.
 struct Badge: View {
   let text: String
@@ -18,10 +11,10 @@ struct Badge: View {
   var body: some View {
     Label(text, systemImage: icon)
       .font(.plex(12, .medium))
-      .foregroundStyle(Color(ink))
+      .foregroundStyle(.token(ink))
       .padding(.horizontal, 10)
       .padding(.vertical, 3)
-      .background(Color(ground), in: .capsule)
+      .background(.token(ground), in: .capsule)
       .fixedSize()
   }
 }
@@ -29,14 +22,14 @@ struct Badge: View {
 extension PostStatus {
   var badge: Badge {
     switch self {
-    case .draft: Badge(text: "مسودة", icon: "pencil", ground: .warm, ink: .fg2)
-    case .awaitingApproval: Badge(text: "مستني موافقتك", icon: "eye", ground: .warnBg, ink: .warnFg)
-    case .scheduled: Badge(text: "مجدول", icon: "clock", ground: .infoBg, ink: .infoFg)
-    case .publishing: Badge(text: "بينزل دلوقتي", icon: "arrow.up", ground: .infoBg, ink: .infoFg)
-    case .published: Badge(text: "منشور", icon: "checkmark", ground: .successBg, ink: .successFg)
-    case .failed: Badge(text: "مانزلش", icon: "xmark", ground: .dangerBg, ink: .dangerFg)
-    case .missed: Badge(text: "فات ميعاده", icon: "moon", ground: .dangerBg, ink: .dangerFg)
-    case .unknown: Badge(text: "راجعه بنفسك", icon: "questionmark", ground: .warnBg, ink: .warnFg)
+    case .draft: Badge(text: "مسودة", icon: "pencil", ground: .fill, ink: .muted)
+    case .awaitingApproval: Badge(text: "مستني موافقتك", icon: "eye", ground: .warn, ink: .warnInk)
+    case .scheduled: Badge(text: "مجدول", icon: "clock", ground: .info, ink: .infoInk)
+    case .publishing: Badge(text: "بينزل دلوقتي", icon: "arrow.up", ground: .info, ink: .infoInk)
+    case .published: Badge(text: "منشور", icon: "checkmark", ground: .good, ink: .goodInk)
+    case .failed: Badge(text: "مانزلش", icon: "xmark", ground: .bad, ink: .badInk)
+    case .missed: Badge(text: "فات ميعاده", icon: "moon", ground: .bad, ink: .badInk)
+    case .unknown: Badge(text: "راجعه بنفسك", icon: "questionmark", ground: .warn, ink: .warnInk)
     }
   }
 }
@@ -53,9 +46,9 @@ extension Platform {
 struct CoverTile: View {
   var body: some View {
     RoundedRectangle(cornerRadius: 8)
-      .fill(Color(.warm))
+      .fill(.token(.fill))
       .frame(width: 32, height: 42)
-      .overlay { Image(systemName: "play.fill").font(.system(size: 11)).foregroundStyle(Color(.muted)) }
+      .overlay { Image(systemName: "play.fill").font(.system(size: 11)).foregroundStyle(.token(.muted)) }
       .accessibilityHidden(true)
   }
 }

@@ -31,25 +31,25 @@ struct Sidebar: View {
       brand.padding(.bottom, 10)
       ForEach([Screen.home, .analytics, .inbox], id: \.self, content: row)
       if model.knowsReels { reels } else { Spacer() }
-      Divider().overlay(Color(.border)).padding(.vertical, 4)
+      Divider().overlay(.token(.border)).padding(.vertical, 4)
       ForEach([Screen.connections, .log], id: \.self, content: row)
     }
     .padding(12)
     .padding(.top, 30)  // room for the window's own buttons
     .frame(width: 260)
-    .background(Color(.surface))
+    .background(.token(.ground))
   }
 
   @ViewBuilder private var reels: some View {
     HStack {
-      Text("الريلز").font(.plex(12, .medium)).foregroundStyle(Color(.muted))
+      Text("الريلز").font(.plex(12, .medium)).foregroundStyle(.token(.muted))
       Spacer()
-      Text(model.reels.count, format: .number.locale(.western)).font(.plex(12, .medium)).foregroundStyle(Color(.fg2))
+      Text(model.reels.count, format: .number.locale(.western)).font(.plex(12, .medium)).foregroundStyle(.token(.muted))
     }
     .padding(EdgeInsets(top: 18, leading: 12, bottom: 4, trailing: 12))
     .accessibilityElement(children: .combine)
     if model.reels.isEmpty {
-      Text("ريلزك هتظهر هنا.").font(.plex(12.5)).foregroundStyle(Color(.muted)).padding(.horizontal, 12)
+      Text("ريلزك هتظهر هنا.").font(.plex(12.5)).foregroundStyle(.token(.muted)).padding(.horizontal, 12)
       Spacer()
     } else {
       ScrollView {
@@ -63,11 +63,11 @@ struct Sidebar: View {
     HStack(spacing: 12) {
       Image(systemName: "play.rectangle.on.rectangle.fill")
         .font(.system(size: 16))
-        .foregroundStyle(Color(.accent))
+        .foregroundStyle(.token(.fg))
         .frame(width: 36, height: 36)
-        .card(.strong, radius: 11)
+        .card(.card, radius: 11)
         .accessibilityHidden(true)
-      Text(AppInfo.name).font(.plex(14, .semibold)).foregroundStyle(Color(.fg))
+      Text(AppInfo.name).font(.plex(14, .semibold)).foregroundStyle(.token(.fg))
     }
     .padding(.horizontal, 8)
   }
@@ -84,11 +84,11 @@ struct Sidebar: View {
         if !screen.isReady { Text("قريبًا").font(.plex(11)) }
       }
       .font(.plex(13.5, .medium))
-      .foregroundStyle(Color(selected ? .fg : screen.isReady ? .fg2 : .muted))
+      .foregroundStyle(.token(selected ? .fg : .muted))
       .padding(.horizontal, 12)
       .frame(height: 36)
       .contentShape(.rect)
-      .background { if selected { Color.clear.card(.strong, radius: 10) } }
+      .background { if selected { Color.clear.card(.card, radius: 10) } }
     }
     .buttonStyle(.plain)
     .disabled(!screen.isReady)
@@ -103,9 +103,9 @@ private struct ReelRow: View {
     HStack(spacing: 12) {
       CoverTile()
       VStack(alignment: .leading, spacing: 0) {
-        Text(reel.title).font(.plex(13, .medium)).foregroundStyle(Color(.fg)).lineLimit(1).help(reel.title)
+        Text(reel.title).font(.plex(13, .medium)).foregroundStyle(.token(.fg)).lineLimit(1).help(reel.title)
         Text(reel.replyKeyword.map { "كلمة: \($0)" } ?? "من غير كلمة")
-          .font(.plex(12)).foregroundStyle(Color(.muted)).lineLimit(1)
+          .font(.plex(12)).foregroundStyle(.token(.muted)).lineLimit(1)
       }
       Spacer(minLength: 0)
     }

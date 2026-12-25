@@ -38,8 +38,8 @@ struct PageTitle: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(title).font(.plex(26, .medium)).foregroundStyle(Color(.fg)).accessibilityAddTraits(.isHeader)
-      Text(subtitle).font(.plex(13)).foregroundStyle(Color(.muted))
+      Text(title).font(.plex(26, .medium)).foregroundStyle(.token(.fg)).accessibilityAddTraits(.isHeader)
+      Text(subtitle).font(.plex(13)).foregroundStyle(.token(.muted))
     }
   }
 }
@@ -55,8 +55,8 @@ private struct Tile: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(title).font(.plex(12.5, .medium)).foregroundStyle(Color(.muted))
-      Text(value, format: .number).font(.plex(26, .semibold)).foregroundStyle(Color(warns && value > 0 ? .warn : .fg))
+      Text(title).font(.plex(12.5, .medium)).foregroundStyle(.token(.muted))
+      Text(value, format: .number).font(.plex(26, .semibold)).foregroundStyle(.token(warns && value > 0 ? .warnInk : .fg))
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
@@ -77,17 +77,17 @@ private struct PostList: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(title).font(.plex(16, .semibold)).foregroundStyle(Color(.fg)).accessibilityAddTraits(.isHeader)
+      Text(title).font(.plex(16, .semibold)).foregroundStyle(.token(.fg)).accessibilityAddTraits(.isHeader)
       if items.isEmpty {
-        Text(empty).font(.plex(13)).foregroundStyle(Color(.muted)).padding(.vertical, 8)
+        Text(empty).font(.plex(13)).foregroundStyle(.token(.muted)).padding(.vertical, 8)
       }
       ForEach(items) { item in
         HStack(spacing: 10) {
           CoverTile()
           VStack(alignment: .leading, spacing: 0) {
-            Text(item.reel.title).font(.plex(13.5, .medium)).foregroundStyle(Color(.fg)).lineLimit(1).help(
+            Text(item.reel.title).font(.plex(13.5, .medium)).foregroundStyle(.token(.fg)).lineLimit(1).help(
               item.reel.title)
-            Text(detail(item.post)).font(.plex(12)).foregroundStyle(Color(.muted))
+            Text(detail(item.post)).font(.plex(12)).foregroundStyle(.token(.muted))
               .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 0)

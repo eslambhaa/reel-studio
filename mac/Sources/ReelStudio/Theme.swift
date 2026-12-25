@@ -33,14 +33,3 @@ extension Font {
     return .custom(name.rawValue, size: size)
   }
 }
-
-extension Color {
-  /// Follows the system's light or dark appearance.
-  init(_ token: ColorToken) {
-    self.init(
-      nsColor: NSColor(name: nil) { appearance in
-        let c = token.value(dark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
-      })
-  }
-}

@@ -26,9 +26,9 @@ struct TopBar: View {
       .menuStyle(.button)
       .buttonStyle(.plain)
       .menuIndicator(.hidden)
-      .foregroundStyle(Color(.fg2))
+      .foregroundStyle(.token(.muted))
       .frame(width: 36, height: 36)
-      .card(.strong, radius: 10)
+      .card(.card, radius: 10)
       .help("المظهر")
       .accessibilityLabel("المظهر")
     }

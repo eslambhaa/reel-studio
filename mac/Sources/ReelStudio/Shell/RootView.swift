@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RootView: View {
   let model: AppModel
+  @AppStorage("theme") private var theme = AppTheme.paper
   @AppStorage("appearance") private var appearance = Appearance.system
 
   var body: some View {
@@ -12,13 +13,14 @@ struct RootView: View {
         TopBar(appearance: $appearance)
         content
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .card(.sheet, radius: 20)
+          .card(.card, radius: 20)
           .padding([.bottom, .trailing], 12)
       }
     }
-    .background(Color(.surface))
+    .background(.token(.ground))
     .ignoresSafeArea()
     .environment(\.layoutDirection, .rightToLeft)
+    .environment(\.appTheme, theme)
     .environment(\.locale, .western)
     .preferredColorScheme(appearance.scheme)
   }
@@ -35,10 +37,10 @@ struct RootView: View {
             "فيه \(model.unreadable) حاجة مش قادرين نقراها. محفوظة زي ما هي، وممكن تحتاج نسخة أحدث من التطبيق.",
             systemImage: "exclamationmark.triangle"
           )
-          .font(.plex(13, .medium)).foregroundStyle(Color(.warnFg))
+          .font(.plex(13, .medium)).foregroundStyle(.token(.warnInk))
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 14).padding(.vertical, 8)
-          .background(Color(.warnBg), in: .rect(cornerRadius: 12))
+          .background(.token(.warn), in: .rect(cornerRadius: 12))
           .padding(EdgeInsets(top: 20, leading: 32, bottom: 0, trailing: 32))
         }
         HomeView(reels: model.reels, posts: model.posts, now: model.now)
