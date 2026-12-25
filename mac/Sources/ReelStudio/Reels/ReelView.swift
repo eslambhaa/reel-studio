@@ -184,15 +184,15 @@ struct ReelView: View {
 }
 
 /// The cover, until the user plays the video.
-private struct ReelPlayer: View {
+struct ReelPlayer: View {
   let video: URL?
   let picture: URL?
-  @State private var player: AVPlayer?
+  @State var player: AVPlayer?
 
   var body: some View {
     Group {
       if let player {
-        VideoPlayer(player: player).clipShape(.rect(cornerRadius: 22))
+        PlayerView(player: player).clipShape(.rect(cornerRadius: 22))
       } else {
         Button {
           guard let video else { return }
@@ -212,6 +212,20 @@ private struct ReelPlayer: View {
     .onDisappear { player?.pause() }
     .onChange(of: picture) { player = nil }  // a new cover should be seen
   }
+}
+
+/// AppKit's player: SwiftUI's VideoPlayer ends the app when it appears in a package build.
+private struct PlayerView: NSViewRepresentable {
+  let player: AVPlayer
+
+  func makeNSView(context: Context) -> AVPlayerView {
+    let view = AVPlayerView()
+    view.controlsStyle = .inline
+    view.player = player
+    return view
+  }
+
+  func updateNSView(_ view: AVPlayerView, context: Context) { view.player = player }
 }
 
 private struct PlayMark: View {

@@ -65,8 +65,10 @@ struct CoverTile: View {
           // In an overlay, so a wide picture cannot stretch the tile.
           Color.clear.overlay { Image(decorative: image, scale: 1).resizable().scaledToFill() }
             .clipShape(.rect(cornerRadius: radius))
+            .allowsHitTesting(false)  // clipping hides the rest of the picture, but does not stop clicks on it
         }
       }
+      .contentShape(.rect(cornerRadius: radius))
       .accessibilityHidden(true)
       .task(id: picture) { image = if let picture { await Thumbnails.shared.image(picture) } else { nil } }
   }

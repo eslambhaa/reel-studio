@@ -1,7 +1,9 @@
 #if DEBUG  // SampleVideo is not in release builds
+  import AVKit
   import AppKit
   import Foundation
   import ReelStudioCore
+  import SwiftUI
   import Testing
 
   @testable import ReelStudio
@@ -249,6 +251,23 @@
         #expect(await editor.finishSaving())
         let entry = try await stored(library)
         #expect(entry.reel.replyLink == nil)
+      }
+    }
+
+    /// It once ended the whole app, so it is really put in a window here.
+    @Test func theVideoCanBeShown() async throws {
+      try await with { editor, _ in
+        let window = NSWindow(
+          contentRect: NSRect(x: 0, y: 0, width: 300, height: 520), styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let player = AVPlayer(url: try #require(editor.videoURL))
+        let view = NSHostingView(rootView: ReelPlayer(video: editor.videoURL, picture: nil, player: player))
+        window.contentView = view
+        window.orderBack(nil)
+        try await Task.sleep(for: .milliseconds(200))
+        func shows(_ view: NSView) -> Bool { view is AVPlayerView || view.subviews.contains(where: shows) }
+        #expect(shows(view))
       }
     }
 
