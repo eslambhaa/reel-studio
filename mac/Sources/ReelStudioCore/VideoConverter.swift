@@ -2,10 +2,9 @@ import AVFoundation
 import VideoToolbox
 import os
 
-/// Makes any video into what Instagram and Facebook take: 1080×1920 at 30 frames, H.264 in ordinary colours, AAC sound,
+/// Makes any video into what Instagram and Facebook take: 1080×1920 (720×1280 when long) at 30 frames, H.264 in ordinary colours, AAC sound,
 /// and small enough. The whole picture is kept, with black around it when its shape differs.
 public enum VideoConverter {
-  private static let size = CGSize(width: 1080, height: 1920)
   /// Encodes on the processor. macOS itself crashed twice while the Mac's video chip encoded a hard video.
   static let withoutTheChip: [String: Bool] = [
     kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false
@@ -14,9 +13,14 @@ public enum VideoConverter {
   /// Meta's limit is 300 MB.
   static let largest = 250_000_000.0
 
-  /// 5% is left for the file's own index.
+  /// The encoder goes up to 25% over what it is asked for, whatever limit it is given, so it is asked for less.
   static func videoBitRate(seconds: Double, largest: Double = largest) -> Int {
-    min(10_000_000, Int(largest * 8 * 0.95 / seconds) - soundRate)
+    min(10_000_000, Int(largest * 8 / 1.3 / seconds) - soundRate)
+  }
+
+  /// Above about 5 minutes the bits run short: grainy video cannot go under 6 Mbit/s at full size, and looks worse there.
+  static func size(bitRate: Int) -> CGSize {
+    bitRate < 5_000_000 ? CGSize(width: 720, height: 1280) : CGSize(width: 1080, height: 1920)
   }
 
   /// `output` appears only when it is complete. The original is never touched.
@@ -76,8 +80,9 @@ public enum VideoConverter {
       videoSettings: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
       ])
-    frames.videoComposition = try await fitting(video, duration: duration)
     let rate = videoBitRate(seconds: duration.seconds, largest: largest)
+    let size = size(bitRate: rate)
+    frames.videoComposition = try await fitting(video, in: size, duration: duration)
     let picture = AVAssetWriterInput(
       mediaType: .video,
       outputSettings: [
@@ -90,8 +95,6 @@ public enum VideoConverter {
         ],
         AVVideoCompressionPropertiesKey: [
           AVVideoAverageBitRateKey: rate,
-          // The average is only a wish, and busy video goes far over it. This is bytes in any one second.
-          kVTCompressionPropertyKey_DataRateLimits as String: [rate / 8, 1],
           AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
           AVVideoMaxKeyFrameIntervalKey: 60,
           AVVideoAllowFrameReorderingKey: false,  // every group of frames stands alone, as Meta asks
@@ -139,7 +142,9 @@ public enum VideoConverter {
   }
 
   /// Turned as it is seen, as large as fits, and in the middle.
-  private static func fitting(_ video: AVAssetTrack, duration: CMTime) async throws -> AVVideoComposition {
+  private static func fitting(_ video: AVAssetTrack, in size: CGSize, duration: CMTime) async throws
+    -> AVVideoComposition
+  {
     let (natural, turn) = try await video.load(.naturalSize, .preferredTransform)
     let seen = CGRect(origin: .zero, size: natural).applying(turn)
     let scale = min(size.width / seen.width, size.height / seen.height)

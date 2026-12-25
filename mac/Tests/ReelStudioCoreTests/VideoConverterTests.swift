@@ -88,22 +88,24 @@
       }
     }
 
-    @Test func theBitRateKeepsLongReelsUnderTheLimit() {
+    @Test func longReelsGetFewerBitsAndASmallerPicture() {
       #expect(VideoConverter.videoBitRate(seconds: 60) == 10_000_000)
       let long = VideoConverter.videoBitRate(seconds: 900)
-      #expect((long + 128_000) * 900 / 8 <= 250_000_000 && long > 1_500_000)
+      #expect(Double(long + 128_000) * 1.25 * 900 / 8 <= 250_000_000 && long > 1_500_000)
+      #expect(VideoConverter.size(bitRate: VideoConverter.videoBitRate(seconds: 290)).height == 1920)
+      #expect(VideoConverter.size(bitRate: long).height == 1280)
     }
 
     /// Only on GitHub: noise like this crashed a whole Mac twice, when its video chip encoded it.
-    /// The small limit leaves as few bits for each second as a 15-minute reel gets.
+    /// The limits leave as many bits for each second as reels of one, five, and ten minutes get.
     @Test(
       .enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"),
-      arguments: [(16, 3_937_500.0), (16, 835_000), (128, 835_000)])
+      arguments: [(16, 5_200_000.0), (16, 2_550_000), (16, 1_250_000), (128, 1_250_000)])
     func busyVideoIsNeverTooLarge(noise: Int, largest: Double) async throws {
       try await withTemporaryDirectory { directory in
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let (source, output) = (directory.appending(path: "in.mp4"), directory.appending(path: "out.mp4"))
-        try await SampleVideo.make(at: source, seconds: 3, width: 540, height: 960, noise: noise)
+        try await SampleVideo.make(at: source, seconds: 3, width: 270, height: 480, noise: noise)
         let result = await Task { try await VideoConverter.convert(source, to: output, largest: largest) }.result
         let size = (try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         print("busy seconds: noise \(noise), limit \(Int(largest)), \(size) bytes")
