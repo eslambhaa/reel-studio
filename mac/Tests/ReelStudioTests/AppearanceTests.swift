@@ -1,4 +1,6 @@
 import AppKit
+import Foundation
+import ReelStudioCore
 import SwiftUI
 import Testing
 
@@ -33,4 +35,38 @@ import Testing
   defaults.set(Appearance.system.rawValue, forKey: "appearance")
   try await waitUntil { app.appearance == nil }
   #expect(app.appearance == nil && window.appearance == nil)
+}
+
+@MainActor @Test func everyPageOpensAtItsTop() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = try ReelStore(directory: directory)
+  for number in 1...40 {
+    let reel = Reel(title: "ريل \(number)", videoPath: "/v.mp4")
+    try await store.save(reel)
+    let post = Post(reelID: reel.id, platform: .instagram, scheduledAt: .now.addingTimeInterval(Double(number) * 3600))
+    try await store.add(post)
+    try await store.apply(.submit, to: post.id, at: .now)
+  }
+  let model = AppModel { store }
+  await model.load()
+  model.screen = .reels
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680), styleMask: [], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  let root = NSHostingView(rootView: RootView(model: model))
+  window.contentView = root
+  window.orderBack(nil)
+  func scroll(in view: NSView) -> NSScrollView? {
+    (view as? NSScrollView) ?? view.subviews.lazy.compactMap { scroll(in: $0) }.first
+  }
+  try await Task.sleep(for: .milliseconds(300))
+  let reels = try #require(scroll(in: root))
+  let top = reels.contentView.bounds.origin.y
+  reels.contentView.scroll(to: NSPoint(x: 0, y: 600))
+  #expect(reels.contentView.bounds.origin.y == 600)
+  model.screen = .home
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(try #require(scroll(in: root)).contentView.bounds.origin.y == top)
 }

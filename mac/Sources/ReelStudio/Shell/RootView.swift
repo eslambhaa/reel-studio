@@ -28,7 +28,7 @@ struct RootView: View {
   @ViewBuilder private var page: some View {
     // Settings do not need the data, so they open even when it cannot be read.
     if model.screen == .settings {
-      ScrollView { SettingsView(theme: $theme, appearance: $appearance) }.scrollIndicators(.never)
+      ScrollView { SettingsView(theme: $theme, appearance: $appearance) }
     } else if let problem = model.problem {
       ErrorView(problem: problem)
     } else if !model.isLoaded {
@@ -44,7 +44,7 @@ struct RootView: View {
           }
         }
       }
-      .scrollIndicators(.never)
+      .id(model.screen)  // each page opens at its top
     }
   }
 

@@ -14,6 +14,7 @@ swift build -c "$config" --product ReelStudio
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c "$config" --show-bin-path)/ReelStudio" "$app/Contents/MacOS/ReelStudio"
+strip -S "$app/Contents/MacOS/ReelStudio"  # debug symbols hold the paths of the Mac that built it
 cp -R Sources/ReelStudio/Resources/Fonts "$app/Contents/Resources/Fonts"
 cp -R Sources/ReelStudio/Resources/Icons "$app/Contents/Resources/Icons"
 for icon in $(sed -n 's/^  case \([a-z, ]*\)$/\1/p' Sources/ReelStudio/Icon.swift | tr -d ','); do

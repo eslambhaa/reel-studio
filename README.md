@@ -31,6 +31,5 @@ cd mac && swift test
 | الشكل والألوان | [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md) |
 | بنشتغل إزاي، والمراحل | [docs/WORKFLOW.md](docs/WORKFLOW.md) |
 | خطط التنفيذ | [docs/plans](docs/plans) |
-| الشاشات | [Figma](https://www.figma.com/design/QiILXXwgbnHDDXgwCEq82n) |
 
 كل الحقوق محفوظة. الكود ظاهر للقراية بس، ومش مفتوح المصدر: ممنوع نسخه أو استخدامه أو توزيعه من غير إذن.

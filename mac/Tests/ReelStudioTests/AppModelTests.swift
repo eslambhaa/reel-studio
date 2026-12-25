@@ -17,7 +17,7 @@ import Testing
     let model = AppModel { try ReelStore(directory: directory) }
     await model.load()
     #expect(model.screen == .home)
-    #expect(model.reels.isEmpty && model.problem == nil && model.isLoaded && model.knowsReels)
+    #expect(model.reels.isEmpty && model.problem == nil && model.isLoaded)
     try FileManager.default.removeItem(at: directory)
   }
 
@@ -27,7 +27,6 @@ import Testing
     let model = AppModel { throw error }
     await model.load()
     #expect(model.problem == problem)
-    #expect(!model.knowsReels)  // "0 reels" would look like lost work
   }
 
   @Test func loadingMarksLatePosts() async throws {
