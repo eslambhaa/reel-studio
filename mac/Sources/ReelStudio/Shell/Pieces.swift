@@ -98,6 +98,20 @@ actor Thumbnails {
   }
 }
 
+/// Scrolls a page. The bar is drawn over the content, so the scrolling area reaches into the empty space at both sides
+/// of the page and the content stays where it was.
+struct PageScroll<Content: View>: View {
+  private let gutter: CGFloat = 17  // the width of the bar
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) { content }.padding(.horizontal, gutter)
+    }
+    .padding(.horizontal, -gutter)
+  }
+}
+
 struct PageHeader: View {
   let title: String
   let subtitle: String?

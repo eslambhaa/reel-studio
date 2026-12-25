@@ -70,3 +70,31 @@ import Testing
   try await Task.sleep(for: .milliseconds(800))  // the old page fades out first
   #expect(try #require(scroll(in: root)).contentView.bounds.origin.y == top)
 }
+
+/// The scroll bar is drawn over the page, at the left or the right depending on the Mac's language.
+@MainActor @Test func theScrollBarHasItsOwnSpace() async throws {
+  var content = CGRect.zero
+  let page = PageScroll {
+    Color.red.frame(height: 2000)
+      .background { GeometryReader { area in Color.clear.onAppear { content = area.frame(in: .global) } } }
+  }
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  let view = NSHostingView(rootView: page.padding(.horizontal, 20))
+  window.contentView = view
+  window.orderBack(nil)
+  func scroll(in view: NSView) -> NSScrollView? {
+    (view as? NSScrollView) ?? view.subviews.lazy.compactMap { scroll(in: $0) }.first
+  }
+  for _ in 0..<40 where scroll(in: view) == nil || content == .zero {
+    view.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  let area = try #require(scroll(in: view))
+  let bounds = area.convert(area.bounds, to: nil)
+  #expect(content.minX == 20 && content.maxX == 480)  // the page itself has not moved
+  let bar = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)
+  #expect(content.minX - bounds.minX >= bar && bounds.maxX - content.maxX >= bar)
+}

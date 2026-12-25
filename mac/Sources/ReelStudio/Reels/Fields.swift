@@ -411,7 +411,7 @@ struct StepPage<Content: View, Bar: View>: View {
 
   var body: some View {
     VStack(spacing: 12) {
-      ScrollView { VStack(alignment: .leading, spacing: 16) { content }.padding(.bottom, 4) }
+      PageScroll { content }
       HStack(spacing: 10) { bar }
         .font(.plex(15)).foregroundStyle(.token(.fg))
         .padding(.horizontal, 16).padding(.vertical, 12)

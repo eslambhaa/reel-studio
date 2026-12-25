@@ -52,14 +52,12 @@ struct RootView: View {
   }
 
   private func scrolling(@ViewBuilder _ content: () -> some View) -> some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
-        if model.isStale && model.screen != .settings {
-          WarningRow(text: "مش قادرين نحدّث البيانات دلوقتي. هنحاول تاني لوحدنا كل دقيقة.")
-        }
-        if model.unreadable > 0 && model.screen != .settings { unreadable }
-        content()
+    PageScroll {
+      if model.isStale && model.screen != .settings {
+        WarningRow(text: "مش قادرين نحدّث البيانات دلوقتي. هنحاول تاني لوحدنا كل دقيقة.")
       }
+      if model.unreadable > 0 && model.screen != .settings { unreadable }
+      content()
     }
     .id(model.screen)  // each page opens at its top
   }
