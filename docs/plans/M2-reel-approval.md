@@ -28,16 +28,17 @@
 - مفيش منشور يوصل `scheduled` غير من `ReelStore.approve`، أو `apply(.approve)` في الاختبارات والعينات. الواجهة تستخدم `approve` بس.
 - الفيديوهات في `<فولدر البيانات>/media/<reel id>/`. المسار في قاعدة البيانات نسبي. أي مسح مساره بيتبني من رقم الريل، مش من نص في قاعدة البيانات.
 - حدود Meta المستخدمة في الفحص: مدة ريل [إنستجرام](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media) من 3 ثواني لـ 15 دقيقة، و[فيسبوك](https://developers.facebook.com/documentation/video-api/guides/reels-publishing) من 3 لـ 90 ثانية. الكابشن 2200 حرف، و30 هاشتاج، و20 منشن. تتراجع تاني في M4.
+- باقي حدود Meta (300 ميجا، عرض 1920، من 23 لـ 60 إطار، وصيغة الصوت) على تحويل الفيديو في M4. لحد وقتها مانكتبش «جاهز للنشر» زي Figma، نكتب المدة بس.
 - مفيش تغيير في شكل قاعدة البيانات، فرقم إصدارها يفضل 1.
 - الشغل على branch اسمه `m2-reel-approval`.
 
 ## Review Focus
 
+- العميل بدّل الغلاف بعد الموافقة: الموافقة تتلغي زي الكابشن بالظبط (Task 3 و6).
 - الريل اتغير بين ما ظهر على الشاشة وضغطة «وافق»: الموافقة تترفض، والشاشة تتحدث (Task 1).
 - العميل سحب الفيديو من تطبيق Photos، مش من Finder: يتقبل زي أي ملف (Task 5).
 - القرص اتملى أو الفلاشة اتشالت وسط النسخ: مفيش ريل نصه موجود، والخطأ يظهر، واللي اتكتب يفضل في الشاشة (Task 3 و5).
 - العميل قفل التطبيق فور ما كتب: آخر حرف يتحفظ قبل القفل (Task 6).
-- الميعاد عدّى والشاشة مفتوحة: «وافق» ترفض وتقول تختار ميعاد جديد (Task 1 و6).
 
 ## الملفات
 
@@ -111,7 +112,7 @@
 
 ### Task 2: هل الريل جاهز؟
 
-**Files:** Create: `Core/ReelCheck.swift`, `shared/cases/reel-check.json`, `mac/Tests/ReelStudioCoreTests/ReelCheckTests.swift` · Modify: `shared/cases/post-status.json` (حقل اختياري `minutesLate` و`hasTime`)، `PostTests.swift`
+**Files:** Create: `Core/ReelCheck.swift`, `shared/cases/reel-check.json`, `mac/Tests/ReelStudioCoreTests/ReelCheckTests.swift`, `shared/cases/post-refusals.json` · Modify: `PostTests.swift`
 
 **Interfaces:**
 - Consumes: `ReelDraft`.
@@ -133,7 +134,7 @@
 #expect(ReplyLink.parse("كلام") == nil)
 ```
 
-- [ ] **Step 3:** في `post-status.json` زود حالتين متأخرين: `scheduled + start` بعد 121 دقيقة مرفوضة، و`awaitingApproval + approve` من غير ميعاد مرفوضة. `PostTests` يقراهم من الملف (بند في issue 12).
+- [ ] **Step 3:** ملف جديد `shared/cases/post-refusals.json` للرفض المشروط (بند في issue 12): `[{ "from", "event", "minutesLate": 121 أو null }]`، و`null` معناها من غير ميعاد. فيه `scheduled + start` متأخر 121 دقيقة، و`awaitingApproval + approve` من غير ميعاد. اختبار `refusesTheSharedCases` يقراه. `post-status.json` واختباره (13 انتقال) زي ما هم.
 - [ ] **Step 4:** نفّذ. `swift test` · Expected: PASS. Commit: `Check that a reel is ready, with cases shared with Windows`
 
 ---
@@ -154,9 +155,9 @@
   - `enum MediaError: Error, Equatable { case notAVideo, notAnImage, noSpace, failed }`
   - `enum SampleVideo { static func make(at: URL, seconds: Double, width: Int, height: Int) async throws }`
 
-**القواعد:** الأبعاد بعد تطبيق دوران الفيديو (فيديو الموبايل بيتسجل بالعرض ومعاه دوران). الـ symlink يتحل قبل النسخ، وإلا النسخة تبقى مجرد رابط. النسخ لاسم مؤقت في نفس الفولدر، ثم `rename`. أي فشل يمسح اللي اتكتب. الغلاف يتحول JPEG بـ sRGB، وأكبر ضلع 1920. `url()` ترفض أي مسار مطلق أو فيه `..`.
+**القواعد:** الأبعاد بعد تطبيق دوران الفيديو (فيديو الموبايل بيتسجل بالعرض ومعاه دوران). الـ symlink يتحل قبل النسخ، وإلا النسخة تبقى مجرد رابط. النسخ لاسم مؤقت في نفس الفولدر، ثم `rename`. أي فشل يمسح اللي اتكتب. الغلاف يتحول JPEG بـ sRGB، وأكبر ضلع 1920. **كل غلاف جديد باسم جديد** (`cover-<uuid>.jpg`)، عشان الريل نفسه يتغير فالموافقة تتلغي. الغلاف القديم يتمسح بعد ما الحفظ في قاعدة البيانات ينجح. `url()` ترفض أي مسار مطلق أو فيه `..`.
 
-- [ ] **Step 1: اختبارات تفشل:** `aPhoneVideoIsVertical` (1920×1080 مع دوران 90)، `theCopySurvivesDeletingTheOriginal`، `aLinkedFileIsCopiedNotLinked`، `aTextFileNamedMP4IsRefused`، `aFailedCopyLeavesNothing` (فولدر `media` للقراية بس)، `thePictureFallsBackToTheFrame`، `aCoverBecomesAJPEG`، `pathsCannotLeaveTheFolder` (arguments: `"/etc/passwd"`, `"../x"`, `"media/../../x"`)، `anOldOpenFolderIsClosed` (فولدر 0755 يبقى 0700 بعد فتح `ReelStore`). الملف كله `#if DEBUG` عشان `SampleVideo`.
+- [ ] **Step 1: اختبارات تفشل:** `aPhoneVideoIsVertical` (1920×1080 مع دوران 90)، `theCopySurvivesDeletingTheOriginal`، `aLinkedFileIsCopiedNotLinked`، `aTextFileNamedMP4IsRefused`، `aFailedCopyLeavesNothing` (فولدر `media` للقراية بس)، `thePictureFallsBackToTheFrame`، `aCoverBecomesAJPEG`، `aSecondCoverHasANewName`، `pathsCannotLeaveTheFolder` (arguments: `"/etc/passwd"`, `"../x"`, `"media/../../x"`)، `anOldOpenFolderIsClosed` (فولدر 0755 يبقى 0700 بعد فتح `ReelStore`). الملف كله `#if DEBUG` عشان `SampleVideo`.
 - [ ] **Step 2:** Run · Expected: FAIL. نفّذ بـ `AVURLAsset` و`AVAssetImageGenerator` و`FileManager.copyItem` (بيعمل clone على APFS).
 - [ ] **Step 3:** `swift test` و`swift test -c release -Xswiftc -enable-testing` · Expected: PASS في الاتنين. Commit: `Keep a private copy of each reel's video and cover`
 
@@ -164,7 +165,7 @@
 
 ### Task 4: الفتح والتنقل
 
-**Files:** Modify: `App/AppModel.swift`, `App/ReelStudioApp.swift`, `App/Shell/RootView.swift`, `AppModelTests.swift`
+**Files:** Modify: `App/AppModel.swift`, `App/ReelStudioApp.swift`, `App/Shell/RootView.swift`, `App/Shell/Sidebar.swift` (`title` و`icon`)، `AppModelTests.swift` (`Screen` مابقاش `CaseIterable`)
 
 **Interfaces:**
 - Consumes: Tasks 1 و3.
@@ -172,7 +173,8 @@
   - `enum Screen: Hashable { case home, newReel, reel(UUID), analytics, inbox, connections, log }`، و`isReady` للأول 3
   - `AppModel.init(open: @escaping @Sendable () async throws -> (ReelStore, MediaStore))`
   - `AppModel.entries: [ReelEntry]` (من `library(at:)` بـ `ReelEntry.group`)، و`media: MediaStore?`، و`store: ReelStore?`
-  - `AppModel.leave: (() async -> Void)?` (تتنادى قبل تغيير الشاشة وقبل القفل)، و`func show(_ screen: Screen) async`
+  - `AppModel.newReel: NewReel` (من Task 5)
+  - `AppModel.leave: (() async -> Bool)?` (تتنادى قبل تغيير الشاشة وقبل القفل، و`false` معناها الحفظ فشل)، و`func show(_ screen: Screen) async`
 
 - [ ] **Step 1: اختبارات تفشل:** `openingDoesNotBlockTheWindow` (فتح بياخد ثانية، و`isLoaded` بـ false والـ main actor بيرد)، `twoLoadsOpenOnce`، `aDeletedReelReturnsHome`، `leavingWaitsForTheSave`.
 - [ ] **Step 2:** نفّذ. الفتح في `Task.detached`. `⌘N` لريل جديد. القفل: `applicationShouldTerminate` يرجّع `.terminateLater` لحد ما `leave` يخلص.
@@ -192,8 +194,10 @@
 
 **زي Figma**، مع الفروق دي: من غير «متصل»، لأن الربط لسه مش موجود. العنوان بييجي من اسم الملف، ويتعدل في المراجعة. إنستجرام وفيسبوك مفتوحين من الأول. الميعاد فاضي لحد ما يختاره.
 
-- [ ] **Step 1: اختبارات تفشل:** `savingNeedsOnlyAVideo`، `theTitleComesFromTheFile`، `aFailedCopyKeepsWhatWasTyped` (`save` بترجع nil، و`failure` فيها نص، والكلمة موجودة، وقاعدة البيانات فاضية)، `aFailedDatabaseSaveRemovesTheCopy`، `aBadLinkIsNotSavedSilently` (`failure` بتقول الرابط مش مظبوط)، `savingTwiceQuicklyMakesOneReel`.
-- [ ] **Step 2:** نفّذ. السحب بـ `Transferable` و`FileRepresentation(importedContentType: .movie)`، عشان السحب من Photos يشتغل. زر الاختيار بـ `fileImporter`. «كمل للمراجعة» و«احفظ مسودة» الاتنين يحفظوا؛ الأول يفتح الريل، والتاني يرجع للرئيسية.
+اللي اتكتب يفضل لو راح لشاشة تانية ورجع: `AppModel` هو اللي ماسك `NewReel` لحد الحفظ. لو قفل التطبيق وفيه فيديو مختار، يتسأل: «احفظ مسودة» أو «اقفل من غير حفظ» أو «إلغاء».
+
+- [ ] **Step 1: اختبارات تفشل:** `savingNeedsOnlyAVideo`، `theTitleComesFromTheFile`، `aFailedCopyKeepsWhatWasTyped` (`save` بترجع nil، و`failure` فيها نص، والكلمة موجودة، وقاعدة البيانات فاضية)، `aFailedDatabaseSaveRemovesTheCopy`، `aBadLinkIsNotSavedSilently` (`failure` بتقول الرابط مش مظبوط)، `savingTwiceQuicklyMakesOneReel`، `aDroppedFileSurvivesItsSource` (الأصل يتمسح بعد `choose` وقبل `save`)، `incomingFilesAreCleaned`.
+- [ ] **Step 2:** نفّذ. السحب بـ `Transferable` و`FileRepresentation(importedContentType: .movie)`، عشان السحب من Photos يشتغل. الملف اللي بيوصل كده مؤقت: يتنسخ جوه الـ closure نفسها لفولدر تجهيز `media/.incoming/<uuid>/`. الفولدر ده يتمسح بعد الحفظ، أو اختيار فيديو تاني، وعند فتح التطبيق. زر الاختيار بـ `fileImporter`. «كمل للمراجعة» و«احفظ مسودة» الاتنين يحفظوا؛ الأول يفتح الريل، والتاني يرجع للرئيسية.
 - [ ] **Step 3:** زر «ريل جديد» في شاشة أول يوم والرئيسية.
 - [ ] **Step 4:** `swift test` · Expected: PASS. بإيدك في التطبيق: سحب من Finder، وسحب من Photos، واختيار بالزرار، والتنقل بالكيبورد. Commit: `Add a reel from a video`
 
@@ -205,17 +209,20 @@
 
 **Interfaces:**
 - Consumes: Tasks 1 لـ 5.
-- Produces: `@MainActor @Observable final class ReelEditor { var draft: ReelDraft { didSet }; private(set) var entry: ReelEntry; private(set) var problems: [ReelProblem]; private(set) var notice: Notice?; var isLocked: Bool; func approve(at: Date) async; func unlock(at: Date) async; func chooseCover(_: URL) async; func delete() async -> Bool; func finishSaving() async }`
+- Produces: `@MainActor @Observable final class ReelEditor { var draft: ReelDraft { didSet }; var linkText: String { didSet }; private(set) var linkIsBad: Bool; private(set) var entry: ReelEntry; private(set) var problems: [ReelProblem]; private(set) var notice: Notice?; var isLocked: Bool; func approve(at: Date) async; func unlock(at: Date) async; func chooseCover(_: URL) async; func delete() async -> Bool; func finishSaving() async -> Bool }`
 
 **السلوك:**
 - الحفظ تلقائي: مهمة واحدة شغالة، وبتحفظ آخر نسخة لحد ما مايبقاش فيه جديد. لو الحفظ فشل يظهر خطأ والكلام يفضل.
-- `approve` تستنى `finishSaving` الأول، وتبعت الـ `entry` المعروضة.
-- `isLocked` لما أي منشور `scheduled` أو أبعد. الشريط يقول «عدّل» بدل «وافق وجدول»، ومعاها «هتحتاج توافق تاني».
+- رابط نصه مكتوب أو غلط: `linkIsBad`، يمنع الموافقة، والرابط المحفوظ يفضل زي ما هو. يتمسح بس لو الخانة فاضية.
+- لو الحفظ فشل وقت الخروج من الشاشة: يفضل فيها ويظهر الخطأ. وقت قفل التطبيق: يتسأل «حاول تاني» أو «اقفل من غير حفظ». `.terminateLater` لازم ياخد رد في كل الأحوال.
+- `approve` تستنى `finishSaving` الأول، وتبعت الـ `entry` المعروضة. لو الحفظ فشل، مفيش موافقة.
+- لو قفل كل المنصات وخرج، الميعاد بيضيع لأنه متسجل على المنشورات. مقبول.
+- `isLocked` لما أي منشور `scheduled` أو `publishing` أو `published` أو `unknown`. لو كله `scheduled` الشريط يقول «عدّل»، ومعاها «هتحتاج توافق تاني». في الباقي مفيش «عدّل»، والحالة مكتوبة بس.
 - نصوص ثابتة: `.changed` ← «الريل اتغير. راجعه تاني قبل ما توافق.» · `.timePassed` ← «الميعاد ده عدّى. اختار ميعاد جديد.» · `missed` ← «الميعاد عدّى والريل مانزلش. اختار ميعاد جديد ووافق تاني.»
 - الشريط: «ينزل {الميعاد} على {المنصات}. سيب الجهاز شغال وقتها.» وتحته سطر إن النشر لسه مش شغال.
 - المسح بتأكيد بيذكر اسم الريل، وإن الفيديو هيروح لسلة المهملات.
 
-- [ ] **Step 1: اختبارات تفشل:** `typingFastSavesTheLastText`، `quittingRightAfterTypingKeepsIt`، `approvingSavesFirst`، `anApprovedReelIsLocked`، `unlockingCancelsTheApproval`، `blockedReelsCannotBeApproved`، `aWarningDoesNotBlock`، `aChangeElsewhereRefreshesTheScreen`، `aFailedSaveKeepsTheText`، `aMissingVideoIsExplained`.
+- [ ] **Step 1: اختبارات تفشل:** `typingFastSavesTheLastText`، `quittingRightAfterTypingKeepsIt`، `approvingSavesFirst`، `anApprovedReelIsLocked`، `unlockingCancelsTheApproval`، `blockedReelsCannotBeApproved`، `aWarningDoesNotBlock`، `aChangeElsewhereRefreshesTheScreen`، `aFailedSaveKeepsTheText`، `aMissingVideoIsExplained`، `aNewCoverCancelsTheApproval` (غلاف مكان غلاف)، `aHalfTypedLinkKeepsTheSavedOne`، `anEmptyLinkRemovesIt`، `aPublishedReelCannotBeUnlocked`، `aFailedSaveStopsLeaving`.
 - [ ] **Step 2:** نفّذ الشاشة زي Figma، مع الفروق المكتوبة في القرارات. الفيديو يشتغل جوه الشاشة بـ `VideoPlayer`. تعديل العنوان في مكانه.
 - [ ] **Step 3:** `swift test` · Expected: PASS. Commit: `Review a reel, approve it, and open it again for changes`
 
