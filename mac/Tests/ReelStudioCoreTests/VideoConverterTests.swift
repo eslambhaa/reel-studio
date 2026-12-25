@@ -8,6 +8,7 @@
   @Suite struct VideoConverterTests {
     private func convert(
       seconds: Double = 1, width: Int = 160, height: Int = 90, rotated: Bool = false, sound: Bool = false,
+      half: Bool = false,
       _ check: (AVURLAsset, URL) async throws -> Void
     ) async throws {
       try await withTemporaryDirectory { directory in
@@ -15,7 +16,8 @@
         let (source, output) = (directory.appending(path: "in.mp4"), directory.appending(path: "out.mp4"))
         try await SampleVideo.make(
           at: source, seconds: seconds, width: width, height: height, rotated: rotated, red: 0.9, green: 0.1, blue: 0.1,
-          sound: sound)
+          sound: sound, half: half)
+        try Data("an older result".utf8).write(to: output)
         try await VideoConverter.convert(source, to: output)
         #expect(try names(in: directory) == ["in.mp4", "out.mp4"])
         try await check(AVURLAsset(url: output), output)
@@ -26,7 +28,7 @@
     }
 
     /// The colours of a frame at the middle and near a corner.
-    private func isRed(_ asset: AVAsset) async throws -> (middle: Bool, corner: Bool) {
+    private func isRed(_ asset: AVAsset) async throws -> (top: Bool, middle: Bool, corner: Bool) {
       let frame = try await AVAssetImageGenerator(asset: asset).image(at: .zero).image
       #expect(frame.width == 1080 && frame.height == 1920)
       func red(_ x: Int, _ y: Int) throws -> Bool {
@@ -38,7 +40,7 @@
         context.draw(frame, in: CGRect(x: -x, y: -y, width: frame.width, height: frame.height))
         return pixel[0] > 180 && pixel[1] < 90
       }
-      return (try red(540, 960), try red(20, 20))
+      return (try red(540, 1800), try red(540, 960), try red(20, 20))
     }
 
     @Test func aWideVideoIsFittedNotCropped() async throws {
@@ -48,10 +50,11 @@
       }
     }
 
+    /// Red in the left half as stored, which a phone's turn puts at the top.
     @Test func aPhoneVideoStaysUpright() async throws {
-      try await convert(rotated: true) { asset, _ in
+      try await convert(rotated: true, half: true) { asset, _ in
         let red = try await isRed(asset)
-        #expect(red.middle && red.corner)
+        #expect(red.top && !red.corner)
       }
     }
 
@@ -64,6 +67,8 @@
         let (rate, length) = (try await video.load(.nominalFrameRate), try await asset.load(.duration).seconds)
         #expect(abs(rate - 30) < 0.5)
         #expect(abs(length - 2) < 0.1)
+        let edits = try await video.load(.segments)
+        #expect(edits.count == 1 && edits.first?.timeMapping.source.start == .zero)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         let sound = try #require(try await tracks.first?.load(.formatDescriptions).first?.audioStreamBasicDescription)
         #expect(tracks.count == 1)
@@ -120,6 +125,20 @@
         await #expect(throws: CancellationError.self) { try await work.value }
         #expect(try names(in: directory) == ["in.mp4"])
         #expect(try Data(contentsOf: source) == bytes)
+      }
+    }
+
+    @Test func cancelledBeforeItStartsMakesNothing() async throws {
+      try await withTemporaryDirectory { directory in
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let source = directory.appending(path: "in.mp4")
+        try await SampleVideo.make(at: source, seconds: 1, width: 160, height: 90)
+        let work = Task {
+          withUnsafeCurrentTask { $0?.cancel() }
+          try await VideoConverter.convert(source, to: directory.appending(path: "out.mp4"))
+        }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(try names(in: directory) == ["in.mp4"])
       }
     }
 

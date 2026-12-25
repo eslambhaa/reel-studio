@@ -133,7 +133,7 @@ struct SettingsView: View {
         .matchedGeometryEffect(id: choice, in: selection)
         .contentShape(.capsule)
     }
-    .buttonStyle(.bare(.infinity))
+    .buttonStyle(.bare(999))
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }

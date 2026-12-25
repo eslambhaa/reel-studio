@@ -118,6 +118,7 @@ struct ReelView: View {
         return true
       }
     }
+    .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
     .confirmationDialog("تمسح «\(editor.entry.reel.title)»؟", isPresented: $isDeleting) {
       Button("امسح الريل", role: .destructive) {

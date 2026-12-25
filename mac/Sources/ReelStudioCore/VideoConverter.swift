@@ -21,7 +21,10 @@ public enum VideoConverter {
   public static func convert(
     _ file: URL, to output: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }
   ) async throws {
-    _ = try await MediaStore.info(of: file)
+    do { _ = try await MediaStore.info(of: file) } catch {
+      if Task.isCancelled { throw CancellationError() }
+      throw error
+    }
     // A folder of its own: the system's writer leaves a file of its own beside the video.
     let folder = output.deletingLastPathComponent().appending(path: ".part-\(UUID())")
     let part = folder.appending(path: "video.mp4")
@@ -29,24 +32,34 @@ public enum VideoConverter {
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try await write(AVURLAsset(url: file), to: part, progress: progress)
+      let bytes = try part.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
+      guard Double(bytes) <= largest else { throw MediaError.failed }
+      try Task.checkCancellation()
       _ = try FileManager.default.replaceItemAt(output, withItemAt: part)
-    } catch let error as CancellationError {
-      throw error
     } catch {
+      if Task.isCancelled { throw CancellationError() }
       throw isFullDisk(error) ? MediaError.noSpace : MediaError.failed
     }
   }
 
   private static func isFullDisk(_ error: any Error) -> Bool {
-    (error as? AVError)?.code == .diskFull || (error as? CocoaError)?.code == .fileWriteOutOfSpace
+    if (error as? AVError)?.code == .diskFull || (error as? CocoaError)?.code == .fileWriteOutOfSpace { return true }
+    let error = error as NSError
+    if error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC) { return true }
+    return error.underlyingErrors.contains(where: isFullDisk)
   }
 
   private static func write(_ asset: AVAsset, to file: URL, progress: @escaping @Sendable (Double) -> Void)
     async throws
   {
     guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw MediaError.notAVideo }
-    // Only the first: phones add a second track with the same sound in a format few players know.
-    let sound = try await asset.loadTracks(withMediaType: .audio).first
+    // All that would be heard, together: a screen recording keeps the voice apart. Phones add the same sound again in
+    // another format, and turn that one off.
+    var sounds: [AVAssetTrack] = []
+    for track in try await asset.loadTracks(withMediaType: .audio) {
+      let (isOn, canRead) = try await track.load(.isEnabled, .isDecodable)
+      if isOn && canRead { sounds.append(track) }
+    }
     let duration = try await asset.load(.duration)
     let reader = try AVAssetReader(asset: asset)
     let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
@@ -79,7 +92,7 @@ public enum VideoConverter {
         ] as [String: Any],
       ])
     var pairs: [(AVAssetReaderOutput, AVAssetWriterInput)] = [(frames, picture)]
-    if let sound {
+    if !sounds.isEmpty {
       let pcm: [String: Any] = [
         AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
         AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
@@ -91,7 +104,7 @@ public enum VideoConverter {
       ]
       pairs.append(
         (
-          AVAssetReaderTrackOutput(track: sound, outputSettings: pcm),
+          AVAssetReaderAudioMixOutput(audioTracks: sounds, audioSettings: pcm),
           AVAssetWriterInput(mediaType: .audio, outputSettings: aac)
         ))
     }
@@ -109,13 +122,12 @@ public enum VideoConverter {
       } onCancel: {
         job.stop(CancellationError())
       }
-      try Task.checkCancellation()
     } catch {
-      reader.cancelReading()
-      writer.cancelWriting()
+      // Both refuse to be stopped before they start, by ending the app.
+      if reader.status == .reading { reader.cancelReading() }
+      if writer.status == .writing { writer.cancelWriting() }
       throw error
     }
-    writer.endSession(atSourceTime: duration)
     await writer.finishWriting()
     guard writer.status == .completed else { throw writer.error ?? MediaError.failed }
   }
@@ -192,6 +204,7 @@ public enum VideoConverter {
             } else {
               try moveEvenly(output, to: input)
             }
+            guard writer.status == .writing else { throw writer.error ?? MediaError.failed }
             input.markAsFinished()
           } catch { stop(error) }
         }
@@ -199,6 +212,10 @@ public enum VideoConverter {
       group.wait()
       try check()
       guard reader.status == .completed else { throw reader.error ?? MediaError.failed }
+      guard writer.status == .writing else { throw writer.error ?? MediaError.failed }
+      // On a whole frame: an end inside one is stored as an edit, and Meta asks for none.
+      let frames = (duration.seconds * 30).rounded(.up)
+      writer.endSession(atSourceTime: CMTime(value: CMTimeValue(frames), timescale: 30))
     }
 
     /// 30 frames every second, even where the source has fewer: a still moment is one long frame, and Meta refuses that.
@@ -219,6 +236,7 @@ public enum VideoConverter {
         if let shown { try fill(with: shown, until: sample.presentationTimeStamp) }
         shown = sample
       }
+      guard reader.status != .failed else { throw reader.error ?? MediaError.failed }
       if let shown { try fill(with: shown, until: duration) }
     }
 

@@ -107,6 +107,7 @@ struct PageScroll<Content: View>: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) { content }.padding(.horizontal, gutter)
+        .padding(.vertical, 3)  // room for the keyboard mark
     }
     .padding(.horizontal, -gutter)
   }
@@ -179,7 +180,7 @@ struct PrimaryButton: ButtonStyle {
       .background(.token(isEnabled ? .fg : .fill), in: .capsule)
       .contentShape(.capsule)
       .opacity(configuration.isPressed ? 0.7 : 1)
-      .focusMark(isFocused, radius: .infinity)
+      .focusMark(isFocused, radius: 999)
       .focusEffectDisabled()
   }
 }
@@ -195,7 +196,7 @@ struct QuietButton: ButtonStyle {
       .background(.token(.fill), in: .capsule)
       .contentShape(.capsule)
       .opacity(configuration.isPressed ? 0.7 : 1)
-      .focusMark(isFocused, radius: .infinity)
+      .focusMark(isFocused, radius: 999)
       .focusEffectDisabled()
   }
 }

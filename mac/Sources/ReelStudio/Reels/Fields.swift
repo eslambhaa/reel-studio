@@ -74,6 +74,7 @@ struct LabeledField: View {
       .background { if isEnabled { RoundedRectangle(cornerRadius: 14).fill(.token(.fill)) } }
       .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
       .focusMark(isFocused && isEnabled, radius: 14)
+      .onChange(of: isEnabled) { isFocused = false }  // the field itself is replaced
     }
   }
 
@@ -160,7 +161,7 @@ struct ArabicTextField: NSViewRepresentable {
 
     override func textDidEndEditing(_ notification: Notification) {
       super.textDidEndEditing(notification)
-      onFocus(false)
+      onFocus(currentEditor() != nil)  // Return ends the editing and keeps the field
     }
   }
 }
@@ -373,11 +374,20 @@ struct TimePicker: View {
       .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
         // Arabic: the next day is to the left.
         let days = [.leftArrow: 1, .rightArrow: -1, .upArrow: -7, .downArrow: 7][press.key] ?? 0
-        choice = MonthGrid.day(from: choice, moving: days, notBefore: .now)
+        let isShown = month.days.contains { $0.map { calendar.isDate($0, inSameDayAs: choice) } ?? false }
+        if isShown {
+          choice = MonthGrid.day(from: choice, moving: days, notBefore: .now)
+        } else if let first = month.days.compactMap(\.self).first {
+          // Another month is on screen: start there, not back at the chosen day.
+          choice = MonthGrid.day(from: MonthGrid.setting(day: first, of: choice), moving: 0, notBefore: .now)
+        }
         self.month = MonthGrid(containing: choice)
+        AccessibilityNotification.Announcement(ArabicDate.day(choice)).post()
         return .handled
       }
       .onAppear { monthHasFocus = true }
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("أيام \(month.title)")
       HStack(spacing: 8) {
         Text("الساعة").font(.plex(15))
         Spacer()
@@ -449,7 +459,7 @@ struct TimePicker: View {
         .overlay { if selected && monthHasFocus { Circle().strokeBorder(.token(.fg), lineWidth: 2) } }
         .contentShape(.rect)
     }
-    .buttonStyle(.bare(20))
+    .buttonStyle(.plain)  // not .bare: the month around it has the keyboard, so every day would show the mark
     .focusable(false)  // the whole month is one stop, and arrows move inside it
     .accessibilityLabel(ArabicDate.day(day))
     .accessibilityAddTraits(selected ? .isSelected : [])

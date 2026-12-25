@@ -163,56 +163,65 @@
       }
     }
 
-    /// A library with one saved reel, and a copy whose reel was never saved because the app stopped first.
-    private func withLeftover(
-      saving: Bool = true, _ body: (URL, _ saved: URL, _ leftover: URL) async throws -> Void
-    ) async throws {
-      try await withTemporaryDirectory { directory in
-        let library = try Library(directory: directory)
-        func add(_ id: UUID) async throws -> URL {
-          let file = try await video(in: directory)
-          let path = try await library.media.addVideo(file, to: id)
-          let reel = Reel(id: id, title: "ريل", videoPath: path)
-          if id == self.id && saving {
-            _ = try await library.store.save(ReelDraft(reel: reel, platforms: []), at: .now)
-          }
-          return library.media.folder(of: id)
-        }
-        try await body(directory, add(id), add(UUID()))
-      }
+    /// A reel's folder as `addVideo` leaves it, without a real video.
+    private func folder(_ id: UUID, in directory: URL, marked: Bool) throws -> URL {
+      let folder = MediaStore(directory: directory).folder(of: id)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data("x".utf8).write(to: folder.appending(path: "video.mp4"))
+      if marked { try Data().write(to: folder.appending(path: MediaStore.unsaved)) }
+      return folder
     }
     private func exists(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
 
     @Test func aVideoWhoseReelWasNeverSavedGoesToTheTrash() async throws {
-      try await withLeftover { directory, saved, leftover in
-        let notes = directory.appending(path: "media/notes")
-        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+      try await withTemporaryDirectory { directory in
+        let store = try ReelStore(directory: directory)
+        // Saved, but the app stopped before it could take the mark off.
+        _ = try await store.save(ReelDraft(reel: Reel(id: id, title: "ريل", videoPath: "v"), platforms: []), at: .now)
+        let saved = try folder(id, in: directory, marked: true)
+        let leftover = try folder(UUID(), in: directory, marked: true)
         let trash = directory.appending(path: "trash")
         _ = try Library(directory: directory, exclusive: true) { try FileManager.default.moveItem(at: $0, to: trash) }
-        #expect(!exists(leftover))
-        #expect(exists(trash.appending(path: "video.mp4")))
-        #expect(exists(saved.appending(path: "video.mp4")) && exists(notes))
+        #expect(!exists(leftover) && exists(trash.appending(path: "video.mp4")))
+        #expect(exists(saved.appending(path: "video.mp4")))
+        #expect(!exists(saved.appending(path: MediaStore.unsaved)))
       }
     }
 
-    /// Another copy of the app may be adding a video right now.
-    @Test func aSharedOpenLeavesEveryVideo() async throws {
-      try await withLeftover { directory, _, leftover in
-        _ = try Library(directory: directory, discard: deleteForGood)
-        #expect(exists(leftover))
-      }
-    }
-
-    /// The database was lost or cannot be read: the videos may be all that is left.
-    @Test func withoutKnownReelsNoVideoIsTouched() async throws {
-      try await withLeftover(saving: false) { directory, saved, leftover in
+    /// The database was lost or an old one was put back: the videos may be all that is left.
+    @Test func videosOfReelsTheDatabaseLostAreNeverTouched() async throws {
+      try await withTemporaryDirectory { directory in
+        let lost = try folder(UUID(), in: directory, marked: false)
+        let store = try ReelStore(directory: directory)
+        _ = try await store.save(ReelDraft(reel: Reel(title: "بعد الضياع", videoPath: "v"), platforms: []), at: .now)
         _ = try Library(directory: directory, exclusive: true, discard: deleteForGood)
-        #expect(exists(saved) && exists(leftover))
+        #expect(exists(lost))
+      }
+    }
+
+    @Test func nothingIsClearedWhenItIsNotSafe() async throws {
+      try await withTemporaryDirectory { directory in
+        let adding = try folder(UUID(), in: directory, marked: true)
+        // Another copy of the app may be adding this video right now.
+        _ = try Library(directory: directory, discard: deleteForGood)
+        #expect(exists(adding))
         try Data("not a database".utf8).write(to: databaseFile(directory))
         #expect(throws: DatabaseError.self) {
           try Library(directory: directory, exclusive: true, discard: deleteForGood)
         }
-        #expect(exists(saved) && exists(leftover))
+        #expect(exists(adding))
+      }
+    }
+
+    @Test func aNewVideoIsMarkedUntilItsReelIsSaved() async throws {
+      try await withMedia { media, outside in
+        _ = try await media.addVideo(video(in: outside), to: id)
+        let mark = media.folder(of: id).appending(path: MediaStore.unsaved)
+        #expect(exists(mark))
+        media.keep(id)
+        #expect(!exists(mark))
+        _ = try await media.addVideo(video(in: outside), to: id)  // a new video for a saved reel
+        #expect(!exists(mark))
       }
     }
 

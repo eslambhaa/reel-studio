@@ -47,7 +47,7 @@ private struct FocusMark: ViewModifier {
 }
 
 extension View {
-  /// `radius`: the corners of the marked shape. A capsule is any large number.
+  /// `radius`: the corners of the marked shape. 999 is a capsule.
   func focusMark(_ isOn: Bool, radius: CGFloat) -> some View { modifier(FocusMark(isOn: isOn, radius: radius + 3)) }
 }
 
@@ -55,10 +55,13 @@ extension View {
 struct BareButton: ButtonStyle {
   let radius: CGFloat
   @Environment(\.isFocused) private var isFocused
+  @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label.opacity(configuration.isPressed ? 0.7 : 1).focusMark(isFocused, radius: radius)
-      .focusEffectDisabled()
+    configuration.label.opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1).focusMark(
+      isFocused, radius: radius
+    )
+    .focusEffectDisabled()
   }
 }
 

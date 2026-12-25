@@ -20,7 +20,7 @@ public struct Library: Sendable {
     media = MediaStore(directory: directory, discard: discard)
     media.clearLeftovers()
     // Only when no other copy of the app can be adding a video right now.
-    if exclusive { media.discardUnknown(keeping: store.idsAtOpen) }
+    if exclusive { media.discardUnsaved(knowing: store.idsAtOpen) }
   }
 }
 

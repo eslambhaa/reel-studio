@@ -11,6 +11,8 @@ public struct MediaStore: Sendable {
   private let directory: URL
   private let discard: @Sendable (URL) throws -> Void
 
+  /// In a new reel's folder until the reel itself is saved.
+  static let unsaved = ".unsaved"
   static let toTrash: @Sendable (URL) throws -> Void = {
     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
   }
@@ -63,6 +65,7 @@ public struct MediaStore: Sendable {
     do {
       try Self.disk {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if isNew { try Data().write(to: mark(folder)) }
         try FileManager.default.copyItem(at: file, to: part)
       }
       let frame = try await Self.firstFrame(of: part)
@@ -133,13 +136,18 @@ public struct MediaStore: Sendable {
     }
   }
 
+  /// Call once the reel is in the database.
+  public func keep(_ reel: UUID) { try? FileManager.default.removeItem(at: mark(folder(of: reel))) }
+  private func mark(_ folder: URL) -> URL { folder.appending(path: Self.unsaved) }
+
   /// Videos copied in just before the app stopped, so their reel was never saved. They go to the Trash.
-  /// With no reels at all nothing is touched: the database may have been lost, and the videos be all that is left.
-  func discardUnknown(keeping reels: Set<UUID>) {
-    guard !reels.isEmpty else { return }
+  /// Only marked ones: any other video missing from the database may be the last thing left of a lost one.
+  func discardUnsaved(knowing reels: Set<UUID>) {
     for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
-      guard let id = UUID(uuidString: folder.lastPathComponent), !reels.contains(id) else { continue }
-      try? discard(folder)
+      guard let id = UUID(uuidString: folder.lastPathComponent),
+        FileManager.default.fileExists(atPath: mark(folder).path)
+      else { continue }
+      if reels.contains(id) { keep(id) } else { try? discard(folder) }
     }
   }
 

@@ -5,13 +5,13 @@
   public enum SampleVideo {
     public static func make(
       at file: URL, seconds: Double, width: Int, height: Int, rotated: Bool = false, red: Double = 0.2,
-      green: Double = 0.4, blue: Double = 0.6, sound: Bool = false, noise: Bool = false
+      green: Double = 0.4, blue: Double = 0.6, sound: Bool = false, noise: Bool = false, half: Bool = false
     ) async throws {
       nonisolated(unsafe) let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
       try await VideoConverter.away {
         try write(
           with: writer, seconds: seconds, width: width, height: height, rotated: rotated, red: red, green: green,
-          blue: blue, sound: sound, noise: noise)
+          blue: blue, sound: sound, noise: noise, half: half)
       }
       await writer.finishWriting()
       if let error = writer.error { throw error }
@@ -19,7 +19,7 @@
 
     private static func write(
       with writer: AVAssetWriter, seconds: Double, width: Int, height: Int, rotated: Bool, red: Double, green: Double,
-      blue: Double, sound: Bool, noise: Bool
+      blue: Double, sound: Bool, noise: Bool, half: Bool
     ) throws {
       var settings: [String: Any] = [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
@@ -44,7 +44,7 @@
       let row = CVPixelBufferGetBytesPerRow(buffer)
       let bytes = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
       let pixel = [UInt8(blue * 255), UInt8(green * 255), UInt8(red * 255), 255]
-      for y in 0..<height { for x in 0..<width * 4 { bytes[y * row + x] = pixel[x % 4] } }
+      for y in 0..<height { for x in 0..<width * 4 { bytes[y * row + x] = half && x >= width * 2 ? 0 : pixel[x % 4] } }
       CVPixelBufferUnlockBaseAddress(buffer, [])
       // The first frame, and one just before the end, are enough to fill the time. Noise is new in every frame.
       for time in noise ? (0..<Int(seconds * 30)).map({ Double($0) / 30 }) : [0, max(seconds - 0.1, 0.1)] {
