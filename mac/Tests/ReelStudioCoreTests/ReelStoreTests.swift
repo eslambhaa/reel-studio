@@ -197,6 +197,16 @@ extension ReelStore {
     }
   }
 
+  @Test func anOldOpenFolderIsClosed() async throws {
+    try await withTemporaryDirectory { directory in
+      try FileManager.default.createDirectory(
+        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+      _ = try ReelStore(directory: directory)
+      let mode = try FileManager.default.attributesOfItem(atPath: directory.path)[.posixPermissions]
+      #expect(mode as? Int == 0o700)
+    }
+  }
+
   @Test func schemaMatchesTheSharedFile() throws {
     let shared = try String(contentsOf: repoRoot.appending(path: "shared/schema/001.sql"), encoding: .utf8)
     #expect(Schema.migrations.first == shared)

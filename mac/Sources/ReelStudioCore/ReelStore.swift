@@ -10,6 +10,8 @@ public actor ReelStore {
     do {
       try files.createDirectory(
         at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      // The attributes above are only for a new folder.
+      try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     } catch { throw DatabaseError.failed(error.localizedDescription) }
     func size(_ path: String) -> Int { (try? files.attributesOfItem(atPath: path)[.size] as? Int) ?? 0 }
     // SQLite would start an empty file here and throw the leftovers away.
