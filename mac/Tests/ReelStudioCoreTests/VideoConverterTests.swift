@@ -100,7 +100,7 @@
         try await VideoConverter.convert(source, to: output)
         let size = try #require(try output.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         print("12 busy seconds: \(size) bytes in \(Date.now.timeIntervalSince(start)) s")
-        #expect(Double(size) < 10_000_000 / 8 * 12 * 1.05)
+        #expect(size < 15_750_000)  // 12 seconds at 10 Mbit/s, and 5% more
       }
     }
 
