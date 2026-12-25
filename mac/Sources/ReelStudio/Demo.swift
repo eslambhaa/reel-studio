@@ -14,9 +14,9 @@
           title: title, videoPath: "/demo.mp4", replyKeyword: keyword, createdAt: now.addingTimeInterval(-hours * 60))
         try await store.save(reel)
         for platform in platforms {
-          var post = Post(reelID: reel.id, platform: platform, scheduledAt: now.addingTimeInterval(hours * 3600))
-          for event in events { try post.apply(event, at: min(now, post.scheduledAt ?? now)) }
-          try await store.save(post)
+          let post = Post(reelID: reel.id, platform: platform, scheduledAt: now.addingTimeInterval(hours * 3600))
+          try await store.add(post)
+          for event in events { try await store.apply(event, to: post.id, at: min(now, post.scheduledAt ?? now)) }
         }
       }
       try await add("3 أخطاء في الإضاءة", "إضاءة", 3, [.submit], [.instagram, .facebook])

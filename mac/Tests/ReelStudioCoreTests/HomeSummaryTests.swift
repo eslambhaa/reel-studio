@@ -16,26 +16,32 @@ private func post(_ reel: Reel, _ status: PostStatus, in hours: Double, on platf
   @Test func upcomingIsScheduledPostsSoonestFirst() {
     let summary = HomeSummary(
       reels: [a, b],
-      posts: [post(a, .scheduled, in: 30), post(b, .scheduled, in: 2), post(b, .draft, in: 1, on: .facebook)])
+      posts: [post(a, .scheduled, in: 30), post(b, .scheduled, in: 2), post(b, .draft, in: 1, on: .facebook)], now: now)
     #expect(summary.upcoming.map(\.reel.title) == ["ب", "أ"])
     #expect(summary.needsYou.isEmpty)
   }
 
+  /// Late, but still allowed to go out: it is not "coming", and it must not vanish from the screen.
+  @Test(arguments: [0, -1]) func aPostWhoseTimePassedMovesToNeedsYou(hours: Double) {
+    let summary = HomeSummary(reels: [a], posts: [post(a, .scheduled, in: hours)], now: now)
+    #expect(summary.upcoming.isEmpty && summary.needsYou.count == 1)
+  }
+
   @Test(arguments: PostStatus.allCases) func onlyStuckPostsNeedYou(status: PostStatus) {
-    let summary = HomeSummary(reels: [a], posts: [post(a, status, in: 1)])
+    let summary = HomeSummary(reels: [a], posts: [post(a, status, in: 1)], now: now)
     #expect(summary.needsYou.isEmpty == ![.awaitingApproval, .failed, .missed, .unknown].contains(status))
   }
 
   @Test func aReelOnTwoPlatformsCountsOnce() {
     let summary = HomeSummary(
       reels: [a, b],
-      posts: [post(a, .published, in: -1), post(a, .published, in: -1, on: .facebook), post(b, .scheduled, in: 1)])
+      posts: [post(a, .published, in: -1), post(a, .published, in: -1, on: .facebook), post(b, .scheduled, in: 1)], now: now)
     #expect(summary.publishedReels == 1)
   }
 
   @Test func postsWithoutAReelAreIgnored() {
     let summary = HomeSummary(
-      reels: [], posts: [post(a, .scheduled, in: 1), post(a, .failed, in: 1), post(a, .published, in: 1)])
+      reels: [], posts: [post(a, .scheduled, in: 1), post(a, .failed, in: 1), post(a, .published, in: 1)], now: now)
     #expect(summary.upcoming.isEmpty && summary.needsYou.isEmpty && summary.publishedReels == 0)
   }
 }

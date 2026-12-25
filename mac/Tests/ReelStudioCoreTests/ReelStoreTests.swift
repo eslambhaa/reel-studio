@@ -21,6 +21,16 @@ func sampleReel(title: String = "3 أخطاء في الإضاءة 💡 (Part 2)"
     createdAt: createdAt)
 }
 
+extension ReelStore {
+  /// Saves a post the way the app does: a draft, then submitted and approved.
+  @discardableResult func addApproved(_ reel: Reel, on platform: Platform = .instagram, due: Date) throws -> Post {
+    let post = Post(reelID: reel.id, platform: platform, scheduledAt: due)
+    try add(post)
+    try apply(.submit, to: post.id, at: due)
+    return try apply(.approve, to: post.id, at: due)
+  }
+}
+
 @Suite struct ReelStoreTests {
   @Test func reelSurvivesReopen() async throws {
     try await withTemporaryDirectory { directory in
@@ -99,13 +109,12 @@ func sampleReel(title: String = "3 أخطاء في الإضاءة 💡 (Part 2)"
       let reel = sampleReel()
       try await store.save(reel)
       let good = Post(reelID: reel.id, platform: .instagram)
-      try await store.save(good)
+      try await store.add(good)
       let other = try Database(file: databaseFile(directory))
       try other.execute(
         "INSERT INTO posts (id, reel_id, platform, status) VALUES ('\(UUID())', '\(reel.id.uuidString)', 'tiktok', 'draft')"
       )
-      _ = try await store.expireLatePosts(at: .now)
-      let library = try await store.library()
+      let library = try await store.library(at: .now)
       #expect(library.reels == [reel])
       #expect(library.posts == [good])
       #expect(library.unreadable == 1)
@@ -147,6 +156,36 @@ func sampleReel(title: String = "3 أخطاء في الإضاءة 💡 (Part 2)"
       let store = try ReelStore(directory: directory)
       try await store.save(sampleReel(title: "'); DROP TABLE reels;--"))
       #expect(try await store.reels().first?.title == "'); DROP TABLE reels;--")
+    }
+  }
+
+  @Test func aHiddenNULDoesNotCutTheText() async throws {
+    try await withTemporaryDirectory { directory in
+      let reel = sampleReel(title: "A\u{0}ب")
+      try await ReelStore(directory: directory).save(reel)
+      #expect(try await ReelStore(directory: directory).reels() == [reel])
+    }
+  }
+
+  /// Only the reels are damaged, and a post is late: reading must fail before anything is written.
+  @Test func damageFoundWhileReadingLeavesTheFileUntouched() async throws {
+    try await withTemporaryDirectory { directory in
+      let now = Date(timeIntervalSince1970: 1_800_000_000)
+      let reel = sampleReel()
+      let first = try ReelStore(directory: directory)
+      try await first.save(reel)
+      try await first.addApproved(reel, due: now)
+      let file = databaseFile(directory)
+      let database = try Database(file: file)
+      let page = try #require(
+        try database.query("SELECT rootpage FROM sqlite_master WHERE name = 'reels'") { $0.integer(0) }.first)
+      let size = try #require(try database.query("PRAGMA page_size") { $0.integer(0) }.first)
+      var bytes = try Data(contentsOf: file)
+      bytes[Int((page - 1) * size)] = 0  // the page's type
+      try bytes.write(to: file)
+      let store = try ReelStore(directory: directory)
+      await #expect(throws: DatabaseError.damaged) { try await store.library(at: now.addingTimeInterval(3 * 3600)) }
+      #expect(try Data(contentsOf: file) == bytes)
     }
   }
 

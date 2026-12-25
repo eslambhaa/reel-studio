@@ -12,7 +12,7 @@ public struct HomeSummary: Sendable {
   public let needsYou: [Item]
   public let publishedReels: Int
 
-  public init(reels: [Reel], posts: [Post]) {
+  public init(reels: [Reel], posts: [Post], now: Date) {
     let byID = Dictionary(uniqueKeysWithValues: reels.map { ($0.id, $0) })
     let items = posts.compactMap { post in byID[post.reelID].map { Item(reel: $0, post: post) } }
       .sorted {
@@ -20,8 +20,12 @@ public struct HomeSummary: Sendable {
           $1.post.scheduledAt ?? .distantFuture, $1.id.uuidString
         )
       }
-    upcoming = items.filter { $0.post.status == .scheduled }
-    needsYou = items.filter { [.awaitingApproval, .failed, .missed, .unknown].contains($0.post.status) }
+    // A scheduled post always has a time. One whose time passed is not "coming", and must not vanish either.
+    func isOverdue(_ post: Post) -> Bool { post.status == .scheduled && post.scheduledAt.map { $0 <= now } ?? true }
+    upcoming = items.filter { $0.post.status == .scheduled && !isOverdue($0.post) }
+    needsYou = items.filter {
+      [.awaitingApproval, .failed, .missed, .unknown].contains($0.post.status) || isOverdue($0.post)
+    }
     publishedReels = Set(items.filter { $0.post.status == .published }.map(\.reel.id)).count
   }
 }

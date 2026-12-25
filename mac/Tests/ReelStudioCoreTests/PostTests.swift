@@ -68,12 +68,10 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
       let store = try ReelStore(directory: directory)
       let reel = sampleReel()
       try await store.save(reel)
-      let late = post(.scheduled, reel: reel.id, on: .instagram)
-      let soon = post(.scheduled, due: now.addingTimeInterval(200 * 60), reel: reel.id, on: .facebook)
-      try await store.save(late)
-      try await store.save(soon)
-      let missed = try await store.expireLatePosts(at: now.addingTimeInterval(121 * 60))
-      #expect(missed.map(\.id) == [late.id])
+      let late = try await store.addApproved(reel, on: .instagram, due: now)
+      let soon = try await store.addApproved(reel, on: .facebook, due: now.addingTimeInterval(200 * 60))
+      let read = try await store.library(at: now.addingTimeInterval(121 * 60)).posts
+      #expect(read.first { $0.id == late.id }?.status == .missed)
       let saved = try await ReelStore(directory: directory).posts()
       #expect(saved.first { $0.id == late.id }?.status == .missed)
       #expect(saved.first { $0.id == soon.id } == soon)
@@ -85,13 +83,34 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
       let store = try ReelStore(directory: directory)
       var reel = sampleReel()
       try await store.save(reel)
-      try await store.save(post(.scheduled, reel: reel.id))
+      let approved = try await store.addApproved(reel, due: now)
       try await store.save(reel)  // nothing changed
       #expect(try await store.posts().map(\.status) == [.scheduled])
       reel.caption = "كلام جديد"
       try await store.save(reel)
       let saved = try #require(try await store.posts().first)
       #expect(saved.status == .awaitingApproval && saved.approvedAt == nil)
+      // The copy read before the change still says "approved". It must not get back in, or start.
+      await #expect(throws: DatabaseError.self) { try await store.add(approved) }
+      await #expect(throws: TransitionError(from: .awaitingApproval, event: .start)) {
+        try await store.apply(.start, to: approved.id, at: now)
+      }
+      #expect(try await store.posts() == [saved])
+    }
+  }
+
+  @Test func aNewPostIsADraftAndIsAddedOnce() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel()
+      try await store.save(reel)
+      await #expect(throws: DatabaseError.self) { try await store.add(post(.scheduled, reel: reel.id)) }
+      let draft = post(.draft, reel: reel.id)
+      try await store.add(draft)
+      try await store.apply(.submit, to: draft.id, at: now)
+      await #expect(throws: DatabaseError.self) { try await store.add(draft) }
+      #expect(try await store.posts().map(\.status) == [.awaitingApproval])
+      await #expect(throws: DatabaseError.self) { try await store.apply(.submit, to: UUID(), at: now) }
     }
   }
 
@@ -110,7 +129,7 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
   @Test func aPostNeedsItsReel() async throws {
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)
-      await #expect(throws: DatabaseError.self) { try await store.save(post(.draft)) }
+      await #expect(throws: DatabaseError.self) { try await store.add(post(.draft)) }
     }
   }
 }

@@ -10,7 +10,7 @@ struct HomeView: View {
     if reels.isEmpty {
       EmptyHomeView()
     } else {
-      let summary = HomeSummary(reels: reels, posts: posts)
+      let summary = HomeSummary(reels: reels, posts: posts, now: now)
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           PageTitle("حالة النشر", "اللي جاي، واللي محتاجك.")

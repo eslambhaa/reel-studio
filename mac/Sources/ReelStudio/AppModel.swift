@@ -34,8 +34,7 @@ final class AppModel {
     do {
       let store = try self.store ?? open()
       self.store = store
-      _ = try await store.expireLatePosts(at: now)
-      (reels, posts, unreadable) = try await store.library()
+      (reels, posts, unreadable) = try await store.library(at: now)
       self.now = now
       problem = nil
     } catch {

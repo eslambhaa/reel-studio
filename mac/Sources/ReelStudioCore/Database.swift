@@ -62,11 +62,12 @@ final class Database {
     }
   }
 
-  func transaction(_ body: () throws -> Void) throws {
+  func transaction<T>(_ body: () throws -> T) throws -> T {
     try execute("BEGIN IMMEDIATE")
     do {
-      try body()
+      let result = try body()
       try execute("COMMIT")
+      return result
     } catch {
       try? execute("ROLLBACK")
       throw error
@@ -77,7 +78,9 @@ final class Database {
     let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)  // SQLITE_TRANSIENT
     let code =
       switch value {
-      case .text(let text): sqlite3_bind_text(statement, index, text, -1, copy)
+      // With its length: a text may hold a NUL character, and SQLite would cut it there.
+      case .text(let text):
+        sqlite3_bind_text64(statement, index, text, UInt64(text.utf8.count), copy, UInt8(SQLITE_UTF8))
       case .integer(let number): sqlite3_bind_int64(statement, index, number)
       case .null: sqlite3_bind_null(statement, index)
       }
@@ -95,7 +98,11 @@ final class Database {
     let statement: OpaquePointer
 
     func integer(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
-    func text(_ column: Int32) -> String? { sqlite3_column_text(statement, column).map { String(cString: $0) } }
+    func text(_ column: Int32) -> String? {
+      guard let bytes = sqlite3_column_text(statement, column) else { return nil }
+      let count = Int(sqlite3_column_bytes(statement, column))
+      return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+    }
     func requiredText(_ column: Int32) throws -> String {
       guard let value = text(column) else { throw DatabaseError.failed("Missing value in column \(column)") }
       return value

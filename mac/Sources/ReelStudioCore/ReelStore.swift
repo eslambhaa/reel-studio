@@ -50,7 +50,7 @@ public actor ReelStore {
       guard changed else { return }
       for var post in try posts() where post.reelID == reel.id && post.status == .scheduled {
         try post.apply(.edit, at: .now)
-        try save(post)
+        try write(post)
       }
     }
   }
@@ -72,9 +72,14 @@ public actor ReelStore {
       ])
   }
 
-  /// What can be read. `unreadable` counts rows that were skipped; they stay in the file untouched.
-  public func library() throws -> (reels: [Reel], posts: [Post], unreadable: Int) {
-    let (reels, posts) = (try storedReels(), try storedPosts())
+  /// What can be read, after marking late posts as missed. `unreadable` counts rows that were skipped; they stay in
+  /// the file untouched. One transaction: if anything is damaged, nothing in the file changes.
+  public func library(at now: Date) throws -> (reels: [Reel], posts: [Post], unreadable: Int) {
+    let (reels, posts) = try database.transaction {
+      let reels = try storedReels()
+      try expireLatePosts(at: now)
+      return (reels, try storedPosts())
+    }
     let (goodReels, goodPosts) = (reels.compactMap(\.self), posts.compactMap(\.self))
     return (goodReels, goodPosts, reels.count + posts.count - goodReels.count - goodPosts.count)
   }
@@ -103,7 +108,29 @@ public actor ReelStore {
     try database.run("DELETE FROM reels WHERE id = ?", [.text(id.uuidString)])
   }
 
-  public func save(_ post: Post) throws {
+  /// New posts start as drafts. There is no way to save a changed copy: it could bring back a cancelled approval.
+  public func add(_ post: Post) throws {
+    guard post.status == .draft else { throw DatabaseError.failed("A new post must be a draft") }
+    try database.transaction {
+      guard try storedPost(post.id) == nil else { throw DatabaseError.failed("The post is already saved") }
+      try write(post)
+    }
+  }
+
+  /// Applies the event to the post as it is stored now, not to the copy the caller read earlier.
+  @discardableResult
+  public func apply(_ event: PostEvent, to id: UUID, at now: Date) throws -> Post {
+    try database.transaction {
+      guard var post = try storedPost(id) else { throw DatabaseError.failed("No such post") }
+      try post.apply(event, at: now)
+      try write(post)
+      return post
+    }
+  }
+
+  private func storedPost(_ id: UUID) throws -> Post? { try posts().first { $0.id == id } }
+
+  private func write(_ post: Post) throws {
     try database.run(
       """
       INSERT INTO posts (id, reel_id, platform, status, scheduled_at, approved_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -129,17 +156,12 @@ public actor ReelStore {
     }
   }
 
-  /// Marks scheduled posts whose time passed too long ago, so nothing goes out hours late. Returns them.
-  public func expireLatePosts(at now: Date) throws -> [Post] {
-    var missed: [Post] = []
-    try database.transaction {
-      for var post in try posts() where post.isTooLate(at: now) {
-        try post.apply(.expire, at: now)
-        try save(post)
-        missed.append(post)
-      }
+  /// Marks scheduled posts whose time passed too long ago, so nothing goes out hours late.
+  private func expireLatePosts(at now: Date) throws {
+    for var post in try posts() where post.isTooLate(at: now) {
+      try post.apply(.expire, at: now)
+      try write(post)
     }
-    return missed
   }
 }
 
