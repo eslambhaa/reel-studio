@@ -1,0 +1,15 @@
+[
+  {"from": "draft", "event": "submit", "to": "awaitingApproval"},
+  {"from": "awaitingApproval", "event": "approve", "to": "scheduled"},
+  {"from": "awaitingApproval", "event": "edit", "to": "awaitingApproval"},
+  {"from": "scheduled", "event": "edit", "to": "awaitingApproval"},
+  {"from": "failed", "event": "edit", "to": "awaitingApproval"},
+  {"from": "missed", "event": "edit", "to": "awaitingApproval"},
+  {"from": "scheduled", "event": "start", "to": "publishing"},
+  {"from": "scheduled", "event": "expire", "to": "missed"},
+  {"from": "publishing", "event": "succeed", "to": "published"},
+  {"from": "publishing", "event": "failBeforeSend", "to": "failed"},
+  {"from": "publishing", "event": "loseTrack", "to": "unknown"},
+  {"from": "unknown", "event": "confirmPublished", "to": "published"},
+  {"from": "unknown", "event": "confirmNotPublished", "to": "failed"}
+]

@@ -1,0 +1,30 @@
+import Foundation
+
+public enum ArabicDate {
+  /// Arabic words with Western digits, as everywhere in the app.
+  private static let locale = Locale(identifier: "ar_EG@numbers=latn")
+
+  public static func text(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    let days =
+      calendar.dateComponents(
+        [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)
+      ).day ?? 0
+    let day =
+      switch days {
+      case 0: "النهارده"
+      case 1: "بكرة"
+      case -1: "امبارح"
+      default: format("EEEE d MMMM", date, calendar)
+      }
+    return "\(day)، \(format("h:mm a", date, calendar))"
+  }
+
+  private static func format(_ pattern: String, _ date: Date, _ calendar: Calendar) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.calendar = calendar
+    formatter.timeZone = calendar.timeZone
+    formatter.dateFormat = pattern
+    return formatter.string(from: date)
+  }
+}

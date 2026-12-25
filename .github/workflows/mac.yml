@@ -1,0 +1,26 @@
+name: mac
+on:
+  push:
+    branches: [main]
+    paths: ["mac/**", "shared/**", ".github/workflows/mac.yml"]
+  pull_request:
+    paths: ["mac/**", "shared/**", ".github/workflows/mac.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift test
+      - run: ./scripts/build-app.sh
