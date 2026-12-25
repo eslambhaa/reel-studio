@@ -1,0 +1,94 @@
+import Foundation
+
+public struct VideoInfo: Equatable, Codable, Sendable {
+  public let seconds: Double
+  public let width: Int
+  public let height: Int
+
+  public init(seconds: Double, width: Int, height: Int) {
+    (self.seconds, self.width, self.height) = (seconds, width, height)
+  }
+}
+
+/// What stands between a draft and approval. Cases for Windows too: shared/cases/reel-check.json.
+/// File size, frame rate and codecs are left to the video conversion that comes with publishing.
+public enum ReelProblem: Hashable, CaseIterable, Sendable {
+  case noVideo, tooShort
+  case tooLong(Platform)
+  case notVertical
+  case captionTooLong, tooManyHashtags, tooManyMentions
+  case keywordWithoutLink, linkWithoutKeyword
+  case noPlatform, noTime, timePassed
+
+  public static let allCases: [ReelProblem] =
+    [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
+      .notVertical, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink, .linkWithoutKeyword,
+      .noPlatform, .noTime, .timePassed,
+    ]
+
+  /// A wide video can go out, cropped or with bars. Everything else would be refused or useless.
+  public var blocks: Bool { self != .notVertical }
+
+  /// The name in the shared cases.
+  var name: String {
+    if case .tooLong(let platform) = self { return "tooLong:\(platform.rawValue)" }
+    return "\(self)"
+  }
+}
+
+extension Platform {
+  public var longestSeconds: Double {
+    switch self {
+    case .instagram: 15 * 60
+    case .facebook: 90
+    }
+  }
+}
+
+extension ReelDraft {
+  public static let captionLimit = 2200
+
+  public func problems(video: VideoInfo?, now: Date) -> [ReelProblem] {
+    var found: Set<ReelProblem> = []
+    if let video {
+      if video.seconds < 3 { found.insert(.tooShort) }
+      for platform in platforms where video.seconds > platform.longestSeconds { found.insert(.tooLong(platform)) }
+      if video.width >= video.height { found.insert(.notVertical) }
+    } else {
+      found.insert(.noVideo)
+    }
+    if reel.caption.utf16.count > Self.captionLimit { found.insert(.captionTooLong) }
+    if CaptionMarks.count("#", in: reel.caption) > 30 { found.insert(.tooManyHashtags) }
+    if CaptionMarks.count("@", in: reel.caption) > 20 { found.insert(.tooManyMentions) }
+    let hasKeyword = !(reel.replyKeyword ?? "").allSatisfy(\.isWhitespace)
+    if hasKeyword && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
+    if !hasKeyword && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }
+    if platforms.isEmpty { found.insert(.noPlatform) }
+    if let scheduledAt { if scheduledAt <= now { found.insert(.timePassed) } } else { found.insert(.noTime) }
+    return ReelProblem.allCases.filter(found.contains)
+  }
+}
+
+enum CaptionMarks {
+  /// Hashtags or mentions: the mark, not in the middle of a word, with a word after it.
+  static func count(_ mark: Character, in caption: String) -> Int {
+    func isWord(_ character: Character?) -> Bool { character.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false }
+    let text = Array(caption)
+    return text.indices.count { index in
+      text[index] == mark && !isWord(index > 0 ? text[index - 1] : nil)
+        && isWord(index + 1 < text.count ? text[index + 1] : nil)
+    }
+  }
+}
+
+public enum ReplyLink {
+  /// People paste links without https://. Only web links are accepted: this one is sent to strangers.
+  public static func parse(_ text: String) -> URL? {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let url = URL(string: text.contains("://") ? text : "https://\(text)"),
+      ["https", "http"].contains(url.scheme?.lowercased()), url.user() == nil,
+      let host = url.host(), host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("%")
+    else { return nil }
+    return url
+  }
+}
