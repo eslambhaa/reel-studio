@@ -80,6 +80,9 @@ public struct Post: Identifiable, Equatable, Sendable {
   /// Once it starts going out, the reel must stay as it was approved.
   var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }
 
+  /// Its time came and it has not started. Not "coming", and it must not vanish from the screen either.
+  public func isOverdue(at now: Date) -> Bool { status == .scheduled && scheduledAt.map { $0 <= now } ?? true }
+
   public func isTooLate(at now: Date) -> Bool {
     guard status == .scheduled, let scheduledAt else { return false }
     return now.timeIntervalSince(scheduledAt) > Self.latestStart

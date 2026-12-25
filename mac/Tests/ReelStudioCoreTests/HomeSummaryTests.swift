@@ -48,6 +48,24 @@ private func date(_ day: Int, _ hour: Int, _ minute: Int = 0, month: Int = 12, y
   calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
 }
 
+@Suite struct ReelFilterTests {
+  let reel = sampleReel()
+
+  @Test(arguments: PostStatus.allCases) func everyStatusHasOneFilter(status: PostStatus) {
+    let entry = ReelEntry(reel: reel, posts: [post(reel, status, in: 1)])
+    #expect(ReelFilter.all.includes(entry, now: now))
+    #expect(ReelFilter.unfinished.includes(entry, now: now) == [.draft, .awaitingApproval].contains(status))
+    #expect(ReelFilter.problems.includes(entry, now: now) == [.failed, .missed, .unknown].contains(status))
+  }
+
+  @Test func anOverdueReelIsAProblemAndAnEmptyOneIsUnfinished() {
+    let overdue = ReelEntry(reel: reel, posts: [post(reel, .scheduled, in: -1)])
+    #expect(ReelFilter.problems.includes(overdue, now: now) && !ReelFilter.unfinished.includes(overdue, now: now))
+    let empty = ReelEntry(reel: reel, posts: [])
+    #expect(ReelFilter.unfinished.includes(empty, now: now))
+  }
+}
+
 @Suite struct WeekTests {
   let a = sampleReel(title: "أ"), b = sampleReel(title: "ب")
 

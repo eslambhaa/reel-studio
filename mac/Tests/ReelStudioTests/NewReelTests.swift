@@ -163,6 +163,12 @@
         await model.saveNewReel(thenReview: true)
         let id = try #require(model.entries.first?.id)
         #expect(model.screen == .reel(id) && model.newReel.video == nil)
+        #expect(model.entries.first?.status == .awaitingApproval)
+        await model.show(.newReel)
+        await model.newReel.choose(file, in: library.media)
+        await model.saveNewReel(thenReview: false)
+        #expect(model.screen == .reels)  // where the draft can be seen
+        #expect(Set(model.entries.map(\.status)) == [.awaitingApproval, .draft])
       }
     }
 

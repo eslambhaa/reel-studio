@@ -1,3 +1,4 @@
+import AppKit
 import ReelStudioCore
 import SwiftUI
 
@@ -12,6 +13,13 @@ struct TokenStyle: ShapeStyle {
   func resolve(in environment: EnvironmentValues) -> Color.Resolved {
     let c = token.value(dark: environment.colorScheme == .dark, theme: environment.appTheme)
     return Color.Resolved(red: Float(c.r), green: Float(c.g), blue: Float(c.b), opacity: Float(c.a))
+  }
+}
+
+extension NSColor {
+  static func token(_ token: ColorToken, dark: Bool, theme: AppTheme) -> NSColor {
+    let c = token.value(dark: dark, theme: theme)
+    return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
   }
 }
 

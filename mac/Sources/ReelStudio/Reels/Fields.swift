@@ -1,3 +1,4 @@
+import AppKit
 import ReelStudioCore
 import SwiftUI
 
@@ -30,30 +31,160 @@ extension Platform {
   }
 }
 
+/// Disabled, it is plain text: readable, and it can be selected and copied.
 struct LabeledField: View {
   let title: String
   @Binding var text: String
   var prompt = ""
   var lines = 1
-  /// Links and file names read left to right.
+  /// Links read left to right.
   var isLatin = false
+  /// When a card's title already says it.
+  var hidesTitle = false
   @Environment(\.isEnabled) private var isEnabled
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(title).font(.plex(13)).foregroundStyle(.token(.muted)).accessibilityHidden(true)
-      TextField(
-        title, text: $text, prompt: Text(prompt).foregroundStyle(.token(.muted)),
-        axis: lines > 1 ? .vertical : .horizontal
-      )
-      .textFieldStyle(.plain)
-      .lineLimit(lines, reservesSpace: true)
-      .font(.plex(15)).foregroundStyle(.token(.fg))
-      .environment(\.layoutDirection, isLatin && !text.isEmpty ? .leftToRight : .rightToLeft)
+      if !hidesTitle {
+        Text(title).font(.plex(13)).foregroundStyle(.token(.muted)).accessibilityHidden(true)
+      }
+      Group {
+        if isEnabled {
+          editable
+        } else {
+          Text(text.isEmpty ? "فاضي" : text)
+            .foregroundStyle(.token(text.isEmpty ? .muted : .fg))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("\(title): \(text.isEmpty ? "فاضي" : text)")
+        }
+      }
+      .font(.plex(15))
       .padding(.horizontal, 14).padding(.vertical, 11)
       .frame(minHeight: 46)
       .background { if isEnabled { RoundedRectangle(cornerRadius: 14).fill(.token(.fill)) } }
       .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
+    }
+  }
+
+  @ViewBuilder private var editable: some View {
+    if lines > 1 {
+      ArabicTextEditor(text: $text).frame(height: CGFloat(lines) * 24)
+        .overlay(alignment: .topLeading) {
+          if text.isEmpty { Text(prompt).foregroundStyle(.token(.muted)).allowsHitTesting(false) }
+        }
+        .accessibilityLabel(title)
+    } else {
+      ArabicTextField(title: title, text: $text, prompt: prompt, isLatin: isLatin)
+    }
+  }
+}
+
+/// SwiftUI's fields follow the Mac's language, so on an English Mac Arabic starts from the left. These start from the
+/// right, whatever the Mac's language.
+struct ArabicTextField: NSViewRepresentable {
+  let title: String
+  @Binding var text: String
+  var prompt = ""
+  var isLatin = false
+  var size: CGFloat = 15
+  var weight = Font.Weight.regular
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.appTheme) private var theme
+
+  func makeNSView(context: Context) -> NSTextField {
+    let field = NSTextField()
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.lineBreakMode = .byTruncatingTail
+    field.cell?.isScrollable = true
+    field.cell?.wraps = false
+    field.delegate = context.coordinator
+    field.setAccessibilityLabel(title)
+    field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    return field
+  }
+
+  func updateNSView(_ field: NSTextField, context: Context) {
+    context.coordinator.text = $text
+    let font = NSFont.plex(size, weight)
+    field.font = font
+    field.textColor = .token(.fg, dark: scheme == .dark, theme: theme)
+    // A link is left to right inside, and still sits at the right like every other field.
+    field.alignment = .right
+    field.baseWritingDirection = isLatin && !text.isEmpty ? .leftToRight : .rightToLeft
+    let style = NSMutableParagraphStyle()
+    style.alignment = .right
+    style.baseWritingDirection = .rightToLeft
+    field.placeholderAttributedString = NSAttributedString(
+      string: prompt,
+      attributes: [
+        .font: font, .foregroundColor: NSColor.token(.muted, dark: scheme == .dark, theme: theme),
+        .paragraphStyle: style,
+      ])
+    if field.stringValue != text { field.stringValue = text }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+  final class Coordinator: NSObject, NSTextFieldDelegate {
+    var text: Binding<String>
+    init(text: Binding<String>) { self.text = text }
+    func controlTextDidChange(_ notification: Notification) {
+      if let field = notification.object as? NSTextField { text.wrappedValue = field.stringValue }
+    }
+  }
+}
+
+struct ArabicTextEditor: NSViewRepresentable {
+  @Binding var text: String
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.appTheme) private var theme
+
+  func makeNSView(context: Context) -> NSScrollView {
+    let scroll = NSTextView.scrollableTextView()
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    guard let view = scroll.documentView as? NSTextView else { return scroll }
+    view.drawsBackground = false
+    view.isRichText = false
+    view.allowsUndo = true
+    view.textContainerInset = .zero
+    view.textContainer?.lineFragmentPadding = 0
+    view.delegate = context.coordinator
+    return scroll
+  }
+
+  func updateNSView(_ scroll: NSScrollView, context: Context) {
+    context.coordinator.text = $text
+    guard let view = scroll.documentView as? NSTextView else { return }
+    if view.string != text { view.string = text }
+    view.font = .plex(15, .regular)
+    view.textColor = .token(.fg, dark: scheme == .dark, theme: theme)
+    view.insertionPointColor = view.textColor ?? .labelColor
+    view.alignment = .right
+    view.baseWritingDirection = .rightToLeft
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+  final class Coordinator: NSObject, NSTextViewDelegate {
+    var text: Binding<String>
+    init(text: Binding<String>) { self.text = text }
+    func textDidChange(_ notification: Notification) {
+      if let view = notification.object as? NSTextView { text.wrappedValue = view.string }
+    }
+    /// Tab moves on, as in every form.
+    func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+      switch selector {
+      case #selector(NSResponder.insertTab(_:)): view.window?.selectNextKeyView(nil)
+      case #selector(NSResponder.insertBacktab(_:)): view.window?.selectPreviousKeyView(nil)
+      default: return false
+      }
+      return true
     }
   }
 }
@@ -63,8 +194,23 @@ struct SwitchRow: View {
   let title: String
   var detail = ""
   @Binding var isOn: Bool
+  @Environment(\.isEnabled) private var isEnabled
 
   var body: some View {
+    if isEnabled {
+      toggle
+    } else {
+      HStack {
+        Text(title)
+        Spacer()
+        Text(isOn ? "أيوه" : "لأ")
+      }
+      .font(.plex(15)).foregroundStyle(.token(.fg)).frame(minHeight: 44)
+      .accessibilityElement(children: .combine)
+    }
+  }
+
+  private var toggle: some View {
     Toggle(isOn: $isOn) {
       VStack(alignment: .leading, spacing: 0) {
         Text(title).font(.plex(15)).foregroundStyle(.token(.fg))
@@ -184,7 +330,7 @@ struct WarningRow: View {
   var body: some View {
     HStack(alignment: .top, spacing: 8) {
       IconView(.alert, size: 18)
-      Text(text).fixedSize(horizontal: false, vertical: true)
+      Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
     }
     .font(.plex(13)).foregroundStyle(.token(isBad ? .badInk : .warnInk))
     .frame(maxWidth: .infinity, alignment: .leading)

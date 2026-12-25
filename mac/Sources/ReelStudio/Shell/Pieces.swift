@@ -1,3 +1,4 @@
+import ImageIO
 import ReelStudioCore
 import SwiftUI
 
@@ -47,17 +48,44 @@ extension Platform {
 }
 
 struct CoverTile: View {
+  var picture: URL?
   var icon: CGFloat = 17
   var radius: CGFloat = 10
   var fill = ColorToken.fill
   var ink = ColorToken.muted
+  @State private var image: CGImage?
 
   var body: some View {
     RoundedRectangle(cornerRadius: radius)
       .strokeBorder(.token(.border), lineWidth: fill == .card ? 1 : 0)
       .background(.token(fill), in: .rect(cornerRadius: radius))
-      .overlay { IconView(.play, size: icon).foregroundStyle(.token(ink)) }
+      .overlay { IconView(.play, size: icon).foregroundStyle(.token(ink)).opacity(image == nil ? 1 : 0) }
+      .overlay {
+        if let image {
+          // In an overlay, so a wide picture cannot stretch the tile.
+          Color.clear.overlay { Image(decorative: image, scale: 1).resizable().scaledToFill() }
+            .clipShape(.rect(cornerRadius: radius))
+        }
+      }
       .accessibilityHidden(true)
+      .task(id: picture) { image = if let picture { await Thumbnails.shared.image(picture) } else { nil } }
+  }
+}
+
+/// Small pictures, read off the main thread and kept. A cover's file name never gets a second picture.
+actor Thumbnails {
+  static let shared = Thumbnails()
+  private let cache = NSCache<NSURL, CGImage>()
+
+  func image(_ file: URL) -> CGImage? {
+    if let image = cache.object(forKey: file as NSURL) { return image }
+    let options =
+      [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    else { return nil }
+    cache.setObject(image, forKey: file as NSURL)
+    return image
   }
 }
 
@@ -131,9 +159,11 @@ struct PrimaryButton: ButtonStyle {
 }
 
 struct QuietButton: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(.plex(15)).foregroundStyle(.token(.fg))
+      .font(.plex(15)).foregroundStyle(.token(isEnabled ? .fg : .muted))
       .padding(.horizontal, 20).frame(minHeight: 44)
       .background(.token(.fill), in: .capsule)
       .contentShape(.capsule)

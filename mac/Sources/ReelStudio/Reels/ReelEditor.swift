@@ -1,0 +1,190 @@
+import Foundation
+import Observation
+import ReelStudioCore
+
+/// One saved reel, open for review. Everything typed is saved at once; approval takes what is on screen.
+@MainActor @Observable
+final class ReelEditor {
+  var draft: ReelDraft {
+    didSet {
+      guard draft != oldValue, !isShowing else { return }
+      if isLocked || isFrozen { return show(entry) }  // nothing changes an approved reel but `unlock`
+      save()
+    }
+  }
+  /// As typed. Only a whole link, or an empty field, reaches the reel.
+  var linkText: String {
+    didSet {
+      guard linkText != oldValue, !isShowing else { return }
+      if isLocked || isFrozen { return show(entry) }
+      if let link = ReplyLink.parse(linkText) {
+        draft.reel.replyLink = link
+      } else if linkIsEmpty {
+        draft.reel.replyLink = nil
+      }
+    }
+  }
+  /// As stored after the last save.
+  private(set) var entry: ReelEntry
+  private(set) var video: VideoInfo?
+  private(set) var videoIsLoaded = false
+  private(set) var failure: String?
+  private(set) var isWorking = false
+
+  let library: Library
+  @ObservationIgnored private var saving: Task<Bool, Never>?
+  @ObservationIgnored private var isShowing = false
+  @ObservationIgnored private var isDeleted = false
+  /// From the press of a button to its result: what is typed in between would not be what was approved.
+  @ObservationIgnored private var isFrozen = false
+
+  init(_ entry: ReelEntry, in library: Library) {
+    (self.entry, self.library) = (entry, library)
+    draft = entry.draft
+    linkText = entry.reel.replyLink?.absoluteString ?? ""
+  }
+
+  private var linkIsEmpty: Bool { linkText.allSatisfy(\.isWhitespace) }
+  var linkIsBad: Bool { !linkIsEmpty && ReplyLink.parse(linkText) == nil }
+
+  private static let goneOut: [PostStatus] = [.publishing, .published, .unknown]
+  var isLocked: Bool { entry.posts.contains { $0.status == .scheduled || Self.goneOut.contains($0.status) } }
+  var canUnlock: Bool { isLocked && !entry.posts.contains { Self.goneOut.contains($0.status) } }
+
+  func problems(at now: Date) -> [ReelProblem] { draft.problems(video: video, now: now) }
+
+  func canApprove(at now: Date) -> Bool {
+    !isLocked && !linkIsBad && !isWorking && !problems(at: now).contains(where: \.blocks)
+  }
+
+  var videoURL: URL? { library.media.url(entry.reel.videoPath) }
+
+  func loadVideo() async {
+    video = if let videoURL { try? await MediaStore.info(of: videoURL) } else { nil }
+    videoIsLoaded = true
+  }
+
+  // MARK: Saving
+
+  /// One save at a time, always of the newest text, until nothing is left.
+  private func save() {
+    guard saving == nil, !isDeleted else { return }
+    saving = Task {
+      defer { saving = nil }
+      while !isDeleted, draft != saved {
+        let sent = draft
+        do {
+          entry = try await library.store.save(cleaned(sent), at: .now)
+          saved = sent
+          failure = nil
+        } catch {
+          failure = Failure.text(error)
+          return false
+        }
+      }
+      return true
+    }
+  }
+
+  /// The draft behind `entry`. It may differ in spaces that saving removes, so typing them does not save forever.
+  @ObservationIgnored private lazy var saved = entry.draft
+
+  private func cleaned(_ draft: ReelDraft) -> ReelDraft {
+    var draft = draft
+    let keyword = draft.reel.replyKeyword?.trimmingCharacters(in: .whitespacesAndNewlines)
+    draft.reel.replyKeyword = keyword?.isEmpty == false ? keyword : nil
+    return draft
+  }
+
+  /// false: the last text is not stored. It is still on screen.
+  func finishSaving() async -> Bool {
+    if let saving, await !saving.value { return false }
+    guard !isDeleted, draft != saved else { return true }
+    save()
+    return await saving?.value ?? true
+  }
+
+  /// Puts the stored reel on screen, over whatever was there.
+  private func show(_ entry: ReelEntry) {
+    isShowing = true
+    defer { isShowing = false }
+    self.entry = entry
+    draft = entry.draft
+    saved = entry.draft
+    linkText = entry.reel.replyLink?.absoluteString ?? ""
+  }
+
+  /// The clock may have moved the reel on, for example to "missed". Never over unsaved text.
+  func refresh() async {
+    let before = entry
+    guard let read = try? await library.store.library(at: .now),
+      let stored = ReelEntry.group(read.reels, read.posts).first(where: { $0.id == entry.id }),
+      stored != entry, entry == before, draft == saved, saving == nil, !isWorking, !linkIsBad
+    else { return }
+    show(stored)
+  }
+
+  // MARK: Actions
+
+  func approve(at now: Date) async {
+    guard canApprove(at: now) else { return }
+    await work {
+      guard await finishSaving() else { return }
+      isFrozen = true
+      defer { isFrozen = false }
+      show(try await library.store.approve(entry, at: now))
+    }
+  }
+
+  func unlock(at now: Date) async {
+    guard canUnlock else { return }
+    await work {
+      isFrozen = true
+      defer { isFrozen = false }
+      show(try await library.store.cancelApproval(entry.id, at: now))
+    }
+  }
+
+  func chooseCover(_ image: URL) async {
+    guard !isLocked else { return }
+    await work {
+      let old = draft.reel.coverPath
+      let path = try await library.media.setCover(image, of: entry.id)
+      draft.reel.coverPath = path
+      if await finishSaving() {
+        if let old { library.media.removeCover(old, of: entry.id) }
+      } else {
+        draft.reel.coverPath = old
+        library.media.removeCover(path, of: entry.id)
+      }
+    }
+  }
+
+  /// The files go to the Trash after the reel is gone from the database.
+  func delete(discardFiles: ((UUID) throws -> Void)? = nil) async -> Bool {
+    await work {
+      _ = await saving?.value
+      try await library.store.delete(entry.id)
+      isDeleted = true
+      try? (discardFiles ?? library.media.remove)(entry.id)
+    }
+    return isDeleted
+  }
+
+  private func work(_ action: () async throws -> Void) async {
+    guard !isWorking else { return }
+    isWorking = true
+    defer { isWorking = false }
+    failure = nil
+    do { try await action() } catch {
+      let text = Failure.text(error)
+      // Someone else changed the reel: show how it is now, so the next approval is of what is on screen.
+      if error is StoreError, let read = try? await library.store.library(at: .now),
+        let now = ReelEntry.group(read.reels, read.posts).first(where: { $0.id == entry.id })
+      {
+        show(now)
+      }
+      failure = text
+    }
+  }
+}

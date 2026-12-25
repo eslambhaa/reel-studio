@@ -98,7 +98,11 @@ final class AppModel {
     guard let library, let id = await newReel.save(in: library, at: .now) else { return }
     newReel = NewReel()
     await load()
-    await show(thenReview ? .reel(id) : .home)
+    if thenReview {
+      for post in posts where post.reelID == id { _ = try? await library.store.apply(.submit, to: post.id, at: .now) }
+      await load()
+    }
+    await show(thenReview ? .reel(id) : .reels)
   }
 
   /// Nothing the user typed is lost without asking.
@@ -124,7 +128,9 @@ final class AppModel {
     return true
   }
 
-  nonisolated static func dataDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> URL {
+  nonisolated static func dataDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) throws
+    -> URL
+  {
     #if DEBUG
       if environment["REELSTUDIO_DEMO"] == "1" { return Demo.directory }
     #endif

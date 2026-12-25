@@ -15,7 +15,9 @@ import Testing
     /// name, theme, size. A name starts with its screen.
     nonisolated static let shots: [(String, AppTheme, CGSize)] =
       AppTheme.allCases.map { ("home-\($0.rawValue)", $0, CGSize(width: 1280, height: 820)) }
-      + ["reels", "settings", "empty", "error"].map { ($0, .paper, CGSize(width: 1280, height: 820)) }
+      + ["reels", "settings", "empty", "error", "new", "new-filled", "review", "approved", "missed"].map {
+        ($0, .paper, CGSize(width: 1280, height: 820))
+      }
       + [
         ("home-small", .paper, CGSize(width: 1000, height: 680)),
         ("settings-small", .mint, CGSize(width: 1000, height: 680)),
@@ -33,7 +35,23 @@ import Testing
       }
       if !["empty", "error"].contains(name) { try await Demo.fill(Library(directory: directory)) }
       await model.load()
-      await model.show(name.hasPrefix("reels") ? .reels : name.hasPrefix("settings") ? .settings : .home)
+      switch name {
+      case "new", "new-filled":
+        await model.show(.newReel)
+        if name == "new-filled", let library = model.library {
+          let file = directory.appending(path: "أول ريل.mp4")
+          try await SampleVideo.make(at: file, seconds: 95, width: 180, height: 320)
+          await model.newReel.choose(file, in: library.media)
+          model.newReel.draft.reel.replyKeyword = "دليل"
+          model.newReel.linkText = "drive.google.com/file/d/1"
+          model.newReel.draft.scheduledAt = .now.addingTimeInterval(86400)
+        }
+      case "review", "approved", "missed":
+        let status: PostStatus = name == "review" ? .awaitingApproval : name == "approved" ? .scheduled : .missed
+        await model.show(.reel(try #require(model.entries.first { $0.status == status }).id))
+      default:
+        await model.show(name.hasPrefix("reels") ? .reels : name.hasPrefix("settings") ? .settings : .home)
+      }
       let suite = "reelstudio-\(UUID())"
       let defaults = try #require(UserDefaults(suiteName: suite))
       defer { defaults.removePersistentDomain(forName: suite) }
@@ -47,7 +65,7 @@ import Testing
       window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
       window.contentView = view
       view.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(200))
+      try await Task.sleep(for: .milliseconds(900))
       let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       let png = try #require(bitmap.representation(using: .png, properties: [:]))

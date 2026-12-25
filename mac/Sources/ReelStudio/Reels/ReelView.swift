@@ -1,0 +1,221 @@
+import AVKit
+import ReelStudioCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ReelView: View {
+  let model: AppModel
+  @State private var editor: ReelEditor
+  @State private var isPickingTime = false
+  @State private var time = Date.now
+  @State private var isDeleting = false
+  @State private var isChoosingCover = false
+
+  init(model: AppModel, entry: ReelEntry, library: Library) {
+    self.model = model
+    _editor = State(initialValue: ReelEditor(entry, in: library))
+  }
+
+  var body: some View {
+    let problems = editor.videoIsLoaded ? editor.problems(at: model.now) : []
+    StepPage {
+      header
+      if let failure = editor.failure { WarningRow(text: failure, isBad: true) }
+      if editor.entry.status == .missed {
+        WarningRow(text: "الميعاد عدّى والريل مانزلش. اختار ميعاد جديد ووافق تاني.", isBad: true)
+      }
+      if !editor.isLocked {
+        if editor.linkIsBad { WarningRow(text: Failure.badLink) }
+        // The missing time is said in the bar, beside its button.
+        ForEach(problems.filter { $0 != .noTime }, id: \.self) { WarningRow(text: $0.text) }
+      }
+      HStack(alignment: .top, spacing: 16) {
+        VStack(spacing: 12) {
+          ReelPlayer(video: editor.videoURL, picture: editor.library.media.picture(of: editor.entry.reel))
+          if !editor.isLocked {
+            Button {
+              isChoosingCover = true
+            } label: {
+              HStack(spacing: 8) {
+                IconView(.image, size: 20)
+                Text("غيّر الغلاف")
+              }
+            }
+            .buttonStyle(QuietButton())
+          }
+        }
+        .frame(width: 300)
+        VStack(spacing: 16) {
+          Card("الكابشن", .edit) {
+            LabeledField(
+              title: "الكابشن", text: $editor.draft.reel.caption, prompt: "اكتب الكلام اللي هينزل مع الريل", lines: 5,
+              hidesTitle: true)
+            Text("\(editor.draft.reel.caption.utf16.count) من \(ReelDraft.captionLimit) حرف")
+              .font(.plex(13)).foregroundStyle(.token(.muted))
+          }
+          Card("الرد على الكومنتات", .reply) {
+            LabeledField(
+              title: "الكلمة اللي هيكتبوها", text: $editor.draft.reel.replyKeyword.orEmpty, prompt: "مثلًا: إضاءة")
+            LabeledField(
+              title: "رابط الملف", text: $editor.linkText, prompt: "الصق الرابط من Google Drive", isLatin: true)
+            SwitchRow(
+              title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول",
+              isOn: $editor.draft.reel.followersOnly)
+          }
+          Card("ينزل فين", .upload) {
+            if editor.isLocked {
+              ForEach(editor.entry.posts) { post in
+                HStack {
+                  Text(post.platform.title).font(.plex(15))
+                  Spacer()
+                  post.status.badge
+                }
+                .frame(minHeight: 44)
+                .accessibilityElement(children: .combine)
+              }
+            } else {
+              PlatformRows(draft: $editor.draft)
+            }
+          }
+        }
+        .disabled(editor.isLocked)
+      }
+    } bar: {
+      IconView(editor.isLocked ? .lock : .clock)
+      VStack(alignment: .leading, spacing: 0) {
+        Text(barText)
+        Text("النشر لسه مش شغال في النسخة دي. الميعاد هيتحفظ، ومفيش حاجة هتنزل.")
+          .font(.plex(13)).foregroundStyle(.token(.muted))
+      }
+      .accessibilityElement(children: .combine)
+      Spacer()
+      if editor.canUnlock {
+        Button("عدّل") { act { await editor.unlock(at: .now) } }.buttonStyle(QuietButton())
+          .disabled(editor.isWorking)
+      } else if !editor.isLocked {
+        Button(editor.draft.scheduledAt == nil ? "اختار الميعاد" : "غيّر الميعاد") {
+          time = max(editor.draft.scheduledAt ?? .distantPast, TimeField.nextHour(after: .now))
+          isPickingTime = true
+        }
+        .buttonStyle(QuietButton())
+        .popover(isPresented: $isPickingTime) {
+          TimePicker(date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime)
+        }
+        Button("وافق وجدول") { act { await editor.approve(at: .now) } }
+          .buttonStyle(PrimaryButton())
+          .disabled(!editor.canApprove(at: model.now))
+      }
+    }
+    .task { await editor.loadVideo() }
+    .onAppear {
+      model.leave = { [model, editor] in
+        guard await editor.finishSaving() else { return false }
+        await model.load()
+        return true
+      }
+    }
+    .onChange(of: model.now) { Task { await editor.refresh() } }
+    .confirmationDialog("تمسح «\(editor.entry.reel.title)»؟", isPresented: $isDeleting) {
+      Button("امسح الريل", role: .destructive) {
+        Task { if await editor.delete() { await model.load() } }
+      }
+      Button("إلغاء", role: .cancel) {}
+    } message: {
+      Text("نسخة الفيديو اللي في التطبيق هتروح لسلة المهملات. الفيديو الأصلي عندك مش هيتلمس.")
+    }
+    .fileImporter(isPresented: $isChoosingCover, allowedContentTypes: [.image]) { result in
+      if case .success(let file) = result { Task { await editor.chooseCover(file) } }
+    }
+  }
+
+  private var header: some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 0) {
+        if editor.isLocked {
+          Text(editor.entry.reel.title).font(.plex(28, .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+        } else {
+          ArabicTextField(
+            title: "عنوان الريل", text: $editor.draft.reel.title, prompt: "عنوان الريل", size: 28, weight: .semibold
+          )
+          .frame(maxWidth: .infinity)
+        }
+        Text(subtitle).font(.plex(13)).foregroundStyle(.token(.muted))
+      }
+      .foregroundStyle(.token(.fg))
+      Spacer()
+      editor.entry.status.badge
+      if !editor.isLocked || editor.canUnlock {
+        Button {
+          isDeleting = true
+        } label: {
+          IconView(.trash, size: 20)
+        }
+        .buttonStyle(QuietButton())
+        .help("امسح الريل").accessibilityLabel("امسح الريل")
+      }
+    }
+    .padding(.horizontal, 4)
+  }
+
+  private var platforms: String {
+    let names = Platform.allCases.filter(editor.draft.platforms.contains).map(\.title)
+    return names.joined(separator: " و")
+  }
+
+  private var subtitle: String {
+    let length = editor.video.map { "فيديو \($0.length)" }
+    return [length, platforms.isEmpty ? nil : "ل\(platforms)"].compactMap(\.self).joined(separator: "، ")
+  }
+
+  private var barText: String {
+    guard let time = editor.draft.scheduledAt else { return "لسه ما اخترتش الميعاد." }
+    let text = ArabicDate.text(time, now: model.now)
+    if editor.canUnlock { return "متوافق عليه لميعاد \(text). لو عدّلت هتحتاج توافق تاني." }
+    if editor.isLocked { return "الميعاد كان \(text)." }
+    return "الميعاد: \(text)\(platforms.isEmpty ? "" : "، على \(platforms)")."
+  }
+
+  private func act(_ action: @escaping () async -> Void) {
+    Task {
+      await action()
+      await model.load()
+    }
+  }
+}
+
+/// The cover, until the user plays the video.
+private struct ReelPlayer: View {
+  let video: URL?
+  let picture: URL?
+  @State private var player: AVPlayer?
+
+  var body: some View {
+    Group {
+      if let player {
+        VideoPlayer(player: player).clipShape(.rect(cornerRadius: 22))
+      } else {
+        Button {
+          guard let video else { return }
+          let player = AVPlayer(url: video)
+          self.player = player
+          player.play()
+        } label: {
+          CoverTile(picture: picture, icon: 52, radius: 22)
+            .overlay { if picture != nil { PlayMark() } }
+            .contentShape(.rect(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("شغّل الفيديو")
+      }
+    }
+    .frame(width: 281, height: 500)
+    .onDisappear { player?.pause() }
+    .onChange(of: picture) { player = nil }  // a new cover should be seen
+  }
+}
+
+private struct PlayMark: View {
+  var body: some View {
+    IconView(.play, size: 52).foregroundStyle(.white).padding(8).background(.black.opacity(0.35), in: .circle)
+  }
+}

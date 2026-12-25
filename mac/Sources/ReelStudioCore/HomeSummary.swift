@@ -19,11 +19,9 @@ public struct HomeSummary: Sendable {
           $1.post.scheduledAt ?? .distantFuture, $1.id.uuidString
         )
       }
-    // A scheduled post always has a time. One whose time passed is not "coming", and must not vanish either.
-    func isOverdue(_ post: Post) -> Bool { post.status == .scheduled && post.scheduledAt.map { $0 <= now } ?? true }
-    upcoming = items.filter { $0.post.status == .scheduled && !isOverdue($0.post) }
+    upcoming = items.filter { $0.post.status == .scheduled && !$0.post.isOverdue(at: now) }
     needsYou = items.filter {
-      [.awaitingApproval, .failed, .missed, .unknown].contains($0.post.status) || isOverdue($0.post)
+      [.awaitingApproval, .failed, .missed, .unknown].contains($0.post.status) || $0.post.isOverdue(at: now)
     }
   }
 
@@ -42,6 +40,20 @@ public struct HomeSummary: Sendable {
         if !reels.contains(item.reel) { reels.append(item.reel) }
       }
       return Day(date: date, reels: reels)
+    }
+  }
+}
+
+/// The reels page's filters.
+public enum ReelFilter: CaseIterable, Sendable {
+  case all, unfinished, problems
+
+  public func includes(_ entry: ReelEntry, now: Date) -> Bool {
+    switch self {
+    case .all: true
+    case .unfinished: [.draft, .awaitingApproval].contains(entry.status)
+    case .problems:
+      [.failed, .missed, .unknown].contains(entry.status) || entry.posts.contains { $0.isOverdue(at: now) }
     }
   }
 }

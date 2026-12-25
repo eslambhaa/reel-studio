@@ -51,7 +51,9 @@ struct NewReelView: View {
       }
       Spacer()
       Button("احفظ مسودة") { Task { await model.saveNewReel(thenReview: false) } }.buttonStyle(QuietButton())
+        .disabled(new.video == nil)
       Button("كمّل للمراجعة") { Task { await model.saveNewReel(thenReview: true) } }.buttonStyle(PrimaryButton())
+        .disabled(new.video == nil)
     }
     .disabled(new.isSaving)
   }

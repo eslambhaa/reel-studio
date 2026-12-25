@@ -29,6 +29,9 @@ enum Licence: CaseIterable {
 struct SettingsView: View {
   @Binding var theme: AppTheme
   @Binding var appearance: Appearance
+  @AppStorage("newReel.instagram") private var instagram = true
+  @AppStorage("newReel.facebook") private var facebook = true
+  @AppStorage("newReel.followersOnly") private var followersOnly = true
   @Namespace private var selection
 
   var body: some View {
@@ -50,6 +53,11 @@ struct SettingsView: View {
           .selectionMotion(appearance)
           .padding(4)
           .background(.token(.fill), in: .capsule)
+      }
+      Card("الريل الجديد", .play) {
+        SwitchRow(title: "ينزل على إنستجرام", detail: "مختار من الأول في كل ريل جديد", isOn: $instagram)
+        SwitchRow(title: "ينزل على فيسبوك", detail: "مختار من الأول في كل ريل جديد", isOn: $facebook)
+        SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: $followersOnly)
       }
       Card("بياناتك", .folder) {
         row("مكان الملفات", "كل حاجة محفوظة على جهازك.") {
