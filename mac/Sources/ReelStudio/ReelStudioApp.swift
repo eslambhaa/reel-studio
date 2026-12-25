@@ -12,6 +12,7 @@ struct ReelStudioApp: App {
     let model = delegate.model
     Window(AppInfo.name, id: "main") {
       RootView(model: model)
+        .modifier(WindowOpener { delegate.openWindow = $0 })
         .frame(minWidth: 1000, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
         .task {
           // Every minute, and right after the Mac wakes: this clock keeps counting during sleep.
@@ -25,14 +26,14 @@ struct ReelStudioApp: App {
     .defaultSize(width: 1280, height: 860)
     .commands {
       CommandGroup(replacing: .newItem) {
-        Button("ريل جديد") { Task { await model.show(.newReel) } }.keyboardShortcut("n")
+        Button("ريل جديد") { delegate.go(to: .newReel) }.keyboardShortcut("n")
       }
       CommandGroup(after: .sidebar) {
-        Button(Screen.home.title) { Task { await model.show(.home) } }.keyboardShortcut("1")
-        Button(Screen.reels.title) { Task { await model.show(.reels) } }.keyboardShortcut("2")
+        Button(Screen.home.title) { delegate.go(to: .home) }.keyboardShortcut("1")
+        Button(Screen.reels.title) { delegate.go(to: .reels) }.keyboardShortcut("2")
       }
       CommandGroup(replacing: .appSettings) {
-        Button("\(Screen.settings.title)…") { Task { await model.show(.settings) } }.keyboardShortcut(",")
+        Button("\(Screen.settings.title)…") { delegate.go(to: .settings) }.keyboardShortcut(",")
       }
     }
   }
@@ -51,6 +52,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// Closing the window is not quitting: nothing typed is lost, and scheduled reels need the app open.
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+  /// From the page: SwiftUI does not bring back a closed window by itself.
+  var openWindow: (() -> Void)?
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    if !hasVisibleWindows { openWindow?() }
+    return true
+  }
+
+  /// From the menus, which also work while the window is closed.
+  func go(to screen: Screen) {
+    openWindow?()
+    Task { await model.show(screen) }
+  }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if model.leave == nil && model.newReel.isUntouched { return .terminateNow }
@@ -79,4 +94,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let pressed = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     return answers.indices.contains(pressed) ? answers[pressed] : .cancel
   }
+}
+
+private struct WindowOpener: ViewModifier {
+  let found: (@escaping () -> Void) -> Void
+  @Environment(\.openWindow) private var openWindow
+
+  init(_ found: @escaping (@escaping () -> Void) -> Void) { self.found = found }
+
+  func body(content: Content) -> some View { content.onAppear { found { openWindow(id: "main") } } }
 }
