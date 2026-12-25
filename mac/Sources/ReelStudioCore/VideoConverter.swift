@@ -58,6 +58,7 @@ public enum VideoConverter {
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
       ])
     frames.videoComposition = try await fitting(video, duration: duration)
+    let rate = videoBitRate(seconds: duration.seconds)
     let picture = AVAssetWriterInput(
       mediaType: .video,
       outputSettings: [
@@ -69,7 +70,9 @@ public enum VideoConverter {
           AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
         ],
         AVVideoCompressionPropertiesKey: [
-          AVVideoAverageBitRateKey: videoBitRate(seconds: duration.seconds),
+          AVVideoAverageBitRateKey: rate,
+          // The average is only a wish, and busy video goes far over it. This is bytes in any one second.
+          kVTCompressionPropertyKey_DataRateLimits as String: [rate / 8, 1],
           AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
           AVVideoMaxKeyFrameIntervalKey: 60,
           AVVideoAllowFrameReorderingKey: false,  // every group of frames stands alone, as Meta asks
