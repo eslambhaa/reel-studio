@@ -44,7 +44,7 @@ import Testing
   @Test func arrowsMoveAcrossMonthsAndKeepTheTime() {
     let today = date(2026, 12, 25, 9)
     func moved(_ from: Date, _ days: Int) -> Date {
-      MonthGrid.day(from: from, moving: days, notBefore: today, calendar: calendar)
+      MonthGrid(containing: from, calendar: calendar).day(from: from, moving: days, notBefore: today)
     }
     #expect(moved(date(2026, 12, 25, 20, 30), 7) == date(2027, 1, 1, 20, 30))
     #expect(moved(date(2026, 12, 31, 20, 30), 1) == date(2027, 1, 1, 20, 30))
@@ -53,9 +53,16 @@ import Testing
 
   @Test func arrowsStopAtToday() {
     let today = date(2026, 12, 25, 9)
+    let december = MonthGrid(containing: today, calendar: calendar)
     // Earlier the same day is still today, which can be chosen.
-    let stopped = MonthGrid.day(from: date(2026, 12, 26, 8), moving: -7, notBefore: today, calendar: calendar)
+    let stopped = december.day(from: date(2026, 12, 26, 8), moving: -7, notBefore: today)
     #expect(stopped == date(2026, 12, 25, 8))
-    #expect(MonthGrid.day(from: stopped, moving: -1, notBefore: today, calendar: calendar) == stopped)
+    #expect(december.day(from: stopped, moving: -1, notBefore: today) == stopped)
+  }
+
+  @Test func arrowsStartInTheMonthOnScreen() {
+    let february = MonthGrid(containing: date(2027, 2, 10), calendar: calendar)
+    let chosen = date(2026, 12, 25, 20, 30)
+    #expect(february.day(from: chosen, moving: 7, notBefore: date(2026, 12, 25)) == date(2027, 2, 1, 20, 30))
   }
 }

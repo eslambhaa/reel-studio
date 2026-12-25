@@ -374,15 +374,11 @@ struct TimePicker: View {
       .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
         // Arabic: the next day is to the left.
         let days = [.leftArrow: 1, .rightArrow: -1, .upArrow: -7, .downArrow: 7][press.key] ?? 0
-        let isShown = month.days.contains { $0.map { calendar.isDate($0, inSameDayAs: choice) } ?? false }
-        if isShown {
-          choice = MonthGrid.day(from: choice, moving: days, notBefore: .now)
-        } else if let first = month.days.compactMap(\.self).first {
-          // Another month is on screen: start there, not back at the chosen day.
-          choice = MonthGrid.day(from: MonthGrid.setting(day: first, of: choice), moving: 0, notBefore: .now)
-        }
-        self.month = MonthGrid(containing: choice)
-        AccessibilityNotification.Announcement(ArabicDate.day(choice)).post()
+        // Kept here: reading `choice` back right after setting it still gives the old day.
+        let next = month.day(from: choice, moving: days, notBefore: .now)
+        choice = next
+        self.month = MonthGrid(containing: next)
+        AccessibilityNotification.Announcement(ArabicDate.day(next)).post()
         return .handled
       }
       .onAppear { monthHasFocus = true }
