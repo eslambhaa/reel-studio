@@ -36,9 +36,17 @@ struct SettingsView: View {
       PageHeader(Screen.settings.title)
       Card("المظهر", .look) {
         HStack(spacing: 12) { ForEach(AppTheme.allCases, id: \.self, content: themeButton) }
+          .overlay {
+            RoundedRectangle(cornerRadius: 20).strokeBorder(.token(.fg), lineWidth: 2)
+              .matchedGeometryEffect(id: theme, in: selection, isSource: false)
+              .allowsHitTesting(false)
+          }
           .selectionMotion(theme)
           .padding(.vertical, 8)
         HStack(spacing: 0) { ForEach(Appearance.allCases, id: \.self, content: appearanceButton) }
+          .background {
+            Capsule().fill(.token(.card)).matchedGeometryEffect(id: appearance, in: selection, isSource: false)
+          }
           .selectionMotion(appearance)
           .padding(4)
           .background(.token(.fill), in: .capsule)
@@ -95,17 +103,14 @@ struct SettingsView: View {
         .frame(height: 74)
         .background(.token(.ground), in: .rect(cornerRadius: 14))
         .environment(\.appTheme, choice)
-        Text(choice.title).font(.plex(15, selected ? .semibold : .regular)).padding(.horizontal, 6)
+        ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }.padding(.horizontal, 6)
       }
       .padding(8)
       .overlay {
         RoundedRectangle(cornerRadius: 20).strokeBorder(.token(.border))
-        if selected {
-          RoundedRectangle(cornerRadius: 20).strokeBorder(.token(.fg), lineWidth: 2)
-            .matchedGeometryEffect(id: "theme", in: selection)
-        }
       }
       .contentShape(.rect(cornerRadius: 20))
+      .matchedGeometryEffect(id: choice, in: selection)
     }
     .buttonStyle(.plain)
     .accessibilityLabel("ثيم \(choice.title)")
@@ -117,11 +122,9 @@ struct SettingsView: View {
     return Button {
       appearance = choice
     } label: {
-      Text(choice.title).font(.plex(15, selected ? .semibold : .regular)).foregroundStyle(.token(.fg))
+      ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }
         .padding(.horizontal, 18).frame(minHeight: 40)
-        .background {
-          if selected { Capsule().fill(.token(.card)).matchedGeometryEffect(id: "appearance", in: selection) }
-        }
+        .matchedGeometryEffect(id: choice, in: selection)
         .contentShape(.capsule)
     }
     .buttonStyle(.plain)

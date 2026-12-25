@@ -28,7 +28,15 @@ extension View {
 
 enum Motion {
   /// Moving from one choice to another. Off when the Mac asks for less motion.
-  static func selection(reduced: Bool) -> Animation? { reduced ? nil : .snappy(duration: 0.28) }
+  static func selection(reduced: Bool) -> Animation? { reduced ? nil : .smooth(duration: 0.4) }
+
+  /// The old page leaves first, then the new one settles in, so their words never overlap.
+  static func page(reduced: Bool) -> AnyTransition {
+    if reduced { return .identity }
+    return .asymmetric(
+      insertion: .opacity.combined(with: .offset(y: 8)).animation(.smooth(duration: 0.35).delay(0.1)),
+      removal: .opacity.animation(.easeOut(duration: 0.12)))
+  }
 }
 
 private struct SelectionMotion<Value: Equatable>: ViewModifier {
@@ -40,4 +48,17 @@ private struct SelectionMotion<Value: Equatable>: ViewModifier {
 
 extension View {
   func selectionMotion(_ value: some Equatable) -> some View { modifier(SelectionMotion(value: value)) }
+}
+
+/// The words of a choice, blending between their two looks instead of jumping.
+struct ChoiceLabel<Label: View>: View {
+  let selected: Bool
+  @ViewBuilder let label: (Font.Weight) -> Label
+
+  var body: some View {
+    ZStack {
+      label(.regular).foregroundStyle(.token(.muted)).opacity(selected ? 0 : 1).accessibilityHidden(selected)
+      label(.semibold).foregroundStyle(.token(.fg)).opacity(selected ? 1 : 0).accessibilityHidden(!selected)
+    }
+  }
 }

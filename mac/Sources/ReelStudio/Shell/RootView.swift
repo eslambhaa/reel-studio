@@ -6,13 +6,14 @@ struct RootView: View {
   let model: AppModel
   @AppStorage("theme") private var theme = AppTheme.paper
   @AppStorage("appearance") private var appearance = Appearance.system
+  @Environment(\.accessibilityReduceMotion) private var reduced
   @State private var titlebar = NSUserInterfaceLayoutDirection.leftToRight
 
   var body: some View {
     let insets = WindowButtons.insets(titlebar: titlebar)
     HStack(alignment: .top, spacing: 20) {
       Rail(model: model).padding(.top, insets.rail)
-      ZStack { page.transition(.opacity) }
+      ZStack { page.transition(Motion.page(reduced: reduced)) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .selectionMotion(model.screen)
         .padding(.top, insets.content)
@@ -23,6 +24,7 @@ struct RootView: View {
     .ignoresSafeArea()
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.appTheme, theme)
+    .selectionMotion(theme)
     .environment(\.locale, .western)
     // Not preferredColorScheme: going back to nil leaves the window in the look it was forced to.
     .onChange(of: appearance, initial: true) { NSApplication.shared.appearance = appearance.native }

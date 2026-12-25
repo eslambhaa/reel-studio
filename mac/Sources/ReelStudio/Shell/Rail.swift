@@ -30,6 +30,8 @@ struct Rail: View {
       Spacer()
       item(.settings)
     }
+    // One card that moves. A card per button would fade out and in on the way.
+    .background { Color.clear.card(radius: 20).matchedGeometryEffect(id: model.screen, in: selection, isSource: false) }
     .selectionMotion(model.screen)
     .padding(.horizontal, 8).padding(.vertical, 10)
     .frame(width: 92)
@@ -43,15 +45,16 @@ struct Rail: View {
     return Button {
       model.screen = screen
     } label: {
-      VStack(spacing: 4) {
-        IconView(screen.icon)
-        Text(screen.title).font(.plex(13, selected ? .semibold : .regular))
+      ChoiceLabel(selected: selected) { weight in
+        VStack(spacing: 4) {
+          IconView(screen.icon)
+          Text(screen.title).font(.plex(13, weight))
+        }
       }
-      .foregroundStyle(.token(selected ? .fg : .muted))
       .frame(maxWidth: .infinity)
       .padding(.vertical, 10)
       .contentShape(.rect(cornerRadius: 20))
-      .background { if selected { Color.clear.card(radius: 20).matchedGeometryEffect(id: "selected", in: selection) } }
+      .matchedGeometryEffect(id: screen, in: selection)
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
