@@ -37,8 +37,8 @@ struct NewReelView: View {
               isOn: $new.draft.reel.followersOnly)
           }
           Card("ينزل فين وإمتى", .calendar) {
-            PlatformRows(draft: $new.draft)
             TimeField(date: $new.draft.scheduledAt, now: model.now)
+            PlatformRows(draft: $new.draft)
           }
         }
       }
