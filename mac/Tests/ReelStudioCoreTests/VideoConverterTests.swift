@@ -98,12 +98,12 @@
     /// The small limit leaves as few bits for each second as a 15-minute reel gets.
     @Test(
       .enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"),
-      arguments: [(16, 7_875_000.0), (16, 1_670_000), (128, 1_670_000)])
+      arguments: [(16, 3_937_500.0), (16, 835_000), (128, 835_000)])
     func busyVideoIsNeverTooLarge(noise: Int, largest: Double) async throws {
       try await withTemporaryDirectory { directory in
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let (source, output) = (directory.appending(path: "in.mp4"), directory.appending(path: "out.mp4"))
-        try await SampleVideo.make(at: source, seconds: 6, width: 540, height: 960, noise: noise)
+        try await SampleVideo.make(at: source, seconds: 3, width: 540, height: 960, noise: noise)
         let result = await Task { try await VideoConverter.convert(source, to: output, largest: largest) }.result
         let size = (try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         print("busy seconds: noise \(noise), limit \(Int(largest)), \(size) bytes")
