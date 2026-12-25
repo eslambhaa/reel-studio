@@ -21,6 +21,7 @@ extension Screen {
 
 struct Rail: View {
   @Bindable var model: AppModel
+  @Namespace private var selection
 
   var body: some View {
     VStack(spacing: 6) {
@@ -29,6 +30,7 @@ struct Rail: View {
       Spacer()
       item(.settings)
     }
+    .selectionMotion(model.screen)
     .padding(.horizontal, 8).padding(.vertical, 10)
     .frame(width: 92)
     .card(.rail, radius: 28)
@@ -49,7 +51,7 @@ struct Rail: View {
       .frame(maxWidth: .infinity)
       .padding(.vertical, 10)
       .contentShape(.rect(cornerRadius: 20))
-      .background { if selected { Color.clear.card(radius: 20) } }
+      .background { if selected { Color.clear.card(radius: 20).matchedGeometryEffect(id: "selected", in: selection) } }
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])

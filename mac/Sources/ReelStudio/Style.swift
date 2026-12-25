@@ -25,3 +25,19 @@ extension View {
       .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(.token(.border)) }
   }
 }
+
+enum Motion {
+  /// Moving from one choice to another. Off when the Mac asks for less motion.
+  static func selection(reduced: Bool) -> Animation? { reduced ? nil : .snappy(duration: 0.28) }
+}
+
+private struct SelectionMotion<Value: Equatable>: ViewModifier {
+  let value: Value
+  @Environment(\.accessibilityReduceMotion) private var reduced
+
+  func body(content: Content) -> some View { content.animation(Motion.selection(reduced: reduced), value: value) }
+}
+
+extension View {
+  func selectionMotion(_ value: some Equatable) -> some View { modifier(SelectionMotion(value: value)) }
+}

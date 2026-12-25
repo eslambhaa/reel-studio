@@ -12,7 +12,10 @@ struct RootView: View {
     let insets = WindowButtons.insets(titlebar: titlebar)
     HStack(alignment: .top, spacing: 20) {
       Rail(model: model).padding(.top, insets.rail)
-      page.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, insets.content)
+      ZStack { page.transition(.opacity) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .selectionMotion(model.screen)
+        .padding(.top, insets.content)
     }
     .padding(EdgeInsets(top: 0, leading: 16, bottom: 12, trailing: 16))
     .background(TitlebarReader { titlebar = $0 })

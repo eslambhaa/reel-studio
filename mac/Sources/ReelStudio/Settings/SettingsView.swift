@@ -29,13 +29,17 @@ enum Licence: CaseIterable {
 struct SettingsView: View {
   @Binding var theme: AppTheme
   @Binding var appearance: Appearance
+  @Namespace private var selection
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       PageHeader(Screen.settings.title)
       Card("المظهر", .look) {
-        HStack(spacing: 12) { ForEach(AppTheme.allCases, id: \.self, content: themeButton) }.padding(.vertical, 8)
+        HStack(spacing: 12) { ForEach(AppTheme.allCases, id: \.self, content: themeButton) }
+          .selectionMotion(theme)
+          .padding(.vertical, 8)
         HStack(spacing: 0) { ForEach(Appearance.allCases, id: \.self, content: appearanceButton) }
+          .selectionMotion(appearance)
           .padding(4)
           .background(.token(.fill), in: .capsule)
       }
@@ -95,7 +99,11 @@ struct SettingsView: View {
       }
       .padding(8)
       .overlay {
-        RoundedRectangle(cornerRadius: 20).strokeBorder(.token(selected ? .fg : .border), lineWidth: selected ? 2 : 1)
+        RoundedRectangle(cornerRadius: 20).strokeBorder(.token(.border))
+        if selected {
+          RoundedRectangle(cornerRadius: 20).strokeBorder(.token(.fg), lineWidth: 2)
+            .matchedGeometryEffect(id: "theme", in: selection)
+        }
       }
       .contentShape(.rect(cornerRadius: 20))
     }
@@ -111,7 +119,9 @@ struct SettingsView: View {
     } label: {
       Text(choice.title).font(.plex(15, selected ? .semibold : .regular)).foregroundStyle(.token(.fg))
         .padding(.horizontal, 18).frame(minHeight: 40)
-        .background(.token(selected ? .card : .fill), in: .capsule)
+        .background {
+          if selected { Capsule().fill(.token(.card)).matchedGeometryEffect(id: "appearance", in: selection) }
+        }
         .contentShape(.capsule)
     }
     .buttonStyle(.plain)

@@ -67,6 +67,6 @@ import Testing
   reels.contentView.scroll(to: NSPoint(x: 0, y: 600))
   #expect(reels.contentView.bounds.origin.y == 600)
   model.screen = .home
-  try await Task.sleep(for: .milliseconds(300))
+  try await Task.sleep(for: .milliseconds(800))  // the old page fades out first
   #expect(try #require(scroll(in: root)).contentView.bounds.origin.y == top)
 }
