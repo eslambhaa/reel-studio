@@ -21,7 +21,8 @@ struct RootView: View {
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.appTheme, theme)
     .environment(\.locale, .western)
-    .preferredColorScheme(appearance.scheme)
+    // Not preferredColorScheme: going back to nil leaves the window in the look it was forced to.
+    .onChange(of: appearance, initial: true) { NSApplication.shared.appearance = appearance.native }
   }
 
   @ViewBuilder private var page: some View {
@@ -71,11 +72,12 @@ enum Appearance: String, CaseIterable {
     }
   }
 
-  var scheme: ColorScheme? {
+  /// nil follows the Mac.
+  var native: NSAppearance? {
     switch self {
     case .system: nil
-    case .light: .light
-    case .dark: .dark
+    case .light: NSAppearance(named: .aqua)
+    case .dark: NSAppearance(named: .darkAqua)
     }
   }
 }
