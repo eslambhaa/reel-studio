@@ -149,9 +149,10 @@
       #expect(NewReel(defaults: defaults).draft.platforms == [.instagram, .facebook])
       #expect(NewReel(defaults: defaults).draft.reel.followersOnly)
       defaults.set(false, forKey: "newReel.facebook")
+      defaults.set(true, forKey: "newReel.youtube")
       defaults.set(false, forKey: "newReel.followersOnly")
       let new = NewReel(defaults: defaults)
-      #expect(new.draft.platforms == [.instagram] && !new.draft.reel.followersOnly)
+      #expect(new.draft.platforms == [.instagram, .youtube] && !new.draft.reel.followersOnly)
     }
 
     @Test func savingFromTheScreenOpensTheReel() async throws {

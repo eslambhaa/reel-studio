@@ -38,11 +38,18 @@ extension PostStatus {
   }
 }
 
+extension Collection<Platform> {
+  /// "إنستجرام وفيسبوك"
+  var names: String { Platform.allCases.filter(contains).map(\.title).joined(separator: " و") }
+}
+
 extension Platform {
   var title: String {
     switch self {
     case .instagram: "إنستجرام"
     case .facebook: "فيسبوك"
+    case .youtube: "يوتيوب"
+    case .tiktok: "تيك توك"
     }
   }
 }

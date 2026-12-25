@@ -9,6 +9,9 @@ extension ReelProblem {
     case .tooShort: "الفيديو أقصر من 3 ثواني."
     case .tooLong(.instagram): "إنستجرام بياخد لحد 15 دقيقة. قصّر الفيديو أو اقفل إنستجرام."
     case .tooLong(.facebook): "فيسبوك بياخد لحد 90 ثانية. قصّر الفيديو أو اقفل فيسبوك."
+    case .tooLong(.youtube): "Shorts على يوتيوب لحد 3 دقايق. قصّر الفيديو أو اقفل يوتيوب."
+    case .tooLong(.tiktok): "تيك توك بياخد من الكمبيوتر لحد 30 دقيقة. قصّر الفيديو أو اقفل تيك توك."
+    case .badYouTubeTitle: "يوتيوب محتاج عنوان لحد 100 حرف، ومن غير علامتي < و>. عدّل العنوان اللي فوق."
     case .notVertical: "الفيديو مش بالطول، فممكن يتقص أو يظهر حواليه فراغ."
     case .captionTooLong: "الكابشن أطول من 2,200 حرف."
     case .tooManyHashtags: "الكابشن فيه أكتر من 30 هاشتاج."
@@ -27,8 +30,13 @@ extension Platform {
     switch self {
     case .instagram: "لحد 15 دقيقة"
     case .facebook: "لحد 90 ثانية"
+    case .youtube: "Shorts لحد 3 دقايق. لسه بنتأكد إن يوتيوب هيسمح بيه."
+    case .tiktok: "التطبيق هيجهّز الفيديو والكابشن، وانت تنزّله بنفسك."
     }
   }
+
+  /// YouTube waits for a test, and TikTok is posted by hand, so nobody gets them without choosing them.
+  var isOnAtFirst: Bool { self == .instagram || self == .facebook }
 }
 
 /// Disabled, it is plain text: readable, and it can be selected and copied.

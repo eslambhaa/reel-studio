@@ -5,9 +5,6 @@ import ReelStudioCore
 /// The form of a reel that is not saved yet.
 @MainActor @Observable
 final class NewReel {
-  /// Chosen in settings, all on at first.
-  enum Default: String { case instagram, facebook, followersOnly }
-
   var draft: ReelDraft
   var linkText = ""
   private(set) var video: URL?
@@ -17,12 +14,10 @@ final class NewReel {
   @ObservationIgnored private var choice = 0
 
   init(defaults: UserDefaults = .standard) {
-    func isOn(_ key: Default) -> Bool { defaults.object(forKey: "newReel.\(key.rawValue)") as? Bool ?? true }
-    var platforms: Set<Platform> = []
-    if isOn(.instagram) { platforms.insert(.instagram) }
-    if isOn(.facebook) { platforms.insert(.facebook) }
+    func isOn(_ key: String, at first: Bool) -> Bool { defaults.object(forKey: "newReel.\(key)") as? Bool ?? first }
     draft = ReelDraft(
-      reel: Reel(title: "", videoPath: "", followersOnly: isOn(.followersOnly)), platforms: platforms)
+      reel: Reel(title: "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
+      platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
   }
 
   var isUntouched: Bool {

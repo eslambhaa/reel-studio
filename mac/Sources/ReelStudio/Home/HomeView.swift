@@ -19,7 +19,7 @@ struct HomeView: View {
         Card("اللي جاي", .calendar) { PostRows(model: model, items: summary.upcoming, empty: "مفيش ريلز مجدولة.") }
         Card("محتاجك", .bell) {
           PostRows(model: model, items: summary.needsYou, empty: "مفيش حاجة مستنياك.")
-          if let waiting = summary.needsYou.first(where: { $0.post.status == .awaitingApproval }) {
+          if let waiting = summary.needsYou.first(where: { $0.status == .awaitingApproval }) {
             Button("راجع ووافق") { Task { await model.show(.reel(waiting.reel.id)) } }.buttonStyle(QuietButton())
           }
         }
@@ -47,11 +47,11 @@ private struct PostRows: View {
             CoverTile(picture: model.library?.media.picture(of: item.reel)).frame(width: 34, height: 46)
             VStack(alignment: .leading, spacing: 0) {
               Text(item.reel.title).font(.plex(15)).lineLimit(1)
-              Text(detail(item.post)).font(.plex(13)).foregroundStyle(.token(.muted))
+              Text(detail(item)).font(.plex(13)).foregroundStyle(.token(.muted))
                 .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            item.post.status.badge
+            item.status.badge
           }
           .padding(.vertical, 10)
           .contentShape(.rect)
@@ -67,9 +67,9 @@ private struct PostRows: View {
     }
   }
 
-  private func detail(_ post: Post) -> String {
-    [post.platform.title, post.scheduledAt.map { ArabicDate.text($0, now: model.now) }].compactMap(\.self).joined(
-      separator: "، ")
+  private func detail(_ item: HomeSummary.Item) -> String {
+    [item.platforms.names, item.scheduledAt.map { ArabicDate.text($0, now: model.now) }].compactMap(\.self)
+      .joined(separator: "، ")
   }
 }
 

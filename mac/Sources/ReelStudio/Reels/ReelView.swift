@@ -157,10 +157,7 @@ struct ReelView: View {
     .padding(.horizontal, 4)
   }
 
-  private var platforms: String {
-    let names = Platform.allCases.filter(editor.draft.platforms.contains).map(\.title)
-    return names.joined(separator: " و")
-  }
+  private var platforms: String { editor.draft.platforms.names }
 
   private var subtitle: String {
     let length = editor.video.map { "فيديو \($0.length)" }

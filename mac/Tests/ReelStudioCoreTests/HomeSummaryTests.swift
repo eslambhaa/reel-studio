@@ -32,6 +32,19 @@ private func post(_ reel: Reel, _ status: PostStatus, in hours: Double, on platf
     #expect(summary.needsYou.isEmpty == ![.awaitingApproval, .failed, .missed, .unknown].contains(status))
   }
 
+  /// Four platforms must not fill the list with one reel.
+  @Test func platformsWithTheSameTimeAndStatusShareARow() {
+    let summary = HomeSummary(
+      reels: [a, b],
+      posts: [
+        post(a, .scheduled, in: 1, on: .tiktok), post(a, .scheduled, in: 1), post(b, .scheduled, in: 2),
+        post(a, .scheduled, in: 3, on: .youtube), post(a, .failed, in: 1, on: .facebook),
+      ], now: now)
+    #expect(summary.upcoming.map(\.reel.title) == ["أ", "ب", "أ"])
+    #expect(summary.upcoming.map(\.platforms) == [[.instagram, .tiktok], [.instagram], [.youtube]])
+    #expect(summary.needsYou.map(\.platforms) == [[.facebook]])
+  }
+
   @Test func postsWithoutAReelAreIgnored() {
     let summary = HomeSummary(
       reels: [], posts: [post(a, .scheduled, in: 1), post(a, .failed, in: 1), post(a, .published, in: 1)], now: now)

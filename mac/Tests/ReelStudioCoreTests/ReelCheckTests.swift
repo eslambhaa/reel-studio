@@ -5,6 +5,7 @@ import Testing
 
 private struct Case: Decodable {
   let name: String
+  let title: String?
   let seconds: Double?, width: Int?, height: Int?
   let captionLength: Int, hashtags: Int, mentions: Int
   let keyword: String?, link: URL?
@@ -35,7 +36,8 @@ private func sharedCases() throws -> [Case] {
     for item in try sharedCases() {
       #expect(item.caption.utf16.count == item.captionLength, "\(item.name)")
       let reel = Reel(
-        title: "ر", videoPath: "v", caption: item.caption, replyKeyword: item.keyword, replyLink: item.link)
+        title: item.title ?? "ر", videoPath: "v", caption: item.caption, replyKeyword: item.keyword,
+        replyLink: item.link)
       let draft = ReelDraft(
         reel: reel, platforms: item.platforms, scheduledAt: item.minutesFromNow.map { now.addingTimeInterval($0 * 60) })
       let video = item.seconds.map { VideoInfo(seconds: $0, width: item.width ?? 0, height: item.height ?? 0) }

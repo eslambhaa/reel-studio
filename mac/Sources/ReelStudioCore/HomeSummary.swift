@@ -2,10 +2,18 @@ import Foundation
 
 /// What the home screen shows: what is coming, and what is waiting for the user.
 public struct HomeSummary: Sendable {
+  /// A reel on the platforms where it has the same time and status.
   public struct Item: Identifiable, Equatable, Sendable {
     public let reel: Reel
-    public let post: Post
-    public var id: UUID { post.id }
+    public fileprivate(set) var posts: [Post]
+    public var id: UUID { posts[0].id }
+    public var status: PostStatus { posts[0].status }
+    public var scheduledAt: Date? { posts[0].scheduledAt }
+    public var platforms: [Platform] { Platform.allCases.filter(posts.map(\.platform).contains) }
+
+    fileprivate func isTogether(with other: Item) -> Bool {
+      (reel.id, status, scheduledAt) == (other.reel.id, other.status, other.scheduledAt)
+    }
   }
 
   public let upcoming: [Item]
@@ -13,15 +21,23 @@ public struct HomeSummary: Sendable {
 
   public init(reels: [Reel], posts: [Post], now: Date) {
     let byID = Dictionary(uniqueKeysWithValues: reels.map { ($0.id, $0) })
-    let items = posts.compactMap { post in byID[post.reelID].map { Item(reel: $0, post: post) } }
+    let items = posts.compactMap { post in byID[post.reelID].map { Item(reel: $0, posts: [post]) } }
       .sorted {
-        ($0.post.scheduledAt ?? .distantFuture, $0.id.uuidString) < (
-          $1.post.scheduledAt ?? .distantFuture, $1.id.uuidString
+        ($0.scheduledAt ?? .distantFuture, $0.id.uuidString) < (
+          $1.scheduledAt ?? .distantFuture, $1.id.uuidString
         )
       }
-    upcoming = items.filter { $0.post.status == .scheduled && !$0.post.isOverdue(at: now) }
-    needsYou = items.filter {
-      [.awaitingApproval, .failed, .missed, .unknown].contains($0.post.status) || $0.post.isOverdue(at: now)
+    var together: [Item] = []
+    for item in items {
+      if let index = together.firstIndex(where: { $0.isTogether(with: item) }) {
+        together[index].posts += item.posts
+      } else {
+        together.append(item)
+      }
+    }
+    upcoming = together.filter { $0.status == .scheduled && !$0.posts[0].isOverdue(at: now) }
+    needsYou = together.filter {
+      [.awaitingApproval, .failed, .missed, .unknown].contains($0.status) || $0.posts[0].isOverdue(at: now)
     }
   }
 
@@ -36,7 +52,7 @@ public struct HomeSummary: Sendable {
     let today = calendar.startOfDay(for: now)
     return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }.map { date in
       var reels: [Reel] = []
-      for item in upcoming where item.post.scheduledAt.map({ calendar.isDate($0, inSameDayAs: date) }) ?? false {
+      for item in upcoming where item.scheduledAt.map({ calendar.isDate($0, inSameDayAs: date) }) ?? false {
         if !reels.contains(item.reel) { reels.append(item.reel) }
       }
       return Day(date: date, reels: reels)

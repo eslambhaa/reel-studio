@@ -43,6 +43,7 @@ import Testing
           try await SampleVideo.make(at: file, seconds: 95, width: 180, height: 320)
           await model.newReel.choose(file, in: library.media)
           model.newReel.draft.reel.replyKeyword = "دليل"
+        model.newReel.draft.platforms = Set(Platform.allCases)
           model.newReel.linkText = "drive.google.com/file/d/1"
           model.newReel.draft.scheduledAt = .now.addingTimeInterval(86400)
         }

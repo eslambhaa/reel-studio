@@ -31,7 +31,7 @@
       try await add(
         "3 أخطاء في الإضاءة", "إضاءة", 3, [.submit], [.instagram, .facebook], color: (0.71, 0.33, 0.16))
       try await add(
-        "إزاي تصور من غير كاميرا", "موبايل", 25, [.submit, .approve], [.instagram, .facebook],
+        "إزاي تصور من غير كاميرا", "موبايل", 25, [.submit, .approve], [.instagram, .facebook, .youtube, .tiktok],
         color: (0.17, 0.43, 0.56))
       try await add(
         "خطة محتوى لأسبوع كامل من غير ما تتعب ولا تضيع يومك في التفكير (Weekly Plan)", "خطة", 50, [.submit, .approve],

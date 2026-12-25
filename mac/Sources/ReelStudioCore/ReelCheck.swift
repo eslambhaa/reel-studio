@@ -16,13 +16,15 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case noVideo, tooShort
   case tooLong(Platform)
   case notVertical
+  case badYouTubeTitle
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword
   case noPlatform, noTime, timePassed
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
-      .notVertical, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink, .linkWithoutKeyword,
+      .notVertical, .badYouTubeTitle, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
+      .linkWithoutKeyword,
       .noPlatform, .noTime, .timePassed,
     ]
 
@@ -41,6 +43,8 @@ extension Platform {
     switch self {
     case .instagram: 15 * 60
     case .facebook: 90
+    case .youtube: 3 * 60  // longer is not a Short
+    case .tiktok: 30 * 60  // from a computer; the phone app takes an hour
     }
   }
 }
@@ -56,6 +60,10 @@ extension ReelDraft {
       if video.width >= video.height { found.insert(.notVertical) }
     } else {
       found.insert(.noVideo)
+    }
+    let title = reel.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if platforms.contains(.youtube), title.isEmpty || title.count > 100 || title.contains(where: "<>".contains) {
+      found.insert(.badYouTubeTitle)
     }
     if reel.caption.utf16.count > Self.captionLimit { found.insert(.captionTooLong) }
     if CaptionMarks.count("#", in: reel.caption) > 30 { found.insert(.tooManyHashtags) }
