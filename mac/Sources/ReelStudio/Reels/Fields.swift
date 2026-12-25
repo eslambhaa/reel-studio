@@ -286,23 +286,102 @@ struct TimePicker: View {
   @Binding var date: Date?
   @Binding var choice: Date
   @Binding var isPicking: Bool
+  @State private var month: MonthGrid?
+  private let calendar = Calendar.current
 
   var body: some View {
-    VStack(spacing: 12) {
-      DatePicker("اليوم", selection: $choice, in: Date.now..., displayedComponents: .date)
-        .datePickerStyle(.graphical).labelsHidden()
-      DatePicker("الساعة", selection: $choice, displayedComponents: .hourAndMinute)
-        .datePickerStyle(.field).font(.plex(15))
+    let month = month ?? MonthGrid(containing: choice)
+    let today = calendar.startOfDay(for: .now)
+    VStack(spacing: 14) {
+      HStack {
+        arrow(.previous, "الشهر اللي فات") { self.month = month.moved(by: -1) }
+          .disabled(month == MonthGrid(containing: .now))
+        Spacer()
+        Text(month.title).font(.plex(15, .semibold)).accessibilityAddTraits(.isHeader)
+        Spacer()
+        arrow(.next, "الشهر الجاي") { self.month = month.moved(by: 1) }
+      }
+      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+        ForEach(month.weekdays, id: \.self) { name in
+          Text(name.replacingOccurrences(of: "ال", with: "", options: .anchored)).font(.plex(12)).lineLimit(1)
+            .minimumScaleFactor(0.7).foregroundStyle(.token(.muted)).accessibilityHidden(true)
+        }
+        ForEach(Array(month.days.enumerated()), id: \.offset) { _, day in
+          if let day { dayButton(day).disabled(day < today) } else { Color.clear.frame(height: 40) }
+        }
+      }
+      HStack(spacing: 8) {
+        Text("الساعة").font(.plex(15))
+        Spacer()
+        Picker("الدقيقة", selection: minute) {
+          ForEach(minutes, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+        }
+        .frame(width: 76)
+        Text(":").accessibilityHidden(true)
+        Picker("الساعة", selection: hour) {
+          ForEach(0..<24, id: \.self) {
+            Text(ArabicDate.hour(MonthGrid.setting(hour: $0, minute: 0, of: choice))).tag($0)
+          }
+        }
+        .frame(width: 92)
+      }
+      .labelsHidden()
       Button("تمام") {
-        // Whole minutes: the picker keeps hidden seconds.
-        date = Date(timeIntervalSinceReferenceDate: (choice.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60)
+        date = choice
         isPicking = false
       }
       .buttonStyle(PrimaryButton())
       .keyboardShortcut(.defaultAction)
+      .disabled(choice <= .now)
+      if choice <= .now { Text("الوقت ده عدّى.").font(.plex(13)).foregroundStyle(.token(.warnInk)) }
     }
+    .foregroundStyle(.token(.fg))
     .padding(20)
+    .frame(width: 340)
     .background(.token(.card))
+  }
+
+  /// Every five minutes, and the saved minute if it is something else.
+  private var minutes: [Int] {
+    Set(stride(from: 0, to: 60, by: 5)).union([calendar.component(.minute, from: choice)]).sorted()
+  }
+
+  private var hour: Binding<Int> {
+    Binding(
+      get: { calendar.component(.hour, from: choice) },
+      set: { choice = MonthGrid.setting(hour: $0, minute: minute.wrappedValue, of: choice) })
+  }
+
+  private var minute: Binding<Int> {
+    Binding(
+      get: { calendar.component(.minute, from: choice) },
+      set: { choice = MonthGrid.setting(hour: calendar.component(.hour, from: choice), minute: $0, of: choice) })
+  }
+
+  private func arrow(_ icon: Icon, _ name: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      IconView(icon, size: 20).frame(width: 40, height: 40).contentShape(.rect)
+    }
+    .buttonStyle(.plain).help(name).accessibilityLabel(name)
+  }
+
+  private func dayButton(_ day: Date) -> some View {
+    let selected = calendar.isDate(day, inSameDayAs: choice)
+    let isPast = day < calendar.startOfDay(for: .now)
+    return Button {
+      choice = MonthGrid.setting(day: day, of: choice)
+    } label: {
+      Text(verbatim: "\(calendar.component(.day, from: day))")
+        .font(.plex(15, selected || calendar.isDateInToday(day) ? .semibold : .regular))
+        .foregroundStyle(.token(selected ? .card : isPast ? .muted : .fg))
+        .opacity(isPast ? 0.5 : 1)
+        .frame(maxWidth: .infinity).frame(height: 40)
+        .background { if selected { Circle().fill(.token(.fg)) } }
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(ArabicDate.day(day))
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 

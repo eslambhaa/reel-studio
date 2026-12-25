@@ -266,7 +266,11 @@
         window.contentView = view
         window.orderBack(nil)
         try await Task.sleep(for: .milliseconds(200))
-        func shows(_ view: NSView) -> Bool { view is AVPlayerView || view.subviews.contains(where: shows) }
+        @MainActor func shows(_ view: NSView) -> Bool {
+          if view is AVPlayerView { return true }
+          for child in view.subviews where shows(child) { return true }
+          return false
+        }
         #expect(shows(view))
       }
     }

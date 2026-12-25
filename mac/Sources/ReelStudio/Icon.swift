@@ -4,7 +4,7 @@ import SwiftUI
 /// Huge Icons (MIT), one SVG file per case in Resources/Icons. scripts/build-app.sh reads the list below.
 enum Icon: String, CaseIterable {
   case add, alert, bell, calendar, check, clock, close, edit, eye, folder
-  case help, home, image, info, lock, look, play, reply, settings, trash, upload
+  case help, home, image, info, lock, look, next, play, previous, reply, settings, trash, upload
 
   static let directory: URL? = {
     let bundled = Bundle.main.resourceURL?.appending(path: "Icons")
