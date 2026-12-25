@@ -34,6 +34,15 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
     }
   }
 
+  /// One reel, several platforms: what needs attention first is what the reel shows.
+  @Test func theWorstStatusLeads() {
+    #expect(PostStatus.leading([.published, .scheduled, .missed]) == .missed)
+    #expect(PostStatus.leading([.scheduled, .awaitingApproval]) == .awaitingApproval)
+    #expect(PostStatus.leading([.published, .draft]) == .draft)
+    #expect(PostStatus.leading([]) == .draft)
+    #expect(PostStatus.allCases.allSatisfy { PostStatus.leading([$0]) == $0 })
+  }
+
   @Test func approvalNeedsATime() {
     var draft = post(.awaitingApproval, due: nil)
     #expect(throws: TransitionError(from: .awaitingApproval, event: .approve)) { try draft.apply(.approve, at: now) }

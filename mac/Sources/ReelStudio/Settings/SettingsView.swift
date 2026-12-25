@@ -1,0 +1,133 @@
+import AppKit
+import ReelStudioCore
+import SwiftUI
+
+extension AppTheme {
+  var title: String {
+    switch self {
+    case .paper: "ورقي"
+    case .grey: "رمادي"
+    case .mint: "نعناعي"
+    case .rose: "وردي"
+    }
+  }
+}
+
+/// Work by others that ships inside the app.
+enum Licence: CaseIterable {
+  case icons, font
+
+  var title: String { self == .icons ? "الأيقونات" : "الخط" }
+  var detail: String { self == .icons ? "رخصة MIT، من Huge Icons" : "رخصة OFL، خط IBM Plex Sans Arabic" }
+
+  func file(in resources: URL) -> URL {
+    resources.appending(path: self == .icons ? "Icons/LICENSE.txt" : "Fonts/OFL.txt")
+  }
+}
+
+/// Only settings that already do something.
+struct SettingsView: View {
+  @Binding var theme: AppTheme
+  @Binding var appearance: Appearance
+  @Namespace private var selection
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      PageHeader(Screen.settings.title)
+      Card("المظهر", .look) {
+        HStack(spacing: 12) { ForEach(AppTheme.allCases, id: \.self, content: themeButton) }
+          .overlay {
+            RoundedRectangle(cornerRadius: 20).strokeBorder(.token(.fg), lineWidth: 2)
+              .matchedGeometryEffect(id: theme, in: selection, isSource: false)
+              .allowsHitTesting(false)
+          }
+          .selectionMotion(theme)
+          .padding(.vertical, 8)
+        HStack(spacing: 0) { ForEach(Appearance.allCases, id: \.self, content: appearanceButton) }
+          .background {
+            Capsule().fill(.token(.card)).matchedGeometryEffect(id: appearance, in: selection, isSource: false)
+          }
+          .selectionMotion(appearance)
+          .padding(4)
+          .background(.token(.fill), in: .capsule)
+      }
+      Card("بياناتك", .folder) {
+        row("مكان الملفات", "كل حاجة محفوظة على جهازك.") {
+          Button("افتح الفولدر") { if let folder = try? AppModel.dataDirectory() { NSWorkspace.shared.open(folder) } }
+        }
+      }
+      Card("عن التطبيق", .info) {
+        row(AppInfo.name, version) { EmptyView() }
+        ForEach(Licence.allCases, id: \.self) { licence in
+          Rectangle().fill(.token(.border)).frame(height: 1)
+          row(licence.title, licence.detail) {
+            Button("اقرا الرخصة") {
+              if let resources = Bundle.main.resourceURL { NSWorkspace.shared.open(licence.file(in: resources)) }
+            }
+            .accessibilityLabel("اقرا رخصة \(licence.title)")
+          }
+        }
+      }
+    }
+  }
+
+  private var version: String {
+    let number = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    return number.map { "نسخة \($0)" } ?? "نسخة تجريبية"
+  }
+
+  private func row(_ title: String, _ detail: String, @ViewBuilder action: () -> some View) -> some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 0) {
+        Text(title).font(.plex(15))
+        Text(detail).font(.plex(13)).foregroundStyle(.token(.muted))
+      }
+      .accessibilityElement(children: .combine)
+      Spacer()
+      action().buttonStyle(QuietButton())
+    }
+    .frame(minHeight: 56)
+  }
+
+  private func themeButton(_ choice: AppTheme) -> some View {
+    let selected = choice == theme
+    return Button {
+      theme = choice
+    } label: {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 6) {
+          Color.clear.frame(width: 16).card(.rail, radius: 8)
+          Color.clear.card(radius: 8)
+        }
+        .padding(8)
+        .frame(height: 74)
+        .background(.token(.ground), in: .rect(cornerRadius: 14))
+        .environment(\.appTheme, choice)
+        ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }.padding(.horizontal, 6)
+      }
+      .padding(8)
+      .overlay {
+        RoundedRectangle(cornerRadius: 20).strokeBorder(.token(.border))
+      }
+      .contentShape(.rect(cornerRadius: 20))
+      .matchedGeometryEffect(id: choice, in: selection)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("ثيم \(choice.title)")
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func appearanceButton(_ choice: Appearance) -> some View {
+    let selected = choice == appearance
+    return Button {
+      appearance = choice
+    } label: {
+      ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }
+        .padding(.horizontal, 18).frame(minHeight: 40)
+        .matchedGeometryEffect(id: choice, in: selection)
+        .contentShape(.capsule)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}

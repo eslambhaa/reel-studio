@@ -7,103 +7,75 @@ struct HomeView: View {
   let now: Date
 
   var body: some View {
+    PageHeader(Screen.home.title, ArabicDate.day(now))
     if reels.isEmpty {
       EmptyHomeView()
     } else {
       let summary = HomeSummary(reels: reels, posts: posts, now: now)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-          PageTitle("حالة النشر", "اللي جاي، واللي محتاجك.")
-          HStack(spacing: 12) {
-            Tile("محتاجك", summary.needsYou.count, warns: true)
-            Tile("جاي", summary.upcoming.count)
-            Tile("ريلز منشورة", summary.publishedReels)
-          }
-          HStack(alignment: .top, spacing: 16) {
-            PostList("محتاجك", summary.needsYou, now: now, empty: "مفيش حاجة مستنياك.")
-            PostList("جاي", summary.upcoming, now: now, empty: "مفيش ريلز مجدولة.")
-          }
-        }
-        .padding(EdgeInsets(top: 24, leading: 32, bottom: 24, trailing: 32))
+      Columns {
+        Card("اللي جاي", .calendar) { PostRows(items: summary.upcoming, now: now, empty: "مفيش ريلز مجدولة.") }
+        Card("محتاجك", .bell) { PostRows(items: summary.needsYou, now: now, empty: "مفيش حاجة مستنياك.") }
       }
+      Card("الـ 7 أيام الجاية", .calendar) { Week(days: summary.week(now: now)) }
     }
   }
 }
 
-struct PageTitle: View {
-  let title: String
-  let subtitle: String
-
-  init(_ title: String, _ subtitle: String) { (self.title, self.subtitle) = (title, subtitle) }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(title).font(.plex(26, .medium)).foregroundStyle(Color(.fg)).accessibilityAddTraits(.isHeader)
-      Text(subtitle).font(.plex(13)).foregroundStyle(Color(.muted))
-    }
-  }
-}
-
-private struct Tile: View {
-  let title: String
-  let value: Int
-  let warns: Bool
-
-  init(_ title: String, _ value: Int, warns: Bool = false) {
-    (self.title, self.value, self.warns) = (title, value, warns)
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(title).font(.plex(12.5, .medium)).foregroundStyle(Color(.muted))
-      Text(value, format: .number).font(.plex(26, .semibold)).foregroundStyle(Color(warns && value > 0 ? .warn : .fg))
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
-    .card()
-    .accessibilityElement(children: .combine)
-  }
-}
-
-private struct PostList: View {
-  let title: String
+private struct PostRows: View {
   let items: [HomeSummary.Item]
   let now: Date
   let empty: String
 
-  init(_ title: String, _ items: [HomeSummary.Item], now: Date, empty: String) {
-    (self.title, self.items, self.now, self.empty) = (title, items, now, empty)
-  }
-
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(title).font(.plex(16, .semibold)).foregroundStyle(Color(.fg)).accessibilityAddTraits(.isHeader)
-      if items.isEmpty {
-        Text(empty).font(.plex(13)).foregroundStyle(Color(.muted)).padding(.vertical, 8)
-      }
+    if items.isEmpty { Text(empty).font(.plex(15)).foregroundStyle(.token(.muted)).padding(.vertical, 8) }
+    VStack(spacing: 0) {
       ForEach(items) { item in
-        HStack(spacing: 10) {
-          CoverTile()
+        if item.id != items.first?.id { Rectangle().fill(.token(.border)).frame(height: 1) }
+        HStack(spacing: 12) {
+          CoverTile().frame(width: 34, height: 46)
           VStack(alignment: .leading, spacing: 0) {
-            Text(item.reel.title).font(.plex(13.5, .medium)).foregroundStyle(Color(.fg)).lineLimit(1).help(
-              item.reel.title)
-            Text(detail(item.post)).font(.plex(12)).foregroundStyle(Color(.muted))
+            Text(item.reel.title).font(.plex(15)).lineLimit(1).help(item.reel.title)
+            Text(detail(item.post)).font(.plex(13)).foregroundStyle(.token(.muted))
               .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 0)
           item.post.status.badge
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(20)
-    .card()
   }
 
   private func detail(_ post: Post) -> String {
     [post.platform.title, post.scheduledAt.map { ArabicDate.text($0, now: now) }].compactMap(\.self).joined(
       separator: "، ")
+  }
+}
+
+private struct Week: View {
+  let days: [HomeSummary.Day]
+
+  var body: some View {
+    HStack(spacing: 8) {
+      ForEach(days) { day in
+        VStack(alignment: .leading, spacing: 4) {
+          Text(ArabicDate.weekday(day.date)).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(1)
+          HStack(spacing: 4) {
+            ForEach(day.reels.prefix(3)) { reel in
+              CoverTile(icon: 22, fill: .info, ink: .infoInk).help(reel.title)
+            }
+            if day.reels.count > 3 { Text("+\(day.reels.count - 3)").font(.plex(13)).foregroundStyle(.token(.muted)) }
+          }
+          .padding(4)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(height: 96)
+          .background(.token(.fill), in: .rect(cornerRadius: 14))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+          "\(ArabicDate.day(day.date)): \(day.reels.isEmpty ? "فاضي" : day.reels.map(\.title).joined(separator: "، "))")
+      }
+    }
   }
 }

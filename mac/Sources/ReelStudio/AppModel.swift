@@ -2,11 +2,8 @@ import Foundation
 import Observation
 import ReelStudioCore
 
-enum Screen: CaseIterable {
-  case home, analytics, inbox, connections, log
-
-  var isReady: Bool { self == .home }
-}
+/// Only what works. Replies and analytics join when they do.
+enum Screen: CaseIterable { case home, reels, settings }
 
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 
@@ -21,8 +18,6 @@ final class AppModel {
   private(set) var unreadable = 0
   /// When the lists were read. "Today" and "tomorrow" on screen are counted from here.
   private(set) var now = Date.now
-  /// False while loading or when the data cannot be opened: an empty list then means "unknown", not "none".
-  var knowsReels: Bool { isLoaded && problem == nil }
 
   @ObservationIgnored private let open: () throws -> ReelStore
   @ObservationIgnored private var store: ReelStore?

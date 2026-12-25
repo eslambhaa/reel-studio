@@ -12,39 +12,58 @@ public struct RGBA: Equatable, Sendable {
   }
 }
 
-/// The colours of the Figma file's "Colors" collection.
-public enum ColorToken: String, CaseIterable, Sendable {
-  case surface, warm, sheet, strong, fg, fg2, muted, border, accent, onAccent
-  case success, successBg, successFg, warn, warnBg, warnFg, danger, dangerBg, dangerFg, infoBg, infoFg
+/// The user picks one in settings.
+public enum AppTheme: String, CaseIterable, Sendable { case paper, grey, mint, rose }
 
-  public func value(dark: Bool) -> RGBA {
-    let (light, night) = pair
-    return dark ? night : light
+/// The colours of docs/DESIGN-SYSTEM.md. The same values are in shared/design/tokens.json for Windows.
+public enum ColorToken: String, CaseIterable, Sendable {
+  case ground, rail, card, fill, fg, muted, border
+  /// Status colours are the same in every theme. "Ink" is the text on that ground.
+  case info, infoInk, warn, warnInk, good, goodInk, bad, badInk
+
+  public func value(dark: Bool, theme: AppTheme) -> RGBA {
+    let (light, night) = pair(theme)
+    return RGBA(dark ? night : light)
   }
 
-  private var pair: (RGBA, RGBA) {
-    switch self {
-    case .surface: (RGBA(0xFAF6EE), RGBA(0x151311))
-    case .warm: (RGBA(0xF2ECE1), RGBA(0x1D1A16))
-    case .sheet: (RGBA(0xFDFBF7), RGBA(0x171512))
-    case .strong: (RGBA(0xFFFFFF), RGBA(0x1F1C18))
-    case .fg: (RGBA(0x1F1B16), RGBA(0xF3EEE5))
-    case .fg2: (RGBA(0x544C42), RGBA(0xBEB6AA))
-    case .muted: (RGBA(0x786F63), RGBA(0x8E867B))
-    case .border: (RGBA(0x1F1B16, 0.12), RGBA(0xF3EEE5, 0.14))
-    case .accent: (RGBA(0x2563EB), RGBA(0x3B82F6))
-    case .onAccent: (RGBA(0xFFFFFF), RGBA(0xFFFFFF))
-    case .success: (RGBA(0x15803D), RGBA(0x4ADE80))
-    case .successBg: (RGBA(0x16A34A, 0.12), RGBA(0x22C55E, 0.16))
-    case .successFg: (RGBA(0x14532D), RGBA(0x86EFAC))
-    case .warn: (RGBA(0xB45309), RGBA(0xFBBF24))
-    case .warnBg: (RGBA(0xD97706, 0.13), RGBA(0xFBBF24, 0.16))
-    case .warnFg: (RGBA(0x78350F), RGBA(0xFDE68A))
-    case .danger: (RGBA(0xDC2626), RGBA(0xF87171))
-    case .dangerBg: (RGBA(0xDC2626, 0.11), RGBA(0xF87171, 0.16))
-    case .dangerFg: (RGBA(0x7F1D1D), RGBA(0xFCA5A5))
-    case .infoBg: (RGBA(0x2563EB, 0.11), RGBA(0x3B82F6, 0.16))
-    case .infoFg: (RGBA(0x1E3A8A), RGBA(0x93C5FD))
+  private func pair(_ theme: AppTheme) -> (UInt32, UInt32) {
+    switch (self, theme) {
+    case (.ground, .paper): (0xF4EFE6, 0x14120F)
+    case (.ground, .grey): (0xECEEF3, 0x101114)
+    case (.ground, .mint): (0xE8F0EA, 0x0F1411)
+    case (.ground, .rose): (0xF5EAE8, 0x151010)
+    case (.rail, .paper): (0xFBF8F2, 0x1B1815)
+    case (.rail, .grey): (0xF7F8FC, 0x17181D)
+    case (.rail, .mint): (0xF4F9F5, 0x161C18)
+    case (.rail, .rose): (0xFBF5F4, 0x1D1616)
+    case (.card, .paper): (0xFFFDF9, 0x201D19)
+    case (.card, .grey): (0xFDFDFE, 0x1B1D22)
+    case (.card, .mint): (0xFCFEFC, 0x1B221D)
+    case (.card, .rose): (0xFFFDFC, 0x231B1B)
+    case (.fill, .paper): (0xF0EAE0, 0x2D2924)
+    case (.fill, .grey): (0xECEDF2, 0x282A31)
+    case (.fill, .mint): (0xE6EFE8, 0x28312B)
+    case (.fill, .rose): (0xF3E8E5, 0x322727)
+    case (.fg, .paper): (0x1F1B16, 0xF3EEE5)
+    case (.fg, .grey): (0x17181C, 0xF1F2F5)
+    case (.fg, .mint): (0x16201A, 0xEEF4EF)
+    case (.fg, .rose): (0x241817, 0xF6ECEB)
+    case (.muted, .paper): (0x625A4F, 0xB0A799)
+    case (.muted, .grey): (0x5A5E69, 0xA3A7B3)
+    case (.muted, .mint): (0x4F5D54, 0xA1ADA4)
+    case (.muted, .rose): (0x685250, 0xB9A5A3)
+    case (.border, .paper): (0xE5DDD0, 0x35302A)
+    case (.border, .grey): (0xDDE0E8, 0x2E3139)
+    case (.border, .mint): (0xD5E1D8, 0x2D3730)
+    case (.border, .rose): (0xE9DAD6, 0x3A2D2D)
+    case (.info, _): (0xE4EEFC, 0x1D2C4A)
+    case (.infoInk, _): (0x1E3F8A, 0xA9C6FB)
+    case (.warn, _): (0xFBEBD3, 0x3B2A12)
+    case (.warnInk, _): (0x7A3E08, 0xF8D08A)
+    case (.good, _): (0xDFF2E4, 0x17331F)
+    case (.goodInk, _): (0x14532D, 0x9BE5B0)
+    case (.bad, _): (0xFBE3E3, 0x3D1B1B)
+    case (.badInk, _): (0x7F1D1D, 0xF8B4B4)
     }
   }
 }

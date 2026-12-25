@@ -1,42 +1,38 @@
 import ReelStudioCore
 import SwiftUI
 
-extension View {
-  func card(_ fill: ColorToken = .sheet, radius: CGFloat = 18) -> some View {
-    background(Color(fill), in: .rect(cornerRadius: radius))
-      .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(Color(.border)) }
-  }
-}
-
 /// A status in words and an icon, never by colour alone.
 struct Badge: View {
   let text: String
-  let icon: String
+  let icon: Icon
   let ground: ColorToken
   let ink: ColorToken
 
   var body: some View {
-    Label(text, systemImage: icon)
-      .font(.plex(12, .medium))
-      .foregroundStyle(Color(ink))
-      .padding(.horizontal, 10)
-      .padding(.vertical, 3)
-      .background(Color(ground), in: .capsule)
-      .fixedSize()
+    HStack(spacing: 5) {
+      IconView(icon, size: 15)
+      Text(text)
+    }
+    .font(.plex(13))
+    .foregroundStyle(.token(ink))
+    .padding(.horizontal, 10)
+    .padding(.vertical, 3)
+    .background(.token(ground), in: .capsule)
+    .fixedSize()
   }
 }
 
 extension PostStatus {
   var badge: Badge {
     switch self {
-    case .draft: Badge(text: "مسودة", icon: "pencil", ground: .warm, ink: .fg2)
-    case .awaitingApproval: Badge(text: "مستني موافقتك", icon: "eye", ground: .warnBg, ink: .warnFg)
-    case .scheduled: Badge(text: "مجدول", icon: "clock", ground: .infoBg, ink: .infoFg)
-    case .publishing: Badge(text: "بينزل دلوقتي", icon: "arrow.up", ground: .infoBg, ink: .infoFg)
-    case .published: Badge(text: "منشور", icon: "checkmark", ground: .successBg, ink: .successFg)
-    case .failed: Badge(text: "مانزلش", icon: "xmark", ground: .dangerBg, ink: .dangerFg)
-    case .missed: Badge(text: "فات ميعاده", icon: "moon", ground: .dangerBg, ink: .dangerFg)
-    case .unknown: Badge(text: "راجعه بنفسك", icon: "questionmark", ground: .warnBg, ink: .warnFg)
+    case .draft: Badge(text: "مسودة", icon: .edit, ground: .fill, ink: .muted)
+    case .awaitingApproval: Badge(text: "مستني موافقتك", icon: .eye, ground: .warn, ink: .warnInk)
+    case .scheduled: Badge(text: "مجدول", icon: .clock, ground: .info, ink: .infoInk)
+    case .publishing: Badge(text: "بينزل دلوقتي", icon: .upload, ground: .info, ink: .infoInk)
+    case .published: Badge(text: "منشور", icon: .check, ground: .good, ink: .goodInk)
+    case .failed: Badge(text: "مانزلش", icon: .close, ground: .bad, ink: .badInk)
+    case .missed: Badge(text: "فات ميعاده", icon: .alert, ground: .bad, ink: .badInk)
+    case .unknown: Badge(text: "راجعه بنفسك", icon: .help, ground: .warn, ink: .warnInk)
     }
   }
 }
@@ -51,11 +47,91 @@ extension Platform {
 }
 
 struct CoverTile: View {
+  var icon: CGFloat = 17
+  var radius: CGFloat = 10
+  var fill = ColorToken.fill
+  var ink = ColorToken.muted
+
   var body: some View {
-    RoundedRectangle(cornerRadius: 8)
-      .fill(Color(.warm))
-      .frame(width: 32, height: 42)
-      .overlay { Image(systemName: "play.fill").font(.system(size: 11)).foregroundStyle(Color(.muted)) }
+    RoundedRectangle(cornerRadius: radius)
+      .strokeBorder(.token(.border), lineWidth: fill == .card ? 1 : 0)
+      .background(.token(fill), in: .rect(cornerRadius: radius))
+      .overlay { IconView(.play, size: icon).foregroundStyle(.token(ink)) }
       .accessibilityHidden(true)
+  }
+}
+
+struct PageHeader: View {
+  let title: String
+  let subtitle: String?
+
+  init(_ title: String, _ subtitle: String? = nil) { (self.title, self.subtitle) = (title, subtitle) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(title).font(.plex(28, .semibold)).foregroundStyle(.token(.fg)).accessibilityAddTraits(.isHeader)
+      if let subtitle { Text(subtitle).font(.plex(13)).foregroundStyle(.token(.muted)) }
+    }
+    .padding(.horizontal, 4)
+  }
+}
+
+struct Card<Content: View>: View {
+  let title: String
+  let icon: Icon
+  @ViewBuilder let content: Content
+
+  init(_ title: String, _ icon: Icon, @ViewBuilder content: () -> Content) {
+    (self.title, self.icon, self.content) = (title, icon, content())
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        IconView(icon)
+        Text(title).font(.plex(18, .semibold)).accessibilityAddTraits(.isHeader)
+      }
+      content
+    }
+    .foregroundStyle(.token(.fg))
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .padding(20)
+    .card()
+  }
+}
+
+struct QuietButton: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.plex(15)).foregroundStyle(.token(.fg))
+      .padding(.horizontal, 20).frame(minHeight: 44)
+      .background(.token(.fill), in: .capsule)
+      .contentShape(.capsule)
+      .opacity(configuration.isPressed ? 0.7 : 1)
+  }
+}
+
+/// Two cards side by side with equal heights.
+struct Columns: Layout {
+  var ratio: CGFloat = 1.4
+  var spacing: CGFloat = 16
+
+  private func widths(_ total: CGFloat) -> [CGFloat] {
+    let first = (total - spacing) * ratio / (ratio + 1)
+    return [first, total - spacing - first]
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 800, height: 0)).width
+    let heights = zip(subviews, widths(width)).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
+    return CGSize(width: width, height: heights.max() ?? 0)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    var x = bounds.minX
+    for (view, width) in zip(subviews, widths(bounds.width)) {
+      view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+      x += width + spacing
+    }
   }
 }
