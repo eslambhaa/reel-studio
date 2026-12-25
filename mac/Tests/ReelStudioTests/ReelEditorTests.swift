@@ -69,6 +69,28 @@
       }
     }
 
+    /// Closing the window and opening it again builds the page anew. Text that failed to save must still be there.
+    @Test func theEditorOutlivesItsPage() async throws {
+      try await with { editor, library in
+        let model = AppModel { library }
+        await model.load()
+        let entry = try #require(model.entries.first)
+        await model.show(.reel(entry.id))
+        let first = model.editor(for: entry, in: library)
+        first.draft.reel.caption = "لسه بكتب"
+        #expect(model.editor(for: entry, in: library) === first)
+        #expect(await first.finish())
+        await model.show(.reels)
+        await model.load()
+        let again = model.editor(for: try #require(model.entries.first), in: library)
+        #expect(again !== first && again.draft.reel.caption == "لسه بكتب")
+      }
+    }
+
+    @Test func closingTheWindowKeepsTheAppOpen() {
+      #expect(AppDelegate().applicationShouldTerminateAfterLastWindowClosed(.shared) == false)
+    }
+
     @Test func approvingSavesFirst() async throws {
       try await with { editor, library in
         editor.draft.reel.caption = "المتوافق عليه"

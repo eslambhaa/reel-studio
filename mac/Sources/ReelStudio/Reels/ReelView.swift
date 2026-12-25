@@ -13,7 +13,7 @@ struct ReelView: View {
 
   init(model: AppModel, entry: ReelEntry, library: Library) {
     self.model = model
-    _editor = State(initialValue: ReelEditor(entry, in: library))
+    _editor = State(initialValue: model.editor(for: entry, in: library))
   }
 
   var body: some View {

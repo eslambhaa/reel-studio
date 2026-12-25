@@ -49,6 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return library
   }
 
+  /// Closing the window is not quitting: nothing typed is lost, and scheduled reels need the app open.
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if model.leave == nil && model.newReel.isUntouched { return .terminateNow }
     Task { sender.reply(toApplicationShouldTerminate: await model.canQuit(ask: Self.ask)) }

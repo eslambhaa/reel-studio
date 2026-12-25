@@ -43,6 +43,16 @@ final class AppModel {
   /// Set by a page with something to save. false: the save failed, so stay.
   @ObservationIgnored var leave: (() async -> Bool)?
 
+  @ObservationIgnored private var openEditor: ReelEditor?
+
+  /// Kept while its reel is on screen, even if the window is closed and opened again.
+  func editor(for entry: ReelEntry, in library: Library) -> ReelEditor {
+    if let openEditor, openEditor.entry.id == entry.id { return openEditor }
+    let editor = ReelEditor(entry, in: library)
+    openEditor = editor
+    return editor
+  }
+
   var reels: [Reel] { entries.map(\.reel) }
   var posts: [Post] { entries.flatMap(\.posts) }
 
@@ -62,6 +72,7 @@ final class AppModel {
       (problem, isStale) = (nil, false)
       if case .reel(let id) = screen, !entries.contains(where: { $0.id == id }) {
         leave = nil
+        openEditor = nil
         screen = .reels
       }
     } catch {
@@ -97,6 +108,7 @@ final class AppModel {
     guard next != screen else { return }
     if let leave, await !leave() { return }
     leave = nil
+    openEditor = nil
     if next == .newReel && newReel.isUntouched { newReel = NewReel() }  // settings may have changed
     screen = next
   }
