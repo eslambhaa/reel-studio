@@ -4,6 +4,14 @@ public enum PostStatus: String, Codable, CaseIterable, Sendable {
   case draft, awaitingApproval, scheduled, publishing, published, failed, missed
   /// Sent, but the platform never confirmed. A person must check before anything is sent again.
   case unknown
+
+  /// What a reel shows when its platforms differ: the one that needs attention first.
+  public static func leading(_ statuses: [PostStatus]) -> PostStatus {
+    let order: [PostStatus] = [
+      .unknown, .failed, .missed, .publishing, .awaitingApproval, .scheduled, .draft, .published,
+    ]
+    return order.first(where: statuses.contains) ?? .draft
+  }
 }
 
 public enum PostEvent: String, Codable, CaseIterable, Sendable {

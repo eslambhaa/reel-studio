@@ -2,11 +2,8 @@ import Foundation
 import Observation
 import ReelStudioCore
 
-enum Screen: CaseIterable {
-  case home, analytics, inbox, connections, log
-
-  var isReady: Bool { self == .home }
-}
+/// Only what works. Replies and analytics join when they do.
+enum Screen: CaseIterable { case home, reels, settings }
 
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 

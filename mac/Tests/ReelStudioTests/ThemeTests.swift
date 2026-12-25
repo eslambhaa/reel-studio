@@ -22,10 +22,17 @@ let fontsDirectory = resourcesDirectory.appending(path: "Fonts")
   Theme.registerFonts(in: URL(filePath: "/nonexistent-\(UUID())"))
 }
 
-@MainActor @Test func topBarLeavesRoomForTheWindowButtons() {
-  // An Arabic app on an English Mac has the window's buttons on the left, over the bar's far end.
-  #expect(TopBar.endInset(titlebar: .leftToRight) >= 70)
-  #expect(TopBar.endInset(titlebar: .rightToLeft) == 12)
+/// The Mac's language, not the app's, decides which side the window's buttons are on.
+@Test func windowButtonsNeverCoverContent() {
+  let english = WindowButtons.insets(titlebar: .leftToRight)
+  #expect(english.content >= 36 && english.rail >= 12)
+  let arabic = WindowButtons.insets(titlebar: .rightToLeft)
+  #expect(arabic.rail >= 36 && arabic.content >= 12)
+}
+
+@Test(arguments: Licence.allCases) func licencesOpenFromTheApp(licence: Licence) throws {
+  let text = try String(contentsOf: licence.file(in: resourcesDirectory), encoding: .utf8)
+  #expect(text.count > 500)
 }
 
 @Test func anUnknownThemeIsPaper() throws {

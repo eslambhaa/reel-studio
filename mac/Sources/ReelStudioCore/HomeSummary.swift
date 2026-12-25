@@ -10,7 +10,6 @@ public struct HomeSummary: Sendable {
 
   public let upcoming: [Item]
   public let needsYou: [Item]
-  public let publishedReels: Int
 
   public init(reels: [Reel], posts: [Post], now: Date) {
     let byID = Dictionary(uniqueKeysWithValues: reels.map { ($0.id, $0) })
@@ -26,6 +25,23 @@ public struct HomeSummary: Sendable {
     needsYou = items.filter {
       [.awaitingApproval, .failed, .missed, .unknown].contains($0.post.status) || isOverdue($0.post)
     }
-    publishedReels = Set(items.filter { $0.post.status == .published }.map(\.reel.id)).count
+  }
+
+  public struct Day: Identifiable, Equatable, Sendable {
+    public let date: Date
+    public let reels: [Reel]
+    public var id: Date { date }
+  }
+
+  /// Seven days from today, each with the reels coming on it.
+  public func week(now: Date, calendar: Calendar = .current) -> [Day] {
+    let today = calendar.startOfDay(for: now)
+    return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }.map { date in
+      var reels: [Reel] = []
+      for item in upcoming where item.post.scheduledAt.map({ calendar.isDate($0, inSameDayAs: date) }) ?? false {
+        if !reels.contains(item.reel) { reels.append(item.reel) }
+      }
+      return Day(date: date, reels: reels)
+    }
   }
 }

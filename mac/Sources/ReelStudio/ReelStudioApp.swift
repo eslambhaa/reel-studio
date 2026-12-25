@@ -32,6 +32,10 @@ struct ReelStudioApp: App {
     .commands {
       CommandGroup(after: .sidebar) {
         Button(Screen.home.title) { model.screen = .home }.keyboardShortcut("1")
+        Button(Screen.reels.title) { model.screen = .reels }.keyboardShortcut("2")
+      }
+      CommandGroup(replacing: .appSettings) {
+        Button("\(Screen.settings.title)…") { model.screen = .settings }.keyboardShortcut(",")
       }
     }
   }

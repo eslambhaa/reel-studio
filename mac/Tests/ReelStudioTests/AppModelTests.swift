@@ -70,7 +70,8 @@ import Testing
     #endif
   }
 
-  @Test func onlyFinishedScreensOpen() {
-    #expect(Screen.allCases.filter(\.isReady) == [.home])
+  /// Replies and analytics appear when they work, not before.
+  @Test func onlyWorkingScreensAreShown() {
+    #expect(Screen.allCases == [.home, .reels, .settings])
   }
 }
