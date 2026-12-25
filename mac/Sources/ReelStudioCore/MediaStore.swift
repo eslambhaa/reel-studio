@@ -1,0 +1,181 @@
+import AVFoundation
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+public enum MediaError: Error, Equatable { case notAVideo, notAnImage, noSpace, failed }
+
+/// The app's own copy of every video and cover: what was approved stays as it was, whatever happens to the original.
+/// Files are in media/<reel id>/ beside the database, and stored paths are relative to that folder's parent.
+public struct MediaStore: Sendable {
+  private let directory: URL
+  private let discard: @Sendable (URL) throws -> Void
+
+  public init(directory: URL) {
+    self.init(directory: directory) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+  }
+
+  init(directory: URL, discard: @escaping @Sendable (URL) throws -> Void) {
+    (self.directory, self.discard) = (directory, discard)
+  }
+
+  private var root: URL { directory.appending(path: "media") }
+  func folder(of reel: UUID) -> URL { root.appending(path: reel.uuidString) }
+
+  /// nil for a path that would leave the media folder.
+  public func url(_ path: String) -> URL? {
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.count > 1, parts.first == "media", !parts.contains(where: { ["", ".", ".."].contains($0) }) else {
+      return nil
+    }
+    return directory.appending(path: path)
+  }
+
+  /// The chosen cover, else a frame of the video.
+  public func picture(of reel: Reel) -> URL? {
+    [reel.coverPath.flatMap(url), folder(of: reel.id).appending(path: "frame.jpg")].compactMap(\.self)
+      .first { FileManager.default.fileExists(atPath: $0.path) }
+  }
+
+  /// The size is as seen: phones store vertical video as a turned wide one.
+  public static func info(of file: URL) async throws -> VideoInfo {
+    do {
+      let asset = AVURLAsset(url: file)
+      guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw MediaError.notAVideo }
+      let (size, turn) = try await track.load(.naturalSize, .preferredTransform)
+      let seen = CGRect(origin: .zero, size: size).applying(turn)
+      let seconds = try await asset.load(.duration).seconds
+      guard try await asset.load(.isPlayable), seconds.isFinite, seconds > 0 else { throw MediaError.notAVideo }
+      return VideoInfo(seconds: seconds, width: Int(seen.width.rounded()), height: Int(seen.height.rounded()))
+    } catch { throw MediaError.notAVideo }
+  }
+
+  /// Copies the video in, all of it or nothing, and returns the path to store.
+  public func addVideo(_ file: URL, to reel: UUID) async throws -> String {
+    let file = file.resolvingSymlinksInPath()  // copying a link copies only the link
+    _ = try await Self.info(of: file)
+    let folder = folder(of: reel)
+    let isNew = !FileManager.default.fileExists(atPath: folder.path)
+    let name = "video.\(file.pathExtension.isEmpty ? "mov" : file.pathExtension.lowercased())"
+    let part = folder.appending(path: ".part-\(UUID())-\(name)")
+    do {
+      try Self.disk {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: file, to: part)
+      }
+      let frame = try await Self.firstFrame(of: part)
+      try Self.writeJPEG(frame, to: folder.appending(path: "frame.jpg"))
+      try Self.disk { _ = try FileManager.default.replaceItemAt(folder.appending(path: name), withItemAt: part) }
+    } catch {
+      try? FileManager.default.removeItem(at: isNew ? folder : part)
+      throw error
+    }
+    return "media/\(reel.uuidString)/\(name)"
+  }
+
+  /// Every cover gets a new name, so the reel itself changes and an approval is cancelled.
+  public func setCover(_ image: URL, of reel: UUID) async throws -> String {
+    let options =
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1920,
+      ] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+      let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    else { throw MediaError.notAnImage }
+    let name = "cover-\(UUID()).jpg"
+    try Self.disk { try FileManager.default.createDirectory(at: folder(of: reel), withIntermediateDirectories: true) }
+    try Self.writeJPEG(picture, to: folder(of: reel).appending(path: name))
+    return "media/\(reel.uuidString)/\(name)"
+  }
+
+  /// Call after the database has the new cover. Only ever deletes a cover of this reel.
+  public func removeCover(_ path: String, of reel: UUID) {
+    guard path.hasPrefix("media/\(reel.uuidString)/cover-"), let file = url(path) else { return }
+    try? FileManager.default.removeItem(at: file)
+  }
+
+  /// A file that was dropped may vanish when the drop ends (Photos does this), so it is kept here until it is saved.
+  public func stage(_ file: URL) throws -> URL {
+    let folder = incoming.appending(path: UUID().uuidString)
+    let copy = folder.appending(path: file.lastPathComponent)
+    do {
+      try Self.disk {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: file.resolvingSymlinksInPath(), to: copy)
+      }
+    } catch {
+      try? FileManager.default.removeItem(at: folder)
+      throw error
+    }
+    return copy
+  }
+
+  /// Only deletes what `stage` made, never the user's own file.
+  public func unstage(_ file: URL) {
+    let folder = file.deletingLastPathComponent()
+    guard folder.deletingLastPathComponent().standardizedFileURL.path == incoming.standardizedFileURL.path else {
+      return
+    }
+    try? FileManager.default.removeItem(at: folder)
+  }
+
+  /// At launch: dropped files whose reel was never saved, and copies that were cut short.
+  func clearLeftovers() {
+    let files = FileManager.default
+    try? files.removeItem(at: incoming)
+    for folder in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
+      guard UUID(uuidString: folder.lastPathComponent) != nil else { continue }
+      for file in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+      where file.lastPathComponent.hasPrefix(".part-") { try? files.removeItem(at: file) }
+    }
+  }
+
+  private var incoming: URL { root.appending(path: ".incoming") }
+
+  /// Undoes `addVideo` when the reel itself could not be saved.
+  public func undoAdding(_ reel: UUID) { try? FileManager.default.removeItem(at: folder(of: reel)) }
+
+  /// A frame to show before the video is copied in.
+  public static func preview(of file: URL) async -> CGImage? { try? await firstFrame(of: file) }
+
+  /// Moves the reel's files to the Trash.
+  public func remove(_ reel: UUID) throws {
+    let folder = folder(of: reel)
+    guard FileManager.default.fileExists(atPath: folder.path) else { return }
+    try Self.disk { try discard(folder) }
+  }
+
+  private static func firstFrame(of file: URL) async throws -> CGImage {
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: file))
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: 1080, height: 1080 * 16 / 9)
+    do { return try await generator.image(at: .zero).image } catch { throw MediaError.notAVideo }
+  }
+
+  /// sRGB on white: Instagram takes only sRGB JPEG covers, and JPEG has no transparency.
+  private static func writeJPEG(_ image: CGImage, to file: URL) throws {
+    let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    else { throw MediaError.failed }
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(bounds)
+    context.draw(image, in: bounds)
+    let data = NSMutableData()
+    guard let flat = context.makeImage(),
+      let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
+    else { throw MediaError.failed }
+    CGImageDestinationAddImage(output, flat, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+    guard CGImageDestinationFinalize(output) else { throw MediaError.failed }
+    try disk { try data.write(to: file, options: .atomic) }
+  }
+
+  private static func disk(_ work: () throws -> Void) throws {
+    do { try work() } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
+      throw MediaError.noSpace
+    } catch { throw MediaError.failed }
+  }
+}

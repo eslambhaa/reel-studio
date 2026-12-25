@@ -3,24 +3,24 @@ import SwiftUI
 
 extension Screen {
   var title: String {
-    switch self {
-    case .home: "الرئيسية"
-    case .reels: "الريلز"
+    switch tab {
     case .settings: "الإعدادات"
+    case .reels: "الريلز"
+    default: "الرئيسية"
     }
   }
 
   var icon: Icon {
-    switch self {
-    case .home: .home
-    case .reels: .play
+    switch tab {
     case .settings: .settings
+    case .reels: .play
+    default: .home
     }
   }
 }
 
 struct Rail: View {
-  @Bindable var model: AppModel
+  let model: AppModel
   @Namespace private var selection
 
   var body: some View {
@@ -31,8 +31,10 @@ struct Rail: View {
       item(.settings)
     }
     // One card that moves. A card per button would fade out and in on the way.
-    .background { Color.clear.card(radius: 20).matchedGeometryEffect(id: model.screen, in: selection, isSource: false) }
-    .selectionMotion(model.screen)
+    .background {
+      Color.clear.card(radius: 20).matchedGeometryEffect(id: model.screen.tab, in: selection, isSource: false)
+    }
+    .selectionMotion(model.screen.tab)
     .padding(.horizontal, 8).padding(.vertical, 10)
     .frame(width: 92)
     .card(.rail, radius: 28)
@@ -41,9 +43,9 @@ struct Rail: View {
   }
 
   private func item(_ screen: Screen) -> some View {
-    let selected = model.screen == screen
+    let selected = model.screen.tab == screen
     return Button {
-      model.screen = screen
+      Task { await model.show(screen) }
     } label: {
       ChoiceLabel(selected: selected) { weight in
         VStack(spacing: 4) {

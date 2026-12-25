@@ -1,0 +1,2 @@
+-- Posts can now be for youtube and tiktok. The tables are the same, but an app that does not know these platforms
+-- must refuse the file instead of hiding those posts.

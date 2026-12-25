@@ -29,6 +29,7 @@ enum Licence: CaseIterable {
 struct SettingsView: View {
   @Binding var theme: AppTheme
   @Binding var appearance: Appearance
+  @AppStorage("newReel.followersOnly") private var followersOnly = true
   @Namespace private var selection
 
   var body: some View {
@@ -50,6 +51,11 @@ struct SettingsView: View {
           .selectionMotion(appearance)
           .padding(4)
           .background(.token(.fill), in: .capsule)
+      }
+      Card("الريل الجديد", .play) {
+        Text("المختار من الأول في كل ريل جديد.").font(.plex(13)).foregroundStyle(.token(.muted))
+        ForEach(Platform.allCases, id: \.self) { PlatformDefault(platform: $0) }
+        SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: $followersOnly)
       }
       Card("بياناتك", .folder) {
         row("مكان الملفات", "كل حاجة محفوظة على جهازك.") {
@@ -130,4 +136,16 @@ struct SettingsView: View {
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
+}
+
+private struct PlatformDefault: View {
+  private let platform: Platform
+  @AppStorage private var isOn: Bool
+
+  init(platform: Platform) {
+    self.platform = platform
+    _isOn = AppStorage(wrappedValue: platform.isOnAtFirst, "newReel.\(platform.rawValue)")
+  }
+
+  var body: some View { SwitchRow(title: "ينزل على \(platform.title)", detail: platform.limit, isOn: $isOn) }
 }

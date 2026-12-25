@@ -1,6 +1,7 @@
 import Foundation
 
-public enum Platform: String, CaseIterable, Codable, Sendable { case instagram, facebook }
+/// A new platform needs a new schema version: see shared/schema/002.sql.
+public enum Platform: String, CaseIterable, Codable, Sendable { case instagram, facebook, youtube, tiktok }
 
 public struct Reel: Identifiable, Equatable, Sendable {
   public let id: UUID

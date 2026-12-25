@@ -21,15 +21,26 @@ enum Theme {
   }
 }
 
-extension Font {
-  static func plex(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-    let name: Theme.FontName =
+extension Theme.FontName {
+  init(_ weight: Font.Weight) {
+    self =
       switch weight {
       case .medium: .medium
       case .semibold: .semibold
       case .bold: .bold
       default: .regular
       }
-    return .custom(name.rawValue, size: size)
+  }
+}
+
+extension Font {
+  static func plex(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+    .custom(Theme.FontName(weight).rawValue, size: size)
+  }
+}
+
+extension NSFont {
+  static func plex(_ size: CGFloat, _ weight: Font.Weight = .regular) -> NSFont {
+    NSFont(name: Theme.FontName(weight).rawValue, size: size) ?? .systemFont(ofSize: size)
   }
 }

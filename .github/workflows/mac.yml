@@ -22,5 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
-      - run: swift test
+      - run: swift build --build-tests
+      - run: swift test --skip-build
+        timeout-minutes: 3  # they take seconds: longer is a hang
       - run: ./scripts/build-app.sh

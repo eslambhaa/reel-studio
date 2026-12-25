@@ -112,7 +112,7 @@ extension ReelStore {
       try await store.add(good)
       let other = try Database(file: databaseFile(directory))
       try other.execute(
-        "INSERT INTO posts (id, reel_id, platform, status) VALUES ('\(UUID())', '\(reel.id.uuidString)', 'tiktok', 'draft')"
+        "INSERT INTO posts (id, reel_id, platform, status) VALUES ('\(UUID())', '\(reel.id.uuidString)', 'newplatform', 'draft')"
       )
       let library = try await store.library(at: .now)
       #expect(library.reels == [reel])
@@ -197,8 +197,36 @@ extension ReelStore {
     }
   }
 
+  @Test func anOldOpenFolderIsClosed() async throws {
+    try await withTemporaryDirectory { directory in
+      try FileManager.default.createDirectory(
+        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+      _ = try ReelStore(directory: directory)
+      let mode = try FileManager.default.attributesOfItem(atPath: directory.path)[.posixPermissions]
+      #expect(mode as? Int == 0o700)
+    }
+  }
+
   @Test func schemaMatchesTheSharedFile() throws {
-    let shared = try String(contentsOf: repoRoot.appending(path: "shared/schema/001.sql"), encoding: .utf8)
-    #expect(Schema.migrations.first == shared)
+    let folder = repoRoot.appending(path: "shared/schema")
+    let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    let shared = try files.map { try String(contentsOf: folder.appending(path: $0), encoding: .utf8) }
+    #expect(Schema.migrations == shared)
+  }
+
+  /// A file from the first version opens, and is then closed to that version: it does not know the new platforms.
+  @Test func anOldFileIsUpgradedAndKeepsItsReels() async throws {
+    try await withTemporaryDirectory { directory in
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let old = try Database(file: databaseFile(directory))
+      try old.execute(Schema.migrations[0])
+      try old.execute("PRAGMA user_version = 1")
+      try old.execute(
+        "INSERT INTO reels VALUES ('\(UUID())', 'قديم', 'media/a/v.mp4', NULL, '', NULL, NULL, 1, '2026-12-25T00:00:00.000Z')"
+      )
+      let store = try ReelStore(directory: directory)
+      #expect(try await store.reels().map(\.title) == ["قديم"])
+      #expect(try old.query("PRAGMA user_version") { $0.integer(0) } == [2])
+    }
   }
 }

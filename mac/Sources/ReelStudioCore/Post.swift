@@ -8,7 +8,7 @@ public enum PostStatus: String, Codable, CaseIterable, Sendable {
   /// What a reel shows when its platforms differ: the one that needs attention first.
   public static func leading(_ statuses: [PostStatus]) -> PostStatus {
     let order: [PostStatus] = [
-      .unknown, .failed, .missed, .publishing, .awaitingApproval, .scheduled, .draft, .published,
+      .unknown, .failed, .missed, .awaitingApproval, .publishing, .scheduled, .draft, .published,
     ]
     return order.first(where: statuses.contains) ?? .draft
   }
@@ -43,8 +43,8 @@ public struct Post: Identifiable, Equatable, Sendable {
     self.reelID = reelID
     self.platform = platform
     self.status = status
-    self.scheduledAt = scheduledAt
-    self.approvedAt = approvedAt
+    self.scheduledAt = scheduledAt?.wholeMilliseconds
+    self.approvedAt = approvedAt?.wholeMilliseconds
   }
 
   /// The allowed moves are shared with the Windows app in shared/cases/post-status.json.
@@ -56,7 +56,7 @@ public struct Post: Identifiable, Equatable, Sendable {
     case (.awaitingApproval, .approve):
       guard scheduledAt != nil else { throw refused }
       status = .scheduled
-      approvedAt = now
+      approvedAt = now.wholeMilliseconds
     case (.awaitingApproval, .edit), (.scheduled, .edit), (.failed, .edit), (.missed, .edit):
       status = .awaitingApproval
       approvedAt = nil
@@ -74,8 +74,14 @@ public struct Post: Identifiable, Equatable, Sendable {
   /// A new time is an edit, so an approved post needs approving again.
   public mutating func reschedule(to date: Date, at now: Date) throws(TransitionError) {
     if status != .draft { try apply(.edit, at: now) }
-    scheduledAt = date
+    scheduledAt = date.wholeMilliseconds
   }
+
+  /// Once it starts going out, the reel must stay as it was approved.
+  var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }
+
+  /// Its time came and it has not started. Not "coming", and it must not vanish from the screen either.
+  public func isOverdue(at now: Date) -> Bool { status == .scheduled && scheduledAt.map { $0 <= now } ?? true }
 
   public func isTooLate(at now: Date) -> Bool {
     guard status == .scheduled, let scheduledAt else { return false }

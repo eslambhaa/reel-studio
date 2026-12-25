@@ -32,6 +32,19 @@ private func post(_ reel: Reel, _ status: PostStatus, in hours: Double, on platf
     #expect(summary.needsYou.isEmpty == ![.awaitingApproval, .failed, .missed, .unknown].contains(status))
   }
 
+  /// Four platforms must not fill the list with one reel.
+  @Test func platformsWithTheSameTimeAndStatusShareARow() {
+    let summary = HomeSummary(
+      reels: [a, b],
+      posts: [
+        post(a, .scheduled, in: 1, on: .tiktok), post(a, .scheduled, in: 1), post(b, .scheduled, in: 2),
+        post(a, .scheduled, in: 3, on: .youtube), post(a, .failed, in: 1, on: .facebook),
+      ], now: now)
+    #expect(summary.upcoming.map(\.reel.title) == ["أ", "ب", "أ"])
+    #expect(summary.upcoming.map(\.platforms) == [[.instagram, .tiktok], [.instagram], [.youtube]])
+    #expect(summary.needsYou.map(\.platforms) == [[.facebook]])
+  }
+
   @Test func postsWithoutAReelAreIgnored() {
     let summary = HomeSummary(
       reels: [], posts: [post(a, .scheduled, in: 1), post(a, .failed, in: 1), post(a, .published, in: 1)], now: now)
@@ -46,6 +59,24 @@ private let calendar = {
 }()
 private func date(_ day: Int, _ hour: Int, _ minute: Int = 0, month: Int = 12, year: Int = 2026) -> Date {
   calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+}
+
+@Suite struct ReelFilterTests {
+  let reel = sampleReel()
+
+  @Test(arguments: PostStatus.allCases) func everyStatusHasOneFilter(status: PostStatus) {
+    let entry = ReelEntry(reel: reel, posts: [post(reel, status, in: 1)])
+    #expect(ReelFilter.all.includes(entry, now: now))
+    #expect(ReelFilter.unfinished.includes(entry, now: now) == [.draft, .awaitingApproval].contains(status))
+    #expect(ReelFilter.problems.includes(entry, now: now) == [.failed, .missed, .unknown].contains(status))
+  }
+
+  @Test func anOverdueReelIsAProblemAndAnEmptyOneIsUnfinished() {
+    let overdue = ReelEntry(reel: reel, posts: [post(reel, .scheduled, in: -1)])
+    #expect(ReelFilter.problems.includes(overdue, now: now) && !ReelFilter.unfinished.includes(overdue, now: now))
+    let empty = ReelEntry(reel: reel, posts: [])
+    #expect(ReelFilter.unfinished.includes(empty, now: now))
+  }
 }
 
 @Suite struct WeekTests {

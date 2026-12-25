@@ -1,3 +1,4 @@
+import ImageIO
 import ReelStudioCore
 import SwiftUI
 
@@ -37,27 +38,77 @@ extension PostStatus {
   }
 }
 
+extension Collection<Platform> {
+  /// "إنستجرام وفيسبوك"
+  var names: String { Platform.allCases.filter(contains).map(\.title).joined(separator: " و") }
+}
+
 extension Platform {
   var title: String {
     switch self {
     case .instagram: "إنستجرام"
     case .facebook: "فيسبوك"
+    case .youtube: "يوتيوب"
+    case .tiktok: "تيك توك"
     }
   }
 }
 
 struct CoverTile: View {
+  var picture: URL?
   var icon: CGFloat = 17
   var radius: CGFloat = 10
   var fill = ColorToken.fill
   var ink = ColorToken.muted
+  @State private var image: CGImage?
 
   var body: some View {
     RoundedRectangle(cornerRadius: radius)
       .strokeBorder(.token(.border), lineWidth: fill == .card ? 1 : 0)
       .background(.token(fill), in: .rect(cornerRadius: radius))
-      .overlay { IconView(.play, size: icon).foregroundStyle(.token(ink)) }
+      .overlay { IconView(.play, size: icon).foregroundStyle(.token(ink)).opacity(image == nil ? 1 : 0) }
+      .overlay {
+        if let image {
+          // In an overlay, so a wide picture cannot stretch the tile.
+          Color.clear.overlay { Image(decorative: image, scale: 1).resizable().scaledToFill() }
+            .clipShape(.rect(cornerRadius: radius))
+            .allowsHitTesting(false)  // clipping hides the rest of the picture, but does not stop clicks on it
+        }
+      }
+      .contentShape(.rect(cornerRadius: radius))
       .accessibilityHidden(true)
+      .task(id: picture) { image = if let picture { await Thumbnails.shared.image(picture) } else { nil } }
+  }
+}
+
+/// Small pictures, read off the main thread and kept. A cover's file name never gets a second picture.
+actor Thumbnails {
+  static let shared = Thumbnails()
+  private let cache = NSCache<NSURL, CGImage>()
+
+  func image(_ file: URL) -> CGImage? {
+    if let image = cache.object(forKey: file as NSURL) { return image }
+    let options =
+      [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    else { return nil }
+    cache.setObject(image, forKey: file as NSURL)
+    return image
+  }
+}
+
+/// Scrolls a page. The bar is drawn over the content, so the scrolling area reaches into the empty space at both sides
+/// of the page and the content stays where it was.
+struct PageScroll<Content: View>: View {
+  private let gutter: CGFloat = 17  // the width of the bar
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) { content }.padding(.horizontal, gutter)
+    }
+    .padding(.horizontal, -gutter)
   }
 }
 
@@ -73,6 +124,22 @@ struct PageHeader: View {
       if let subtitle { Text(subtitle).font(.plex(13)).foregroundStyle(.token(.muted)) }
     }
     .padding(.horizontal, 4)
+  }
+}
+
+struct NewReelButton: View {
+  let model: AppModel
+
+  var body: some View {
+    Button {
+      Task { await model.show(.newReel) }
+    } label: {
+      HStack(spacing: 8) {
+        IconView(.add, size: 20)
+        Text("ريل جديد")
+      }
+    }
+    .buttonStyle(PrimaryButton())
   }
 }
 
@@ -100,10 +167,26 @@ struct Card<Content: View>: View {
   }
 }
 
-struct QuietButton: ButtonStyle {
+/// One per page, for the step that matters.
+struct PrimaryButton: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(.plex(15)).foregroundStyle(.token(.fg))
+      .font(.plex(15)).foregroundStyle(.token(isEnabled ? .card : .muted))
+      .padding(.horizontal, 20).frame(minHeight: 44)
+      .background(.token(isEnabled ? .fg : .fill), in: .capsule)
+      .contentShape(.capsule)
+      .opacity(configuration.isPressed ? 0.7 : 1)
+  }
+}
+
+struct QuietButton: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.plex(15)).foregroundStyle(.token(isEnabled ? .fg : .muted))
       .padding(.horizontal, 20).frame(minHeight: 44)
       .background(.token(.fill), in: .capsule)
       .contentShape(.capsule)

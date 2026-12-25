@@ -26,6 +26,12 @@ public enum ArabicDate {
 
   public static func weekday(_ date: Date, calendar: Calendar = .current) -> String { format("EEEE", date, calendar) }
 
+  /// "ديسمبر 2026"
+  static func month(_ date: Date, calendar: Calendar) -> String { format("MMMM yyyy", date, calendar) }
+
+  /// "8 م"
+  public static func hour(_ date: Date, calendar: Calendar = .current) -> String { format("h a", date, calendar) }
+
   private static func format(_ pattern: String, _ date: Date, _ calendar: Calendar) -> String {
     let formatter = DateFormatter()
     formatter.locale = locale

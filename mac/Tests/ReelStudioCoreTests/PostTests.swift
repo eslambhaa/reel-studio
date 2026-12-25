@@ -12,6 +12,8 @@ private func post(_ status: PostStatus, due: Date? = now, reel: UUID = UUID(), o
 }
 
 private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: PostStatus }
+/// Allowed by the table, refused because of the time. null: the post has no time.
+private struct Refusal: Decodable { let from: PostStatus, event: PostEvent, minutesLate: Double? }
 
 @Suite struct PostTests {
   /// Every status with every event: only the shared table's moves are allowed.
@@ -39,14 +41,23 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
     #expect(PostStatus.leading([.published, .scheduled, .missed]) == .missed)
     #expect(PostStatus.leading([.scheduled, .awaitingApproval]) == .awaitingApproval)
     #expect(PostStatus.leading([.published, .draft]) == .draft)
+    #expect(PostStatus.leading([.publishing, .awaitingApproval]) == .awaitingApproval)
     #expect(PostStatus.leading([]) == .draft)
     #expect(PostStatus.allCases.allSatisfy { PostStatus.leading([$0]) == $0 })
   }
 
-  @Test func approvalNeedsATime() {
-    var draft = post(.awaitingApproval, due: nil)
-    #expect(throws: TransitionError(from: .awaitingApproval, event: .approve)) { try draft.apply(.approve, at: now) }
-    #expect(draft.approvedAt == nil)
+  @Test func refusesTheSharedCases() throws {
+    let data = try Data(contentsOf: repoRoot.appending(path: "shared/cases/post-refusals.json"))
+    let refusals = try JSONDecoder().decode([Refusal].self, from: data)
+    #expect(refusals.count == 2)
+    for refusal in refusals {
+      let before = post(refusal.from, due: refusal.minutesLate.map { now.addingTimeInterval(-$0 * 60) })
+      var after = before
+      #expect(throws: TransitionError(from: refusal.from, event: refusal.event)) {
+        try after.apply(refusal.event, at: now)
+      }
+      #expect(after == before)
+    }
   }
 
   @Test func approvalIsRecordedAndEditingRemovesIt() throws {
@@ -63,13 +74,6 @@ private struct Rule: Decodable { let from: PostStatus, event: PostEvent, to: Pos
     #expect(!item.isTooLate(at: now.addingTimeInterval(120 * 60)))
     #expect(item.isTooLate(at: now.addingTimeInterval(120 * 60 + 1)))
     #expect(!post(.published).isTooLate(at: now.addingTimeInterval(1_000_000)))
-  }
-
-  @Test func aLatePostNeverStarts() {
-    var item = post(.scheduled)
-    #expect(throws: TransitionError(from: .scheduled, event: .start)) {
-      try item.apply(.start, at: now.addingTimeInterval(120 * 60 + 1))
-    }
   }
 
   @Test func latePostsAreMarkedAndSaved() async throws {

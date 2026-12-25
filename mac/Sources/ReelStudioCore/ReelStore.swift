@@ -10,6 +10,8 @@ public actor ReelStore {
     do {
       try files.createDirectory(
         at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      // The attributes above are only for a new folder.
+      try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     } catch { throw DatabaseError.failed(error.localizedDescription) }
     func size(_ path: String) -> Int { (try? files.attributesOfItem(atPath: path)[.size] as? Int) ?? 0 }
     // SQLite would start an empty file here and throw the leftovers away.
@@ -42,8 +44,72 @@ public actor ReelStore {
     }
   }
 
-  /// Changing a reel cancels the approval of its scheduled posts: only what was approved may go out.
-  public func save(_ reel: Reel) throws {
+  /// Saves the reel and makes its posts match the chosen platforms and time. Any change cancels the approval:
+  /// only what was approved may go out.
+  public func save(_ draft: ReelDraft, at now: Date) throws -> ReelEntry {
+    try database.transaction {
+      let old = try entry(draft.reel.id)
+      let posts = old?.posts ?? []
+      guard !posts.contains(where: \.isLockedForGood) else { throw StoreError.notEditable }
+      let changed = old?.reel != draft.reel || Set(posts.map(\.platform)) != draft.platforms
+      try write(draft.reel)
+      let due = draft.scheduledAt?.wholeMilliseconds
+      for var post in posts {
+        guard draft.platforms.contains(post.platform) else {
+          try database.run("DELETE FROM posts WHERE id = ?", [.text(post.id.uuidString)])
+          continue
+        }
+        if changed && post.status == .scheduled { try post.apply(.edit, at: now) }
+        if let due, due != post.scheduledAt { try post.reschedule(to: due, at: now) }
+        try write(post)
+      }
+      for platform in Platform.allCases where draft.platforms.contains(platform) {
+        guard !posts.contains(where: { $0.platform == platform }) else { continue }
+        try write(Post(reelID: draft.reel.id, platform: platform, scheduledAt: due ?? old?.draft.scheduledAt))
+      }
+      return try saved(draft.reel.id)
+    }
+  }
+
+  /// All platforms or none, and only if the stored reel is still the one that was on screen.
+  public func approve(_ seen: ReelEntry, at now: Date) throws -> ReelEntry {
+    try database.transaction {
+      guard try entry(seen.id) == seen else { throw StoreError.changed }
+      guard !seen.posts.isEmpty else { throw StoreError.noPlatform }
+      for var post in seen.posts where post.status != .scheduled {
+        if post.status == .draft { try post.apply(.submit, at: now) }
+        if post.status == .awaitingApproval, let due = post.scheduledAt, due <= now { throw StoreError.timePassed }
+        try post.apply(.approve, at: now)
+        try write(post)
+      }
+      return try saved(seen.id)
+    }
+  }
+
+  /// Opens an approved reel for changes.
+  public func cancelApproval(_ id: UUID, at now: Date) throws -> ReelEntry {
+    try database.transaction {
+      let posts = try entry(id)?.posts ?? []
+      guard !posts.contains(where: \.isLockedForGood) else { throw StoreError.notEditable }
+      for var post in posts where post.status == .scheduled {
+        try post.apply(.edit, at: now)
+        try write(post)
+      }
+      return try saved(id)
+    }
+  }
+
+  private func entry(_ id: UUID) throws -> ReelEntry? {
+    ReelEntry.group(try reels().filter { $0.id == id }, try posts()).first
+  }
+
+  private func saved(_ id: UUID) throws -> ReelEntry {
+    guard let entry = try entry(id) else { throw StoreError.changed }
+    return entry
+  }
+
+  /// Changing a reel cancels the approval of its scheduled posts.
+  func save(_ reel: Reel) throws {
     try database.transaction {
       let changed = try reels().first { $0.id == reel.id } != reel
       try write(reel)
@@ -105,11 +171,16 @@ public actor ReelStore {
 
   /// Also deletes the reel's posts.
   public func delete(_ id: UUID) throws {
-    try database.run("DELETE FROM reels WHERE id = ?", [.text(id.uuidString)])
+    try database.transaction {
+      guard try !posts().contains(where: { $0.reelID == id && $0.isLockedForGood }) else {
+        throw StoreError.notEditable
+      }
+      try database.run("DELETE FROM reels WHERE id = ?", [.text(id.uuidString)])
+    }
   }
 
   /// New posts start as drafts. There is no way to save a changed copy: it could bring back a cancelled approval.
-  public func add(_ post: Post) throws {
+  func add(_ post: Post) throws {
     guard post.status == .draft else { throw DatabaseError.failed("A new post must be a draft") }
     try database.transaction {
       guard try storedPost(post.id) == nil else { throw DatabaseError.failed("The post is already saved") }

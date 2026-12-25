@@ -33,36 +33,38 @@ struct RootView: View {
   @ViewBuilder private var page: some View {
     // Settings do not need the data, so they open even when it cannot be read.
     if model.screen == .settings {
-      ScrollView { SettingsView(theme: $theme, appearance: $appearance) }
+      scrolling { SettingsView(theme: $theme, appearance: $appearance) }
     } else if let problem = model.problem {
       ErrorView(problem: problem)
-    } else if !model.isLoaded {
-      ProgressView().accessibilityLabel("بنفتح بياناتك")
-    } else {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          if model.unreadable > 0 { unreadable }
-          if model.screen == .reels {
-            ReelsView(reels: model.reels, posts: model.posts)
-          } else {
-            HomeView(reels: model.reels, posts: model.posts, now: model.now)
-          }
+    } else if let library = model.library, model.isLoaded {
+      switch model.screen {
+      case .newReel: NewReelView(model: model, new: model.newReel, media: library.media)
+      case .reel(let id):
+        if let entry = model.entries.first(where: { $0.id == id }) {
+          ReelView(model: model, entry: entry, library: library).id(id)
         }
+      case .reels: scrolling { ReelsView(model: model) }
+      default: scrolling { HomeView(model: model) }
       }
-      .id(model.screen)  // each page opens at its top
+    } else {
+      ProgressView().accessibilityLabel("بنفتح بياناتك")
     }
   }
 
-  private var unreadable: some View {
-    HStack(spacing: 8) {
-      IconView(.alert, size: 18)
-      Text("فيه \(model.unreadable) حاجة مش قادرين نقراها. محفوظة زي ما هي، وممكن تحتاج نسخة أحدث من التطبيق.")
+  private func scrolling(@ViewBuilder _ content: () -> some View) -> some View {
+    PageScroll {
+      if model.isStale && model.screen != .settings {
+        WarningRow(text: "مش قادرين نحدّث البيانات دلوقتي. هنحاول تاني لوحدنا كل دقيقة.")
+      }
+      if model.unreadable > 0 && model.screen != .settings { unreadable }
+      content()
     }
-    .font(.plex(13)).foregroundStyle(.token(.warnInk))
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 16).padding(.vertical, 8)
-    .background(.token(.warn), in: .rect(cornerRadius: 14))
-    .accessibilityElement(children: .combine)
+    .id(model.screen)  // each page opens at its top
+  }
+
+  private var unreadable: some View {
+    WarningRow(
+      text: "فيه \(model.unreadable) حاجة مش قادرين نقراها. محفوظة زي ما هي، وممكن تحتاج نسخة أحدث من التطبيق.")
   }
 }
 
