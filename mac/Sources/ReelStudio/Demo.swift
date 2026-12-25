@@ -6,15 +6,18 @@
   enum Demo {
     static let directory = FileManager.default.temporaryDirectory.appending(path: "ReelStudioDemo-\(UUID())")
 
-    static func fill(_ store: ReelStore, now: Date = .now) async throws {
+    static func fill(_ library: Library, now: Date = .now) async throws {
       func add(_ title: String, _ keyword: String?, _ hours: Double, _ events: [PostEvent], _ platforms: [Platform])
         async throws
       {
         let reel = Reel(
           title: title, videoPath: "/demo.mp4", replyKeyword: keyword, createdAt: now.addingTimeInterval(-hours * 60))
         let due = now.addingTimeInterval(hours * 3600)
-        let entry = try await store.save(ReelDraft(reel: reel, platforms: Set(platforms), scheduledAt: due), at: now)
-        for post in entry.posts { for event in events { try await store.apply(event, to: post.id, at: min(now, due)) } }
+        let entry = try await library.store.save(
+          ReelDraft(reel: reel, platforms: Set(platforms), scheduledAt: due), at: now)
+        for post in entry.posts {
+          for event in events { try await library.store.apply(event, to: post.id, at: min(now, due)) }
+        }
       }
       try await add("3 أخطاء في الإضاءة", "إضاءة", 3, [.submit], [.instagram, .facebook])
       try await add("إزاي تصور من غير كاميرا", "موبايل", 25, [.submit, .approve], [.instagram, .facebook])

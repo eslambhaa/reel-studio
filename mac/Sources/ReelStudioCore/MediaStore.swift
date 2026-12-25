@@ -95,6 +95,42 @@ public struct MediaStore: Sendable {
     try? FileManager.default.removeItem(at: file)
   }
 
+  /// A file that was dropped may vanish when the drop ends (Photos does this), so it is kept here until it is saved.
+  public func stage(_ file: URL) throws -> URL {
+    let folder = incoming.appending(path: UUID().uuidString)
+    let copy = folder.appending(path: file.lastPathComponent)
+    do {
+      try Self.disk {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: file.resolvingSymlinksInPath(), to: copy)
+      }
+    } catch {
+      try? FileManager.default.removeItem(at: folder)
+      throw error
+    }
+    return copy
+  }
+
+  /// Only deletes what `stage` made, never the user's own file.
+  public func unstage(_ file: URL) {
+    let folder = file.deletingLastPathComponent()
+    guard folder.deletingLastPathComponent().standardizedFileURL.path == incoming.standardizedFileURL.path else {
+      return
+    }
+    try? FileManager.default.removeItem(at: folder)
+  }
+
+  /// At launch: files whose reel was never saved.
+  func clearIncoming() { try? FileManager.default.removeItem(at: incoming) }
+
+  private var incoming: URL { root.appending(path: ".incoming") }
+
+  /// Undoes `addVideo` when the reel itself could not be saved.
+  public func undoAdding(_ reel: UUID) { try? FileManager.default.removeItem(at: folder(of: reel)) }
+
+  /// A frame to show before the video is copied in.
+  public static func preview(of file: URL) async -> CGImage? { try? await firstFrame(of: file) }
+
   /// Moves the reel's files to the Trash.
   public func remove(_ reel: UUID) throws {
     let folder = folder(of: reel)

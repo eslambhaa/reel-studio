@@ -76,6 +76,22 @@ struct PageHeader: View {
   }
 }
 
+struct NewReelButton: View {
+  let model: AppModel
+
+  var body: some View {
+    Button {
+      Task { await model.show(.newReel) }
+    } label: {
+      HStack(spacing: 8) {
+        IconView(.add, size: 20)
+        Text("ريل جديد")
+      }
+    }
+    .buttonStyle(PrimaryButton())
+  }
+}
+
 struct Card<Content: View>: View {
   let title: String
   let icon: Icon
@@ -97,6 +113,20 @@ struct Card<Content: View>: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .padding(20)
     .card()
+  }
+}
+
+/// One per page, for the step that matters.
+struct PrimaryButton: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.plex(15)).foregroundStyle(.token(isEnabled ? .card : .muted))
+      .padding(.horizontal, 20).frame(minHeight: 44)
+      .background(.token(isEnabled ? .fg : .fill), in: .capsule)
+      .contentShape(.capsule)
+      .opacity(configuration.isPressed ? 0.7 : 1)
   }
 }
 

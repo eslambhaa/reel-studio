@@ -29,11 +29,11 @@ import Testing
       defer { try? FileManager.default.removeItem(at: directory) }
       let model = AppModel {
         if name == "error" { throw DatabaseError.damaged }
-        return try ReelStore(directory: directory)
+        return try Library(directory: directory)
       }
-      if !["empty", "error"].contains(name) { try await Demo.fill(ReelStore(directory: directory)) }
+      if !["empty", "error"].contains(name) { try await Demo.fill(Library(directory: directory)) }
       await model.load()
-      model.screen = name.hasPrefix("reels") ? .reels : name.hasPrefix("settings") ? .settings : .home
+      await model.show(name.hasPrefix("reels") ? .reels : name.hasPrefix("settings") ? .settings : .home)
       let suite = "reelstudio-\(UUID())"
       let defaults = try #require(UserDefaults(suiteName: suite))
       defer { defaults.removePersistentDomain(forName: suite) }

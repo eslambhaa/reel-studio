@@ -40,16 +40,17 @@ import Testing
 @MainActor @Test func everyPageOpensAtItsTop() async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
   defer { try? FileManager.default.removeItem(at: directory) }
-  let store = try ReelStore(directory: directory)
+  let library = try Library(directory: directory)
+  let store = library.store
   for number in 1...40 {
     let reel = Reel(title: "ريل \(number)", videoPath: "/v.mp4")
     let due = Date.now.addingTimeInterval(Double(number) * 3600)
     let entry = try await store.save(ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: due), at: .now)
     try await store.apply(.submit, to: entry.posts[0].id, at: .now)
   }
-  let model = AppModel { store }
+  let model = AppModel { library }
   await model.load()
-  model.screen = .reels
+  await model.show(.reels)
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680), styleMask: [], backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false
@@ -65,7 +66,7 @@ import Testing
   let top = reels.contentView.bounds.origin.y
   reels.contentView.scroll(to: NSPoint(x: 0, y: 600))
   #expect(reels.contentView.bounds.origin.y == 600)
-  model.screen = .home
+  await model.show(.home)
   try await Task.sleep(for: .milliseconds(800))  // the old page fades out first
   #expect(try #require(scroll(in: root)).contentView.bounds.origin.y == top)
 }

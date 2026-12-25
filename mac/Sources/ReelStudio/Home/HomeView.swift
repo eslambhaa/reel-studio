@@ -2,16 +2,19 @@ import ReelStudioCore
 import SwiftUI
 
 struct HomeView: View {
-  let reels: [Reel]
-  let posts: [Post]
-  let now: Date
+  let model: AppModel
 
   var body: some View {
-    PageHeader(Screen.home.title, ArabicDate.day(now))
-    if reels.isEmpty {
-      EmptyHomeView()
+    let now = model.now
+    HStack {
+      PageHeader(Screen.home.title, ArabicDate.day(now))
+      Spacer()
+      if !model.entries.isEmpty { NewReelButton(model: model) }
+    }
+    if model.entries.isEmpty {
+      EmptyHomeView(model: model)
     } else {
-      let summary = HomeSummary(reels: reels, posts: posts, now: now)
+      let summary = HomeSummary(reels: model.reels, posts: model.posts, now: now)
       Columns {
         Card("اللي جاي", .calendar) { PostRows(items: summary.upcoming, now: now, empty: "مفيش ريلز مجدولة.") }
         Card("محتاجك", .bell) { PostRows(items: summary.needsYou, now: now, empty: "مفيش حاجة مستنياك.") }
