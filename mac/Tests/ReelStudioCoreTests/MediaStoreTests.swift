@@ -136,6 +136,33 @@
       #expect(MediaStore(directory: URL(filePath: "/data")).url(path) == nil)
     }
 
+    /// Two copies of the app would clear each other's files and overwrite each other's edits.
+    @Test func onlyOneAppOpensTheFolder() async throws {
+      try await withTemporaryDirectory { directory in
+        var first: Library? = try Library(directory: directory, exclusive: true)
+        let staged = directory.appending(path: "media/.incoming/x")
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        #expect(throws: DatabaseError.self) { try Library(directory: directory, exclusive: true) }
+        #expect(FileManager.default.fileExists(atPath: staged.path))
+        #expect(first != nil)
+        first = nil
+        _ = try Library(directory: directory, exclusive: true)
+        #expect(!FileManager.default.fileExists(atPath: staged.path))
+      }
+    }
+
+    @Test func aCopyCutShortIsCleanedAtLaunch() async throws {
+      try await withTemporaryDirectory { directory in
+        let folder = directory.appending(path: "media/\(id.uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (part, video) = (folder.appending(path: ".part-1-video.mp4"), folder.appending(path: "video.mp4"))
+        for file in [part, video] { try Data("x".utf8).write(to: file) }
+        _ = try Library(directory: directory)
+        #expect(!FileManager.default.fileExists(atPath: part.path))
+        #expect(FileManager.default.fileExists(atPath: video.path))
+      }
+    }
+
     @Test func removingAReelRemovesOnlyItsFolder() async throws {
       try await withMedia { media, outside in
         let other = UUID()

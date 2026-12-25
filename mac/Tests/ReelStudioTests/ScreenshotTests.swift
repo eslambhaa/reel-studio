@@ -55,7 +55,7 @@ import Testing
       }
       let suite = "reelstudio-\(UUID())"
       let defaults = try #require(UserDefaults(suiteName: suite))
-      defer { defaults.removePersistentDomain(forName: suite) }
+      defer { UserDefaults.discard(suite) }
       defaults.set(theme.rawValue, forKey: "theme")
 
       let view = NSHostingView(rootView: RootView(model: model).defaultAppStorage(defaults))

@@ -24,6 +24,9 @@ struct ReelView: View {
       if editor.entry.status == .missed {
         WarningRow(text: "الميعاد عدّى والريل مانزلش. اختار ميعاد جديد ووافق تاني.", isBad: true)
       }
+      if editor.canUnlock && problems.contains(.noVideo) {
+        WarningRow(text: "نسخة الفيديو مش موجودة، فالريل مش هينزل. امسحه وضيفه تاني.", isBad: true)
+      }
       if !editor.isLocked {
         if editor.linkIsBad { WarningRow(text: Failure.badLink) }
         // The missing time is said in the bar, beside its button.
@@ -94,7 +97,7 @@ struct ReelView: View {
           .disabled(editor.isWorking)
       } else if !editor.isLocked {
         Button(editor.draft.scheduledAt == nil ? "اختار الميعاد" : "غيّر الميعاد") {
-          time = max(editor.draft.scheduledAt ?? .distantPast, TimeField.nextHour(after: .now))
+          time = TimeField.start(saved: editor.draft.scheduledAt, now: .now)
           isPickingTime = true
         }
         .buttonStyle(QuietButton())
@@ -109,7 +112,7 @@ struct ReelView: View {
     .task { await editor.loadVideo() }
     .onAppear {
       model.leave = { [model, editor] in
-        guard await editor.finishSaving() else { return false }
+        guard await editor.finish() else { return false }
         await model.load()
         return true
       }

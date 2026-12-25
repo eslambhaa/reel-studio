@@ -118,6 +118,26 @@ import Testing
     try FileManager.default.removeItem(at: directory)
   }
 
+  /// The page may hold text that could not be saved. An error page in its place would lose it.
+  @Test func aFailedRefreshKeepsThePage() async throws {
+    let library = try Library(directory: directory)
+    let reel = Reel(title: "ريل", videoPath: "media/x/v.mp4")
+    _ = try await library.store.save(ReelDraft(reel: reel, platforms: [.instagram]), at: .now)
+    let model = AppModel { library }
+    await model.load()
+    await model.show(.reel(reel.id))
+    let file = directory.appending(path: "reelstudio.sqlite")
+    let good = try Data(contentsOf: file)
+    try Data(repeating: 7, count: good.count).write(to: file)
+    await model.load()
+    #expect(model.problem == nil && model.isStale)
+    #expect(model.screen == .reel(reel.id) && model.entries.count == 1)
+    try good.write(to: file)
+    await model.load()
+    #expect(!model.isStale)
+    try FileManager.default.removeItem(at: directory)
+  }
+
   @Test func aDeletedReelReturnsToTheList() async throws {
     let library = try Library(directory: directory)
     let reel = Reel(title: "ريل", videoPath: "media/x/v.mp4")

@@ -38,7 +38,7 @@ let fontsDirectory = resourcesDirectory.appending(path: "Fonts")
 @Test func anUnknownThemeIsPaper() throws {
   let name = "reelstudio-\(UUID())"
   let defaults = try #require(UserDefaults(suiteName: name))
-  defer { defaults.removePersistentDomain(forName: name) }
+  defer { UserDefaults.discard(name) }
   func themeAtLaunch() -> AppTheme {
     @AppStorage("theme", store: defaults) var theme = AppTheme.paper
     return theme

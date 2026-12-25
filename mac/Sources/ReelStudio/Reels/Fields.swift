@@ -77,11 +77,10 @@ struct LabeledField: View {
 
   @ViewBuilder private var editable: some View {
     if lines > 1 {
-      ArabicTextEditor(text: $text).frame(height: CGFloat(lines) * 24)
+      ArabicTextEditor(title: title, text: $text).frame(height: CGFloat(lines) * 24)
         .overlay(alignment: .topLeading) {
           if text.isEmpty { Text(prompt).foregroundStyle(.token(.muted)).allowsHitTesting(false) }
         }
-        .accessibilityLabel(title)
     } else {
       ArabicTextField(title: title, text: $text, prompt: prompt, isLatin: isLatin)
     }
@@ -147,6 +146,7 @@ struct ArabicTextField: NSViewRepresentable {
 }
 
 struct ArabicTextEditor: NSViewRepresentable {
+  let title: String
   @Binding var text: String
   @Environment(\.colorScheme) private var scheme
   @Environment(\.appTheme) private var theme
@@ -160,6 +160,7 @@ struct ArabicTextEditor: NSViewRepresentable {
     view.drawsBackground = false
     view.isRichText = false
     view.allowsUndo = true
+    view.setAccessibilityLabel(title)
     view.textContainerInset = .zero
     view.textContainer?.lineFragmentPadding = 0
     view.delegate = context.coordinator
@@ -169,7 +170,10 @@ struct ArabicTextEditor: NSViewRepresentable {
   func updateNSView(_ scroll: NSScrollView, context: Context) {
     context.coordinator.text = $text
     guard let view = scroll.documentView as? NSTextView else { return }
-    if view.string != text { view.string = text }
+    if view.string != text {
+      view.string = text
+      view.undoManager?.removeAllActions()  // its steps are about the text that was here before
+    }
     view.font = .plex(15, .regular)
     view.textColor = .token(.fg, dark: scheme == .dark, theme: theme)
     view.insertionPointColor = view.textColor ?? .labelColor
@@ -264,7 +268,7 @@ struct TimeField: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("الميعاد").font(.plex(13)).foregroundStyle(.token(.muted)).accessibilityHidden(true)
       Button {
-        choice = max(date ?? .distantPast, TimeField.nextHour(after: .now))
+        choice = TimeField.start(saved: date, now: .now)
         isPicking = true
       } label: {
         HStack {
@@ -283,6 +287,12 @@ struct TimeField: View {
       .accessibilityLabel("الميعاد: \(date.map { ArabicDate.text($0, now: now) } ?? "لسه ما اخترتش")")
       .popover(isPresented: $isPicking) { TimePicker(date: $date, choice: $choice, isPicking: $isPicking) }
     }
+  }
+
+  /// The saved time, or the next whole hour when there is none to keep.
+  static func start(saved: Date?, now: Date) -> Date {
+    if let saved, saved > now { return saved }
+    return nextHour(after: now)
   }
 
   static func nextHour(after date: Date, calendar: Calendar = .current) -> Date {

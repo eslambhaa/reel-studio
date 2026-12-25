@@ -41,7 +41,8 @@ struct ReelStudioApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   let model = AppModel {
-    let library = try Library(directory: AppModel.dataDirectory())
+    // One copy of the app at a time: two would overwrite each other's edits.
+    let library = try Library(directory: AppModel.dataDirectory(), exclusive: true)
     #if DEBUG
       if ProcessInfo.processInfo.environment["REELSTUDIO_DEMO"] == "1" { try await Demo.fill(library) }
     #endif
@@ -49,22 +50,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if model.leave == nil && model.newReel.video == nil { return .terminateNow }
+    if model.leave == nil && model.newReel.isUntouched { return .terminateNow }
     Task { sender.reply(toApplicationShouldTerminate: await model.canQuit(ask: Self.ask)) }
     return .terminateLater
   }
 
   private static func ask(_ question: QuitQuestion) async -> QuitAnswer {
     let alert = NSAlert()
-    alert.addButton(withTitle: question == .unsavedReel ? "احفظ مسودة" : "حاول تاني")
+    var answers: [QuitAnswer] = [.cancel, .discard]
+    switch question {
+    case .unsavedReel:
+      alert.messageText = "الريل الجديد لسه ما اتحفظش"
+      alert.addButton(withTitle: "احفظ مسودة")
+      answers.insert(.save, at: 0)
+    case .saveFailed:
+      alert.messageText = "آخر تعديل ما اتحفظش"
+      alert.addButton(withTitle: "حاول تاني")
+      answers.insert(.save, at: 0)
+    case .unfinishedReel:
+      alert.messageText = "بدأت ريل جديد من غير فيديو، فمش هيتحفظ"
+    }
     alert.addButton(withTitle: "إلغاء")
     alert.addButton(withTitle: "اقفل من غير حفظ").hasDestructiveAction = true
-    alert.messageText = question == .unsavedReel ? "الريل الجديد لسه ما اتحفظش" : "آخر تعديل ما اتحفظش"
     alert.informativeText = "لو قفلت من غير حفظ، مش هتقدر ترجّع اللي كتبته."
-    switch alert.runModal() {
-    case .alertFirstButtonReturn: return .save
-    case .alertThirdButtonReturn: return .discard
-    default: return .cancel
-    }
+    let pressed = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    return answers.indices.contains(pressed) ? answers[pressed] : .cancel
   }
 }

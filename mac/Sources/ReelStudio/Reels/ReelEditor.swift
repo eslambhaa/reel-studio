@@ -104,6 +104,12 @@ final class ReelEditor {
     return await saving?.value ?? true
   }
 
+  /// Before leaving the page: also waits for a cover that is still being prepared.
+  func finish() async -> Bool {
+    while isWorking { try? await Task.sleep(for: .milliseconds(20)) }
+    return await finishSaving()
+  }
+
   /// Puts the stored reel on screen, over whatever was there.
   private func show(_ entry: ReelEntry) {
     isShowing = true
@@ -129,11 +135,33 @@ final class ReelEditor {
   func approve(at now: Date) async {
     guard canApprove(at: now) else { return }
     await work {
+      let (seen, seenLink) = (draft, linkText)
       guard await finishSaving() else { return }
+      // Text that came in during the save was never checked, or seen beside the button.
+      guard draft == seen, linkText == seenLink else {
+        failure = Failure.text(StoreError.changed)
+        return
+      }
+      guard await filesAreThere() else { return }
       isFrozen = true
       defer { isFrozen = false }
       show(try await library.store.approve(entry, at: now))
     }
+  }
+
+  private func filesAreThere() async -> Bool {
+    func isThere(_ path: String) -> Bool {
+      library.media.url(path).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    }
+    if let cover = entry.reel.coverPath, !isThere(cover) {
+      failure = "الغلاف مش موجود. اختاره تاني."
+      return false
+    }
+    if !isThere(entry.reel.videoPath) {
+      await loadVideo()  // shows the missing video among the problems
+      return false
+    }
+    return true
   }
 
   func unlock(at now: Date) async {
@@ -164,6 +192,8 @@ final class ReelEditor {
   func delete(discardFiles: ((UUID) throws -> Void)? = nil) async -> Bool {
     await work {
       _ = await saving?.value
+      isFrozen = true
+      defer { isFrozen = false }
       try await library.store.delete(entry.id)
       isDeleted = true
       try? (discardFiles ?? library.media.remove)(entry.id)

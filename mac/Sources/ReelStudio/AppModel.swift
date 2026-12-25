@@ -20,7 +20,8 @@ enum Screen: Hashable {
 
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 
-enum QuitQuestion { case unsavedReel, saveFailed }
+/// `unfinishedReel` has no video yet, so it cannot be saved.
+enum QuitQuestion { case unsavedReel, unfinishedReel, saveFailed }
 /// `save` also means "try again" when a save has failed.
 enum QuitAnswer { case save, discard, cancel }
 
@@ -31,6 +32,8 @@ final class AppModel {
   private(set) var library: Library?
   private(set) var problem: AppProblem?
   private(set) var isLoaded = false
+  /// The last refresh failed. What is on screen stays: it may hold text that is not saved yet.
+  private(set) var isStale = false
   /// Items the app could not read. They stay in the file.
   private(set) var unreadable = 0
   /// When the lists were read. "Today" and "tomorrow" on screen are counted from here.
@@ -56,12 +59,16 @@ final class AppModel {
       entries = ReelEntry.group(read.reels, read.posts)
       unreadable = read.unreadable
       self.now = now
-      problem = nil
+      (problem, isStale) = (nil, false)
       if case .reel(let id) = screen, !entries.contains(where: { $0.id == id }) {
         leave = nil
         screen = .reels
       }
     } catch {
+      guard library == nil else {
+        isStale = true
+        return
+      }
       problem =
         switch error as? DatabaseError {
         case .damaged: .damagedData
@@ -113,6 +120,10 @@ final class AppModel {
       case .cancel: return false
       case .discard: self.leave = nil
       }
+    }
+    while newReel.isSaving { try? await Task.sleep(for: .milliseconds(20)) }
+    if newReel.video == nil && !newReel.isUntouched {
+      return await ask(.unfinishedReel) == .discard
     }
     if newReel.video != nil {
       switch await ask(.unsavedReel) {

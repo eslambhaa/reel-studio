@@ -11,6 +11,8 @@ final class NewReel {
   private(set) var info: VideoInfo?
   private(set) var failure: String?
   private(set) var isSaving = false
+  /// Reading a video that was just picked. A large one takes a while.
+  private(set) var isChoosing = false
   @ObservationIgnored private var choice = 0
 
   init(defaults: UserDefaults = .standard) {
@@ -28,6 +30,8 @@ final class NewReel {
   func choose(_ file: URL, in media: MediaStore) async {
     choice += 1
     let mine = choice
+    isChoosing = true
+    defer { if mine == choice { isChoosing = false } }
     do {
       let info = try await MediaStore.info(of: file)
       guard mine == choice else { return media.unstage(file) }  // another file was picked meanwhile
@@ -44,7 +48,7 @@ final class NewReel {
 
   /// All or nothing: the reel is in the database with its own copy of the video, or everything stays as typed.
   func save(in library: Library, at now: Date) async -> UUID? {
-    guard let video, !isSaving else { return nil }
+    guard let video, !isSaving, !isChoosing else { return nil }
     let link = ReplyLink.parse(linkText)
     guard link != nil || linkText.allSatisfy(\.isWhitespace) else {
       failure = Failure.badLink
@@ -53,7 +57,7 @@ final class NewReel {
     isSaving = true
     defer { isSaving = false }
     failure = nil
-    let id = draft.reel.id
+    let (id, draft) = (draft.reel.id, draft)  // as it was when the button was pressed
     do {
       let path = try await library.media.addVideo(video, to: id)
       let keyword = draft.reel.replyKeyword?.trimmingCharacters(in: .whitespacesAndNewlines)

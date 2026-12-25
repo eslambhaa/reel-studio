@@ -120,8 +120,16 @@ public struct MediaStore: Sendable {
     try? FileManager.default.removeItem(at: folder)
   }
 
-  /// At launch: files whose reel was never saved.
-  func clearIncoming() { try? FileManager.default.removeItem(at: incoming) }
+  /// At launch: dropped files whose reel was never saved, and copies that were cut short.
+  func clearLeftovers() {
+    let files = FileManager.default
+    try? files.removeItem(at: incoming)
+    for folder in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
+      guard UUID(uuidString: folder.lastPathComponent) != nil else { continue }
+      for file in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+      where file.lastPathComponent.hasPrefix(".part-") { try? files.removeItem(at: file) }
+    }
+  }
 
   private var incoming: URL { root.appending(path: ".incoming") }
 

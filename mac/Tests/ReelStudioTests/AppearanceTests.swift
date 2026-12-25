@@ -13,7 +13,7 @@ import Testing
   let defaults = try #require(UserDefaults(suiteName: name))
   let app = NSApplication.shared
   defer {
-    defaults.removePersistentDomain(forName: name)
+    UserDefaults.discard(name)
     app.appearance = nil
   }
   let window = NSWindow(

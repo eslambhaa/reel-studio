@@ -93,7 +93,8 @@ public enum ReplyLink {
   /// People paste links without https://. Only web links are accepted: this one is sent to strangers.
   public static func parse(_ text: String) -> URL? {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let url = URL(string: text.contains("://") ? text : "https://\(text)"),
+    guard !text.contains(where: \.isWhitespace),  // words after the link would become part of it
+      let url = URL(string: text.contains("://") ? text : "https://\(text)"),
       ["https", "http"].contains(url.scheme?.lowercased()), url.user() == nil,
       let host = url.host(), host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("%")
     else { return nil }

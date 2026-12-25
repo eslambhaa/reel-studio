@@ -95,6 +95,46 @@
       }
     }
 
+    /// The same, while the last edit is still being saved: the new text was never checked.
+    @Test func typingWhileTheLastEditIsSavedIsNotApproved() async throws {
+      try await with { editor, library in
+        editor.draft.reel.caption = "آخر تعديل"
+        let approval = Task { await editor.approve(at: now) }
+        while !editor.isWorking { await Task.yield() }
+        editor.draft.reel.caption = String(repeating: "س", count: 3000)
+        await approval.value
+        #expect(await editor.finishSaving())
+        let entry = try await stored(library)
+        #expect(entry.posts.allSatisfy { $0.approvedAt == nil } && editor.failure != nil)
+        #expect(editor.draft.reel.caption.count == 3000)  // and nothing typed is lost
+      }
+    }
+
+    @Test func aMissingFileIsNotApproved() async throws {
+      try await with { editor, library in
+        await editor.chooseCover(try cover(0.2))
+        try FileManager.default.removeItem(at: library.media.url(editor.entry.reel.coverPath!)!)
+        await editor.approve(at: now)
+        #expect(editor.entry.status == .draft && editor.failure != nil)
+        await editor.chooseCover(try cover(0.9))
+        try FileManager.default.removeItem(at: library.media.url(editor.entry.reel.videoPath)!)
+        await editor.approve(at: now)
+        #expect(editor.entry.status == .draft && editor.problems(at: now).contains(.noVideo))
+      }
+    }
+
+    @Test func leavingWaitsForTheCover() async throws {
+      try await with { editor, library in
+        let image = try cover(0.4)
+        let choosing = Task { await editor.chooseCover(image) }
+        while !editor.isWorking { await Task.yield() }
+        #expect(await editor.finish())
+        let entry = try await stored(library)
+        #expect(entry.reel.coverPath != nil && !editor.isWorking)
+        await choosing.value
+      }
+    }
+
     @Test func anApprovedReelIsLocked() async throws {
       try await with(approved: true) { editor, library in
         #expect(editor.isLocked && editor.canUnlock)
@@ -273,6 +313,33 @@
         }
         #expect(shows(view))
       }
+    }
+
+    @Test func typingDuringTheDeleteDoesNotBringTheReelBack() async throws {
+      try await with { editor, library in
+        let deletion = Task { await editor.delete(discardFiles: { _ in }) }
+        while !editor.isWorking { await Task.yield() }
+        editor.draft.reel.caption = "حرف متأخر"
+        #expect(await deletion.value)
+        _ = await editor.finishSaving()
+        let reels = try await library.store.reels()
+        #expect(reels.isEmpty)
+      }
+    }
+
+    @Test func theCaptionFieldHasAName() async throws {
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let view = NSHostingView(rootView: LabeledField(title: "الكابشن", text: .constant("نص"), lines: 3))
+      window.contentView = view
+      window.orderBack(nil)
+      try await Task.sleep(for: .milliseconds(100))
+      func find(_ view: NSView) -> NSTextView? {
+        (view as? NSTextView) ?? view.subviews.lazy.compactMap { find($0) }.first
+      }
+      #expect(try #require(find(view)).accessibilityLabel() == "الكابشن")
     }
 
     @Test func deletingRemovesTheReelAndNothingBringsItBack() async throws {

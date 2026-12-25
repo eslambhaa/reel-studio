@@ -145,7 +145,7 @@
     @Test func newReelsUseTheDefaults() throws {
       let name = "reelstudio-\(UUID())"
       let defaults = try #require(UserDefaults(suiteName: name))
-      defer { defaults.removePersistentDomain(forName: name) }
+      defer { UserDefaults.discard(name) }
       #expect(NewReel(defaults: defaults).draft.platforms == [.instagram, .facebook])
       #expect(NewReel(defaults: defaults).draft.reel.followersOnly)
       defaults.set(false, forKey: "newReel.facebook")
@@ -153,6 +153,59 @@
       defaults.set(false, forKey: "newReel.followersOnly")
       let new = NewReel(defaults: defaults)
       #expect(new.draft.platforms == [.instagram, .youtube] && !new.draft.reel.followersOnly)
+    }
+
+    @Test func savingWaitsForTheVideoThatWasJustChosen() async throws {
+      try await with { library, file in
+        let other = directory.appending(path: "التاني.mp4")
+        try await SampleVideo.make(at: other, seconds: 5, width: 90, height: 160)
+        let new = NewReel()
+        await new.choose(file, in: library.media)
+        let choosing = Task { await new.choose(other, in: library.media) }
+        while !new.isChoosing { await Task.yield() }
+        #expect(await new.save(in: library, at: now) == nil)
+        await choosing.value
+        #expect(!new.isChoosing && new.video == other && new.draft.reel.title == "التاني")
+        #expect(await new.save(in: library, at: now) != nil)
+      }
+    }
+
+    @Test func quittingAsksAboutTypedTextWithoutAVideo() async throws {
+      try await with { library, _ in
+        let model = AppModel { library }
+        await model.load()
+        model.newReel.linkText = "example.com"
+        var asked: [QuitQuestion] = []
+        #expect(
+          await model.canQuit {
+            asked.append($0)
+            return .cancel
+          } == false)
+        #expect(asked == [.unfinishedReel])
+        #expect(await model.canQuit { _ in .discard })
+      }
+    }
+
+    @Test func quittingDuringTheCopyWaitsForIt() async throws {
+      try await with { library, file in
+        let model = AppModel { library }
+        await model.load()
+        await model.newReel.choose(file, in: library.media)
+        let new = model.newReel
+        let saving = Task { await model.saveNewReel(thenReview: false) }
+        while !new.isSaving { await Task.yield() }
+        #expect(await model.canQuit { _ in .cancel })
+        await saving.value
+        let saved = try await library.store.reels()
+        #expect(saved.count == 1)
+      }
+    }
+
+    @Test func thePickerOpensOnTheSavedTime() {
+      let soon = now.addingTimeInterval(60)
+      #expect(TimeField.start(saved: soon, now: now) == soon)
+      #expect(TimeField.start(saved: now.addingTimeInterval(-60), now: now) > now)
+      #expect(TimeField.start(saved: nil, now: now) > now)
     }
 
     @Test func savingFromTheScreenOpensTheReel() async throws {

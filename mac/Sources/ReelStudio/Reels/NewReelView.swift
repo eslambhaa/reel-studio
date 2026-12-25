@@ -4,11 +4,12 @@ import UniformTypeIdentifiers
 
 /// A video dragged from Finder or Photos. It is copied while the drop is still open: Photos deletes its file after.
 struct DroppedVideo: Transferable {
-  let file: URL
+  /// The failure travels too: thrown inside the drop, nobody would see it.
+  let file: Result<URL, any Error>
 
   static var transferRepresentation: some TransferRepresentation {
     FileRepresentation(importedContentType: .movie) { received in
-      DroppedVideo(file: try MediaStore(directory: AppModel.dataDirectory()).stage(received.file))
+      DroppedVideo(file: Result { try MediaStore(directory: AppModel.dataDirectory()).stage(received.file) })
     }
   }
 }
@@ -46,14 +47,17 @@ struct NewReelView: View {
       if new.isSaving {
         ProgressView().controlSize(.small)
         Text("بننسخ الفيديو...")
+      } else if new.isChoosing {
+        ProgressView().controlSize(.small)
+        Text("بنقرا الفيديو...")
       } else {
         Text(new.video == nil ? "اختار فيديو الأول عشان تكمل." : "احفظه مسودة، أو كمّل للمراجعة.")
       }
       Spacer()
       Button("احفظ مسودة") { Task { await model.saveNewReel(thenReview: false) } }.buttonStyle(QuietButton())
-        .disabled(new.video == nil)
+        .disabled(new.video == nil || new.isChoosing)
       Button("كمّل للمراجعة") { Task { await model.saveNewReel(thenReview: true) } }.buttonStyle(PrimaryButton())
-        .disabled(new.video == nil)
+        .disabled(new.video == nil || new.isChoosing)
     }
     .disabled(new.isSaving)
   }
@@ -108,8 +112,11 @@ private struct VideoWell: View {
     }
     .dropDestination(for: DroppedVideo.self) { videos, _ in
       guard let video = videos.first else { return false }
-      videos.dropFirst().forEach { media.unstage($0.file) }
-      Task { await new.choose(video.file, in: media) }
+      for case .success(let extra) in videos.dropFirst().map(\.file) { media.unstage(extra) }
+      switch video.file {
+      case .success(let file): Task { await new.choose(file, in: media) }
+      case .failure(let error): new.fail(error)
+      }
       return true
     } isTargeted: {
       isTargeted = $0
