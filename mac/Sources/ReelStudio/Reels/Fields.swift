@@ -50,6 +50,7 @@ struct LabeledField: View {
   /// When a card's title already says it.
   var hidesTitle = false
   @Environment(\.isEnabled) private var isEnabled
+  @State private var isFocused = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -72,17 +73,18 @@ struct LabeledField: View {
       .frame(minHeight: 46)
       .background { if isEnabled { RoundedRectangle(cornerRadius: 14).fill(.token(.fill)) } }
       .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
+      .focusMark(isFocused && isEnabled, radius: 14)
     }
   }
 
   @ViewBuilder private var editable: some View {
     if lines > 1 {
-      ArabicTextEditor(title: title, text: $text).frame(height: CGFloat(lines) * 24)
+      ArabicTextEditor(title: title, text: $text, onFocus: { isFocused = $0 }).frame(height: CGFloat(lines) * 24)
         .overlay(alignment: .topLeading) {
           if text.isEmpty { Text(prompt).foregroundStyle(.token(.muted)).allowsHitTesting(false) }
         }
     } else {
-      ArabicTextField(title: title, text: $text, prompt: prompt, isLatin: isLatin)
+      ArabicTextField(title: title, text: $text, prompt: prompt, isLatin: isLatin, onFocus: { isFocused = $0 })
     }
   }
 }
@@ -96,11 +98,13 @@ struct ArabicTextField: NSViewRepresentable {
   var isLatin = false
   var size: CGFloat = 15
   var weight = Font.Weight.regular
+  /// The system tells no one when a field gets the keyboard.
+  var onFocus: (Bool) -> Void = { _ in }
   @Environment(\.colorScheme) private var scheme
   @Environment(\.appTheme) private var theme
 
   func makeNSView(context: Context) -> NSTextField {
-    let field = NSTextField()
+    let field = Field()
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
@@ -116,6 +120,7 @@ struct ArabicTextField: NSViewRepresentable {
 
   func updateNSView(_ field: NSTextField, context: Context) {
     context.coordinator.text = $text
+    (field as? Field)?.onFocus = onFocus
     let font = NSFont.plex(size, weight)
     field.font = font
     field.textColor = .token(.fg, dark: scheme == .dark, theme: theme)
@@ -143,16 +148,32 @@ struct ArabicTextField: NSViewRepresentable {
       if let field = notification.object as? NSTextField { text.wrappedValue = field.stringValue }
     }
   }
+
+  private final class Field: NSTextField {
+    var onFocus: (Bool) -> Void = { _ in }
+
+    override func becomeFirstResponder() -> Bool {
+      let accepted = super.becomeFirstResponder()
+      if accepted { onFocus(true) }
+      return accepted
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+      super.textDidEndEditing(notification)
+      onFocus(false)
+    }
+  }
 }
 
 struct ArabicTextEditor: NSViewRepresentable {
   let title: String
   @Binding var text: String
+  var onFocus: (Bool) -> Void = { _ in }
   @Environment(\.colorScheme) private var scheme
   @Environment(\.appTheme) private var theme
 
   func makeNSView(context: Context) -> NSScrollView {
-    let scroll = NSTextView.scrollableTextView()
+    let scroll = Editor.scrollableTextView()
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
@@ -170,6 +191,7 @@ struct ArabicTextEditor: NSViewRepresentable {
   func updateNSView(_ scroll: NSScrollView, context: Context) {
     context.coordinator.text = $text
     guard let view = scroll.documentView as? NSTextView else { return }
+    (view as? Editor)?.onFocus = onFocus
     if view.string != text {
       view.string = text
       view.undoManager?.removeAllActions()  // its steps are about the text that was here before
@@ -197,6 +219,22 @@ struct ArabicTextEditor: NSViewRepresentable {
       default: return false
       }
       return true
+    }
+  }
+
+  private final class Editor: NSTextView {
+    var onFocus: (Bool) -> Void = { _ in }
+
+    override func becomeFirstResponder() -> Bool {
+      let accepted = super.becomeFirstResponder()
+      if accepted { onFocus(true) }
+      return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+      let accepted = super.resignFirstResponder()
+      if accepted { onFocus(false) }
+      return accepted
     }
   }
 }
@@ -251,7 +289,7 @@ private struct PillToggle: ToggleStyle {
       .frame(minHeight: 56)
       .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.bare(14))
     .accessibilityAddTraits(.isToggle)
     .accessibilityValue(configuration.isOn ? "شغال" : "مقفول")
   }
@@ -283,7 +321,7 @@ struct TimeField: View {
         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
         .contentShape(.rect)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.bare(14))
       .accessibilityLabel("الميعاد: \(date.map { ArabicDate.text($0, now: now) } ?? "لسه ما اخترتش")")
       .popover(isPresented: $isPicking) { TimePicker(date: $date, choice: $choice, isPicking: $isPicking) }
     }
@@ -305,6 +343,7 @@ struct TimePicker: View {
   @Binding var choice: Date
   @Binding var isPicking: Bool
   @State private var month: MonthGrid?
+  @FocusState private var monthHasFocus: Bool
   private let calendar = Calendar.current
 
   var body: some View {
@@ -328,6 +367,17 @@ struct TimePicker: View {
           if let day { dayButton(day).disabled(day < today) } else { Color.clear.frame(height: 40) }
         }
       }
+      .focusable()
+      .focused($monthHasFocus)
+      .focusEffectDisabled()
+      .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+        // Arabic: the next day is to the left.
+        let days = [.leftArrow: 1, .rightArrow: -1, .upArrow: -7, .downArrow: 7][press.key] ?? 0
+        choice = MonthGrid.day(from: choice, moving: days, notBefore: .now)
+        self.month = MonthGrid(containing: choice)
+        return .handled
+      }
+      .onAppear { monthHasFocus = true }
       HStack(spacing: 8) {
         Text("الساعة").font(.plex(15))
         Spacer()
@@ -379,9 +429,9 @@ struct TimePicker: View {
 
   private func arrow(_ icon: Icon, _ name: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      IconView(icon, size: 20).frame(width: 40, height: 40).contentShape(.rect)
+      IconView(icon, size: 20).frame(width: 44, height: 44).contentShape(.rect)
     }
-    .buttonStyle(.plain).help(name).accessibilityLabel(name)
+    .buttonStyle(.bare(14)).help(name).accessibilityLabel(name)
   }
 
   private func dayButton(_ day: Date) -> some View {
@@ -395,10 +445,12 @@ struct TimePicker: View {
         .foregroundStyle(.token(selected ? .card : isPast ? .muted : .fg))
         .opacity(isPast ? 0.5 : 1)
         .frame(maxWidth: .infinity).frame(height: 40)
-        .background { if selected { Circle().fill(.token(.fg)) } }
+        .background { if selected { Circle().fill(.token(.fg)).padding(monthHasFocus ? 4 : 0) } }
+        .overlay { if selected && monthHasFocus { Circle().strokeBorder(.token(.fg), lineWidth: 2) } }
         .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.bare(20))
+    .focusable(false)  // the whole month is one stop, and arrows move inside it
     .accessibilityLabel(ArabicDate.day(day))
     .accessibilityAddTraits(selected ? .isSelected : [])
   }

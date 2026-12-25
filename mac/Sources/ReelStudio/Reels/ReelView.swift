@@ -7,6 +7,7 @@ struct ReelView: View {
   let model: AppModel
   @State private var editor: ReelEditor
   @State private var isPickingTime = false
+  @State private var titleHasFocus = false
   @State private var time = Date.now
   @State private var isDeleting = false
   @State private var isChoosingCover = false
@@ -138,9 +139,11 @@ struct ReelView: View {
           Text(editor.entry.reel.title).font(.plex(28, .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
         } else {
           ArabicTextField(
-            title: "عنوان الريل", text: $editor.draft.reel.title, prompt: "عنوان الريل", size: 28, weight: .semibold
+            title: "عنوان الريل", text: $editor.draft.reel.title, prompt: "عنوان الريل", size: 28, weight: .semibold,
+            onFocus: { titleHasFocus = $0 }
           )
           .frame(maxWidth: .infinity)
+          .focusMark(titleHasFocus, radius: 8)
         }
         Text(subtitle).font(.plex(13)).foregroundStyle(.token(.muted))
       }
@@ -204,7 +207,7 @@ struct ReelPlayer: View {
             .overlay { if picture != nil { PlayMark() } }
             .contentShape(.rect(cornerRadius: 22))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bare(22))
         .accessibilityLabel("شغّل الفيديو")
       }
     }

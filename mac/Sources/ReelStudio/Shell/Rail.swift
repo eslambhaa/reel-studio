@@ -58,7 +58,7 @@ struct Rail: View {
       .contentShape(.rect(cornerRadius: 20))
       .matchedGeometryEffect(id: screen, in: selection)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.bare(20))
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }

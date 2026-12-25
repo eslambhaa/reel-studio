@@ -46,7 +46,7 @@ struct ReelsView: View {
             }
             .contentShape(.rect)
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.bare(20))
           .help(entry.reel.title)
           .accessibilityLabel("\(entry.reel.title)، \(entry.status.badge.text)")
         }
@@ -62,11 +62,11 @@ struct ReelsView: View {
           filter = choice
         } label: {
           ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }
-            .padding(.horizontal, 18).frame(minHeight: 40)
+            .padding(.horizontal, 18).frame(minHeight: 44)
             .matchedGeometryEffect(id: choice, in: selection)
             .contentShape(.capsule)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bare(.infinity))
         .accessibilityAddTraits(selected ? .isSelected : [])
       }
     }

@@ -56,7 +56,7 @@ private struct PostRows: View {
           .padding(.vertical, 10)
           .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bare(10))
         .help(item.reel.title)
         .accessibilityElement(children: .combine)
       }
@@ -90,7 +90,7 @@ private struct Week: View {
               } label: {
                 CoverTile(picture: model.library?.media.picture(of: reel), icon: 22, fill: .info, ink: .infoInk)
               }
-              .buttonStyle(.plain).help(reel.title).accessibilityLabel(reel.title)
+              .buttonStyle(.bare(10)).help(reel.title).accessibilityLabel(reel.title)
             }
             if day.reels.count > 3 { Text("+\(day.reels.count - 3)").font(.plex(13)).foregroundStyle(.token(.muted)) }
           }

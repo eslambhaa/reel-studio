@@ -32,6 +32,14 @@ public struct MonthGrid: Equatable, Sendable {
     MonthGrid(containing: calendar.date(byAdding: .month, value: months, to: start) ?? start, calendar: calendar)
   }
 
+  /// Where an arrow key goes. Never before today, which cannot be chosen.
+  public static func day(from date: Date, moving days: Int, notBefore today: Date, calendar: Calendar = .current)
+    -> Date
+  {
+    let there = calendar.date(byAdding: .day, value: days, to: date) ?? date
+    return there < calendar.startOfDay(for: today) ? setting(day: today, of: date, calendar: calendar) : there
+  }
+
   public static func setting(day: Date, of date: Date, calendar: Calendar = .current) -> Date {
     let time = calendar.dateComponents([.hour, .minute], from: date)
     return calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: 0, of: day) ?? date
