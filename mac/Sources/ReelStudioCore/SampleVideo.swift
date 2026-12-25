@@ -7,7 +7,20 @@
       at file: URL, seconds: Double, width: Int, height: Int, rotated: Bool = false, red: Double = 0.2,
       green: Double = 0.4, blue: Double = 0.6, sound: Bool = false, noise: Bool = false
     ) async throws {
-      let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+      nonisolated(unsafe) let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+      try await VideoConverter.away {
+        try write(
+          with: writer, seconds: seconds, width: width, height: height, rotated: rotated, red: red, green: green,
+          blue: blue, sound: sound, noise: noise)
+      }
+      await writer.finishWriting()
+      if let error = writer.error { throw error }
+    }
+
+    private static func write(
+      with writer: AVAssetWriter, seconds: Double, width: Int, height: Int, rotated: Bool, red: Double, green: Double,
+      blue: Double, sound: Bool, noise: Bool
+    ) throws {
       var settings: [String: Any] = [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
         AVVideoEncoderSpecificationKey: VideoConverter.withoutTheChip,
@@ -42,7 +55,7 @@
         }
         while !input.isReadyForMoreMediaData {
           guard writer.status == .writing else { throw writer.error ?? MediaError.failed }
-          try await Task.sleep(for: .milliseconds(5))
+          Thread.sleep(forTimeInterval: 0.002)
         }
         adaptor.append(buffer, withPresentationTime: CMTime(seconds: time, preferredTimescale: 600))
       }
@@ -52,8 +65,6 @@
         silence.markAsFinished()
       }
       writer.endSession(atSourceTime: CMTime(seconds: seconds, preferredTimescale: 600))
-      await writer.finishWriting()
-      if let error = writer.error { throw error }
     }
 
     private static func quiet(seconds: Double) throws -> CMSampleBuffer {

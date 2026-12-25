@@ -1,5 +1,6 @@
 import AVFoundation
 import VideoToolbox
+import os
 
 /// Makes any video into what Instagram and Facebook take: 1080×1920 at 30 frames, H.264 in ordinary colours, AAC sound,
 /// and small enough. The whole picture is kept, with black around it when its shape differs.
@@ -98,23 +99,14 @@ public enum VideoConverter {
       reader.add(output)
       writer.add(input)
     }
-    guard reader.startReading() else { throw reader.error ?? MediaError.failed }
-    guard writer.startWriting() else { throw writer.error ?? MediaError.failed }
-    writer.startSession(atSourceTime: .zero)
+    let job = Job(reader: reader, writer: writer, pairs: pairs, duration: duration, progress: progress)
     do {
-      // Both at once: the writer waits for one when the other is behind.
-      try await withThrowingTaskGroup(of: Void.self) { group in
-        for (output, input) in pairs {
-          let pump = Pump(output: output, input: input, writer: writer)
-          if input === picture {
-            group.addTask { try await pump.runEvenly(until: duration, progress) }
-          } else {
-            group.addTask { try await pump.run() }
-          }
-        }
-        try await group.waitForAll()
+      try await withTaskCancellationHandler {
+        try await away { try job.run() }
+      } onCancel: {
+        job.stop(CancellationError())
       }
-      guard reader.status == .completed else { throw reader.error ?? MediaError.failed }
+      try Task.checkCancellation()
     } catch {
       reader.cancelReading()
       writer.cancelWriting()
@@ -152,45 +144,88 @@ public enum VideoConverter {
     return composition
   }
 
-  /// Moves one track. Unchecked: each output and input is used by one task only.
-  private struct Pump: @unchecked Sendable {
-    let output: AVAssetReaderOutput
-    let input: AVAssetWriterInput
-    let writer: AVAssetWriter
+  /// Runs slow, blocking work on a thread of its own. On Swift's few shared threads it stops the whole app.
+  static func away(_ work: @escaping @Sendable () throws -> Void) async throws {
+    try await withCheckedThrowingContinuation { done in
+      DispatchQueue(label: "video", qos: .utility).async { done.resume(with: Result(catching: work)) }
+    }
+  }
 
-    func run() async throws {
-      while let sample = output.copyNextSampleBuffer() { try await append(sample) }
-      input.markAsFinished()
+  /// Moves the picture and the sound at the same time: the writer waits for one when the other is behind.
+  /// Unchecked: each output and input is used on one queue only, and `failure` has a lock.
+  private final class Job: @unchecked Sendable {
+    private let reader: AVAssetReader
+    private let writer: AVAssetWriter
+    private let pairs: [(AVAssetReaderOutput, AVAssetWriterInput)]
+    private let duration: CMTime
+    private let progress: @Sendable (Double) -> Void
+    private let failure = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
+
+    init(
+      reader: AVAssetReader, writer: AVAssetWriter, pairs: [(AVAssetReaderOutput, AVAssetWriterInput)],
+      duration: CMTime, progress: @escaping @Sendable (Double) -> Void
+    ) {
+      (self.reader, self.writer, self.pairs) = (reader, writer, pairs)
+      (self.duration, self.progress) = (duration, progress)
+    }
+
+    /// Both tracks stop at their next frame. The first reason is the one that is told.
+    func stop(_ error: any Error) { failure.withLock { $0 = $0 ?? error } }
+    private func check() throws { if let error = failure.withLock({ $0 }) { throw error } }
+
+    func run() throws {
+      try check()
+      guard reader.startReading() else { throw reader.error ?? MediaError.failed }
+      guard writer.startWriting() else { throw writer.error ?? MediaError.failed }
+      writer.startSession(atSourceTime: .zero)
+      // A queue for each: waiting for both on one would never end.
+      let group = DispatchGroup()
+      for index in pairs.indices {
+        DispatchQueue(label: "video-\(index)", qos: .utility).async(group: group) { [self] in
+          let (output, input) = pairs[index]
+          do {
+            if output.mediaType == .audio {
+              while let sample = output.copyNextSampleBuffer() { try append(sample, to: input) }
+            } else {
+              try moveEvenly(output, to: input)
+            }
+            input.markAsFinished()
+          } catch { stop(error) }
+        }
+      }
+      group.wait()
+      try check()
+      guard reader.status == .completed else { throw reader.error ?? MediaError.failed }
     }
 
     /// 30 frames every second, even where the source has fewer: a still moment is one long frame, and Meta refuses that.
-    func runEvenly(until end: CMTime, _ progress: (Double) -> Void) async throws {
-      var next = 0
-      func fill(with sample: CMSampleBuffer, until time: CMTime) async throws {
-        while CMTime(value: CMTimeValue(next), timescale: 30) < time {
+    private func moveEvenly(_ output: AVAssetReaderOutput, to input: AVAssetWriterInput) throws {
+      var next: CMTimeValue = 0
+      func fill(with sample: CMSampleBuffer, until time: CMTime) throws {
+        while CMTime(value: next, timescale: 30) < time {
           let timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: 30),
-            presentationTimeStamp: CMTime(value: CMTimeValue(next), timescale: 30), decodeTimeStamp: .invalid)
-          try await append(CMSampleBuffer(copying: sample, withNewTiming: [timing]))
+            duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: CMTime(value: next, timescale: 30),
+            decodeTimeStamp: .invalid)
+          try append(CMSampleBuffer(copying: sample, withNewTiming: [timing]), to: input)
           next += 1
-          progress(min(Double(next) / 30 / end.seconds, 1))
+          progress(min(Double(next) / 30 / duration.seconds, 1))
         }
       }
       var shown: CMSampleBuffer?
       while let sample = output.copyNextSampleBuffer() {
-        if let shown { try await fill(with: shown, until: sample.presentationTimeStamp) }
+        if let shown { try fill(with: shown, until: sample.presentationTimeStamp) }
         shown = sample
       }
-      if let shown { try await fill(with: shown, until: end) }
-      input.markAsFinished()
+      if let shown { try fill(with: shown, until: duration) }
     }
 
-    private func append(_ sample: CMSampleBuffer) async throws {
+    private func append(_ sample: CMSampleBuffer, to input: AVAssetWriterInput) throws {
       while !input.isReadyForMoreMediaData {
         guard writer.status == .writing else { throw writer.error ?? MediaError.failed }
-        try await Task.sleep(for: .milliseconds(2))
+        try check()
+        Thread.sleep(forTimeInterval: 0.002)
       }
-      try Task.checkCancellation()
+      try check()
       guard input.append(sample) else { throw writer.error ?? MediaError.failed }
     }
   }
