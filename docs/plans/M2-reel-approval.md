@@ -8,14 +8,14 @@
 
 **Tech Stack:** Swift 6، SwiftUI، AVFoundation، ImageIO، SQLite3، Swift Testing. **صفر مكتبات خارجية.**
 
-**Spec:** [DESIGN.md](../DESIGN.md) قسم 4 (بند 2 و4) وقسم 6، و[PRODUCT.md](../PRODUCT.md). شاشات [Figma](https://www.figma.com/design/QiILXXwgbnHDDXgwCEq82n) صفحة 2: «ريل جديد»، «الريل: مراجعة وموافقة»، «ريل مانزلش في ميعاده»، «أول يوم». ملاحظات M1 المؤجلة: issue 12.
+**Spec:** [DESIGN.md](../DESIGN.md) قسم 4 (بند 2 و4) وقسم 6، و[PRODUCT.md](../PRODUCT.md). الشكل: [DESIGN-SYSTEM.md](../DESIGN-SYSTEM.md) و[prototype.html](../design/prototype.html): «ريل جديد»، والمراجعة، والريلز. **بتتبني فوق [M1b](M1b-new-look.md)**، بعد دمجها. ملاحظات M1 المؤجلة: issue 12.
 
 ## قرارات محتاجة موافقة إسلام
 
 | القرار | ليه |
 |---|---|
 | التطبيق ياخد **نسخة** من الفيديو | لو العميل مسح الأصل أو عدّله بعد الموافقة، اللي وافق عليه هو اللي هينزل. على نفس القرص macOS غالبًا مابياخدش مساحة زيادة |
-| كابشن واحد وميعاد واحد لإنستجرام وفيسبوك | أبسط لعميل غير تقني. Figma فيها تبويب لكل منصة، فهنشيله ونعرض حالة كل منصة مكانه. قاعدة البيانات تسمح بفصل الميعاد بعدين |
+| كابشن واحد وميعاد واحد لإنستجرام وفيسبوك | أبسط لعميل غير تقني. لو منصة حالتها مختلفة، حالتها تظهر لوحدها. قاعدة البيانات تسمح بفصل الميعاد بعدين |
 | الريل المتوافق عليه **مقفول**، وزر «عدّل» يفتحه ويلغي الموافقة | عشان حرف بالغلط مايلغيش موافقة من غير ما ياخد باله |
 | «اقترح كابشن» و«انشر دلوقتي» مايظهروش | الأول محتاج مفتاح AI، والتاني محتاج النشر (M4). مفيش زرار شكله شغال وهو لأ |
 | تحت زر الموافقة سطر واضح: «النشر لسه مش شغال في النسخة دي. الميعاد هيتحفظ، ومفيش حاجة هتنزل.» | عشان محدش يعتمد على الجدولة قبل M4 |
@@ -24,11 +24,11 @@
 
 ## Global Constraints
 
-- كل قيود [M1](M1-mac-foundation.md#global-constraints) سارية: macOS 14، عربي RTL، أرقام غربية، مفيش شبكة، مفيش «token/API/webhook» في نص ظاهر، والاختبارات في فولدر مؤقت.
+- كل قيود [M1b](M1b-new-look.md#global-constraints) سارية: macOS 14، عربي RTL، أرقام غربية، مفيش شبكة، مفيش «token/API/webhook» في نص ظاهر، والاختبارات في فولدر مؤقت.
 - مفيش منشور يوصل `scheduled` غير من `ReelStore.approve`، أو `apply(.approve)` في الاختبارات والعينات. الواجهة تستخدم `approve` بس.
 - الفيديوهات في `<فولدر البيانات>/media/<reel id>/`. المسار في قاعدة البيانات نسبي. أي مسح مساره بيتبني من رقم الريل، مش من نص في قاعدة البيانات.
 - حدود Meta المستخدمة في الفحص: مدة ريل [إنستجرام](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media) من 3 ثواني لـ 15 دقيقة، و[فيسبوك](https://developers.facebook.com/documentation/video-api/guides/reels-publishing) من 3 لـ 90 ثانية. الكابشن 2200 حرف، و30 هاشتاج، و20 منشن. تتراجع تاني في M4.
-- باقي حدود Meta (300 ميجا، عرض 1920، من 23 لـ 60 إطار، وصيغة الصوت) على تحويل الفيديو في M4. لحد وقتها مانكتبش «جاهز للنشر» زي Figma، نكتب المدة بس.
+- باقي حدود Meta (300 ميجا، عرض 1920، من 23 لـ 60 إطار، وصيغة الصوت) على تحويل الفيديو في M4. لحد وقتها مانكتبش «جاهز للنشر»، نكتب المدة بس.
 - مفيش تغيير في شكل قاعدة البيانات، فرقم إصدارها يفضل 1.
 - الشغل على branch اسمه `m2-reel-approval`.
 
@@ -51,7 +51,7 @@
 | `Core/SampleVideo.swift` | فيديو قصير متولّد للاختبارات والعينات، `#if DEBUG` بس |
 | `App/AppModel.swift` | الفتح بره الواجهة، الشاشة الحالية، والريل المختار |
 | `App/Reels/{NewReelView,ReelView,ReelEditor,Fields}.swift` | الشاشتين، وحالة التعديل، والخانات المشتركة |
-| `App/Shell/Sidebar.swift`, `App/Home/*` | الاختيار، الفلاتر، والأغلفة |
+| `App/Reels/ReelsView.swift`, `App/Home/*`, `App/Settings/SettingsView.swift` | الاختيار، الفلاتر، الأغلفة، وكارت «الريل الجديد» |
 
 `Core` = `mac/Sources/ReelStudioCore`، و`App` = `mac/Sources/ReelStudio`.
 
@@ -165,12 +165,12 @@
 
 ### Task 4: الفتح والتنقل
 
-**Files:** Modify: `App/AppModel.swift`, `App/ReelStudioApp.swift`, `App/Shell/RootView.swift`, `App/Shell/Sidebar.swift` (`title` و`icon`)، `AppModelTests.swift` (`Screen` مابقاش `CaseIterable`)
+**Files:** Modify: `App/AppModel.swift`, `App/ReelStudioApp.swift`, `App/Shell/RootView.swift`, `App/Shell/Rail.swift`, `AppModelTests.swift` (`Screen` مابقاش `CaseIterable`)
 
 **Interfaces:**
 - Consumes: Tasks 1 و3.
 - Produces:
-  - `enum Screen: Hashable { case home, newReel, reel(UUID), analytics, inbox, connections, log }`، و`isReady` للأول 3
+  - `enum Screen: Hashable { case home, reels, newReel, reel(UUID), settings }`. الشريط بيعلّم «الريلز» في `newReel` و`reel`
   - `AppModel.init(open: @escaping @Sendable () async throws -> (ReelStore, MediaStore))`
   - `AppModel.entries: [ReelEntry]` (من `library(at:)` بـ `ReelEntry.group`)، و`media: MediaStore?`، و`store: ReelStore?`
   - `AppModel.newReel: NewReel` (من Task 5)
@@ -190,9 +190,9 @@
 - Consumes: `MediaStore`, `ReelStore.save`, `ReelDraft.problems`.
 - Produces:
   - `@MainActor @Observable final class NewReel { var draft: ReelDraft; var linkText: String; private(set) var video: URL?; private(set) var info: VideoInfo?; private(set) var failure: String?; private(set) var isSaving: Bool; func choose(_ file: URL) async; func save(in: ReelStore, _: MediaStore, at: Date) async -> UUID? }`
-  - `Fields.swift`: `LabeledField`, `SwitchRow`, `BarButton(.primary/.plain)`، و`ReelProblem.text`
+  - `Fields.swift`: `LabeledField`, `SwitchRow`, `StepBar` (شريط الخطوة)، و`ReelProblem.text`
 
-**زي Figma**، مع الفروق دي: من غير «متصل»، لأن الربط لسه مش موجود. العنوان بييجي من اسم الملف، ويتعدل في المراجعة. إنستجرام وفيسبوك مفتوحين من الأول. الميعاد فاضي لحد ما يختاره.
+**زي `prototype.html`.** العنوان بييجي من اسم الملف، ويتعدل في المراجعة. المنصات و«للمتابعين بس» من الإعدادات، وافتراضيًا كلهم مفتوحين. الميعاد فاضي لحد ما يختاره.
 
 اللي اتكتب يفضل لو راح لشاشة تانية ورجع: `AppModel` هو اللي ماسك `NewReel` لحد الحفظ. لو قفل التطبيق وفيه فيديو مختار، يتسأل: «احفظ مسودة» أو «اقفل من غير حفظ» أو «إلغاء».
 
@@ -219,26 +219,26 @@
 - لو قفل كل المنصات وخرج، الميعاد بيضيع لأنه متسجل على المنشورات. مقبول.
 - `isLocked` لما أي منشور `scheduled` أو `publishing` أو `published` أو `unknown`. لو كله `scheduled` الشريط يقول «عدّل»، ومعاها «هتحتاج توافق تاني». في الباقي مفيش «عدّل»، والحالة مكتوبة بس.
 - نصوص ثابتة: `.changed` ← «الريل اتغير. راجعه تاني قبل ما توافق.» · `.timePassed` ← «الميعاد ده عدّى. اختار ميعاد جديد.» · `missed` ← «الميعاد عدّى والريل مانزلش. اختار ميعاد جديد ووافق تاني.»
-- الشريط: «ينزل {الميعاد} على {المنصات}. سيب الجهاز شغال وقتها.» وتحته سطر إن النشر لسه مش شغال.
+- الشريط: «الميعاد: {الميعاد}، على {المنصات}.» وتحته سطر إن النشر لسه مش شغال.
 - المسح بتأكيد بيذكر اسم الريل، وإن الفيديو هيروح لسلة المهملات.
 
 - [ ] **Step 1: اختبارات تفشل:** `typingFastSavesTheLastText`، `quittingRightAfterTypingKeepsIt`، `approvingSavesFirst`، `anApprovedReelIsLocked`، `unlockingCancelsTheApproval`، `blockedReelsCannotBeApproved`، `aWarningDoesNotBlock`، `aChangeElsewhereRefreshesTheScreen`، `aFailedSaveKeepsTheText`، `aMissingVideoIsExplained`، `aNewCoverCancelsTheApproval` (غلاف مكان غلاف)، `aHalfTypedLinkKeepsTheSavedOne`، `anEmptyLinkRemovesIt`، `aPublishedReelCannotBeUnlocked`، `aFailedSaveStopsLeaving`.
-- [ ] **Step 2:** نفّذ الشاشة زي Figma، مع الفروق المكتوبة في القرارات. الفيديو يشتغل جوه الشاشة بـ `VideoPlayer`. تعديل العنوان في مكانه.
+- [ ] **Step 2:** نفّذ الشاشة زي `prototype.html`. الفيديو يشتغل جوه الشاشة بـ `VideoPlayer`. تعديل العنوان في مكانه.
 - [ ] **Step 3:** `swift test` · Expected: PASS. Commit: `Review a reel, approve it, and open it again for changes`
 
 ---
 
-### Task 7: القايمة والرئيسية
+### Task 7: صفحة الريلز والرئيسية والإعدادات
 
-**Files:** Modify: `App/Shell/Sidebar.swift`, `App/Shell/Pieces.swift`, `App/Home/HomeView.swift`, `Core/HomeSummary.swift` والاختبارات
+**Files:** Modify: `App/Reels/ReelsView.swift`, `App/Home/HomeView.swift`, `App/Settings/SettingsView.swift` والاختبارات
 
 **Interfaces:** Consumes: `ReelEntry`, `MediaStore.picture`. Produces: `enum ReelFilter: CaseIterable { case all, unfinished, problems; func includes(_ entry: ReelEntry, now: Date) -> Bool }`
 
 - [ ] **Step 1: اختبارات تفشل:** `everyStatusHasOneFilter`: «ناقص» = `draft, awaitingApproval`. «أخطاء» = `failed, missed, unknown` والمجدول اللي ميعاده عدّى. الباقي في «الكل» بس.
-- [ ] **Step 2:** صف الريل يبقى زرار، ومعاه حالته ونقطة لون ونص. الفلاتر زي Figma. الأغلفة الحقيقية مصغرة وبتتحمل بره الواجهة. صفوف الرئيسية تفتح الريل. ريل من غير منشورات يظهر في القايمة عادي.
-- [ ] **Step 3:** `swift test` · Expected: PASS. Commit: `Open reels from the sidebar and home`
+- [ ] **Step 2:** كل غلاف في صفحة الريلز زرار ومعاه حالته، وفوقهم الفلاتر الـ3. الأغلفة الحقيقية مصغرة وبتتحمل بره الواجهة، وتظهر كمان في صفوف الرئيسية والـ7 أيام، وكلها تفتح الريل. ريل من غير منشورات يظهر عادي. كارت «الريل الجديد» يتضاف للإعدادات: إنستجرام، فيسبوك، وللمتابعين بس، باختبار `newReelsUseTheDefaults`.
+- [ ] **Step 3:** `swift test` · Expected: PASS. Commit: `Open reels from their page and home`
 
-البحث (`⌘K`) مؤجل لـ M5: مالوش لازمة مع عدد ريلز صغير.
+البحث مؤجل لـ M5: مالوش لازمة مع عدد ريلز صغير.
 
 ---
 
@@ -246,8 +246,8 @@
 
 **Files:** Modify: `App/Demo.swift`, `ScreenshotTests.swift`, `README.md`, `docs/WORKFLOW.md`, `docs/DESIGN.md` (قرارات M2)، `mac/VERSION` ← `0.2.0`
 
-- [ ] **Step 1:** العينات تستخدم فيديوهات من `SampleVideo` بألوان أغلفة Figma.
-- [ ] **Step 2:** صوّر، فاتح وداكن: ريل جديد فاضي ومليان، مراجعة، متوافق عليه، فات ميعاده، والرئيسية. قارنها بـ Figma وصلّح الفروق.
+- [ ] **Step 1:** العينات تستخدم فيديوهات من `SampleVideo` بألوان الأغلفة في التجربة.
+- [ ] **Step 2:** صوّر، فاتح وداكن: ريل جديد فاضي ومليان، مراجعة، متوافق عليه، فات ميعاده، والريلز، والرئيسية. قارنها بـ `prototype.html` وصلّح الفروق.
 - [ ] **Step 3:** في التطبيق المبني، على فولدر تجربة: ضيف ريل ← راجع ← وافق ← اقفل ← افتح ← عدّل ← الموافقة اتلغت ← امسح.
 - [ ] **Step 4:** Commit: `Show the demo with real sample videos`
 
@@ -259,6 +259,6 @@
 - [ ] خطوات Task 8 Step 3 اتجربت في التطبيق نفسه.
 - [ ] السحب من Photos اتجرب فعليًا.
 - [ ] مفيش طريق في الواجهة يوصل منشور لـ `scheduled` من غير ضغطة «وافق وجدول».
-- [ ] الصور مطابقة لـ Figma ما عدا الفروق المكتوبة هنا، فاتح وداكن.
+- [ ] الصور مطابقة لـ `prototype.html`، فاتح وداكن.
 - [ ] VoiceOver: كل زرار وخانة ليهم اسم، وإضافة ريل والموافقة عليه ممكنين بالكيبورد بس.
 - [ ] مراجعة مستقلة من غير ملاحظة مهمة مفتوحة، وفحص البيانات الخاصة أخضر.

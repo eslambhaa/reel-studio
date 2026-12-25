@@ -35,7 +35,7 @@ First run: guided setup, alone with videos or with a paid installation session. 
 
 ## Brand Commitments
 
-Independent product, **Reel Studio**, credited to @eslam.ai. **It keeps the publisher dashboard's existing look** (Eslam's decision, 2026-12-24, after seeing three other directions): same shell, cards, colours and IBM Plex Sans Arabic, light and dark. Tokens come from `public/styles.css`. Figma: https://www.figma.com/design/QiILXXwgbnHDDXgwCEq82n, page 2.
+Independent product, **Reel Studio**, credited to @eslam.ai. **Its own look since 2026-12-25** (Eslam's decision, replacing the dashboard look): a floating side rail, calm paper colours, rounded line icons, and themes chosen in settings. IBM Plex Sans Arabic stays. Everything is in [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md); the visual reference is [design/prototype.html](design/prototype.html). The Figma file shows the old look.
 
 ## Evidence on Hand
 
