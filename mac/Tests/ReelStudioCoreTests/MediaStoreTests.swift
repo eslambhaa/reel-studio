@@ -163,6 +163,59 @@
       }
     }
 
+    /// A library with one saved reel, and a copy whose reel was never saved because the app stopped first.
+    private func withLeftover(
+      saving: Bool = true, _ body: (URL, _ saved: URL, _ leftover: URL) async throws -> Void
+    ) async throws {
+      try await withTemporaryDirectory { directory in
+        let library = try Library(directory: directory)
+        func add(_ id: UUID) async throws -> URL {
+          let file = try await video(in: directory)
+          let path = try await library.media.addVideo(file, to: id)
+          let reel = Reel(id: id, title: "ريل", videoPath: path)
+          if id == self.id && saving {
+            _ = try await library.store.save(ReelDraft(reel: reel, platforms: []), at: .now)
+          }
+          return library.media.folder(of: id)
+        }
+        try await body(directory, add(id), add(UUID()))
+      }
+    }
+    private func exists(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
+
+    @Test func aVideoWhoseReelWasNeverSavedGoesToTheTrash() async throws {
+      try await withLeftover { directory, saved, leftover in
+        let notes = directory.appending(path: "media/notes")
+        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        let trash = directory.appending(path: "trash")
+        _ = try Library(directory: directory, exclusive: true) { try FileManager.default.moveItem(at: $0, to: trash) }
+        #expect(!exists(leftover))
+        #expect(exists(trash.appending(path: "video.mp4")))
+        #expect(exists(saved.appending(path: "video.mp4")) && exists(notes))
+      }
+    }
+
+    /// Another copy of the app may be adding a video right now.
+    @Test func aSharedOpenLeavesEveryVideo() async throws {
+      try await withLeftover { directory, _, leftover in
+        _ = try Library(directory: directory, discard: deleteForGood)
+        #expect(exists(leftover))
+      }
+    }
+
+    /// The database was lost or cannot be read: the videos may be all that is left.
+    @Test func withoutKnownReelsNoVideoIsTouched() async throws {
+      try await withLeftover(saving: false) { directory, saved, leftover in
+        _ = try Library(directory: directory, exclusive: true, discard: deleteForGood)
+        #expect(exists(saved) && exists(leftover))
+        try Data("not a database".utf8).write(to: databaseFile(directory))
+        #expect(throws: DatabaseError.self) {
+          try Library(directory: directory, exclusive: true, discard: deleteForGood)
+        }
+        #expect(exists(saved) && exists(leftover))
+      }
+    }
+
     @Test func removingAReelRemovesOnlyItsFolder() async throws {
       try await withMedia { media, outside in
         let other = UUID()

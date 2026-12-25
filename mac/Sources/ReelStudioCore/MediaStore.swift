@@ -11,9 +11,11 @@ public struct MediaStore: Sendable {
   private let directory: URL
   private let discard: @Sendable (URL) throws -> Void
 
-  public init(directory: URL) {
-    self.init(directory: directory) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+  static let toTrash: @Sendable (URL) throws -> Void = {
+    try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
   }
+
+  public init(directory: URL) { self.init(directory: directory, discard: Self.toTrash) }
 
   init(directory: URL, discard: @escaping @Sendable (URL) throws -> Void) {
     (self.directory, self.discard) = (directory, discard)
@@ -128,6 +130,16 @@ public struct MediaStore: Sendable {
       guard UUID(uuidString: folder.lastPathComponent) != nil else { continue }
       for file in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
       where file.lastPathComponent.hasPrefix(".part-") { try? files.removeItem(at: file) }
+    }
+  }
+
+  /// Videos copied in just before the app stopped, so their reel was never saved. They go to the Trash.
+  /// With no reels at all nothing is touched: the database may have been lost, and the videos be all that is left.
+  func discardUnknown(keeping reels: Set<UUID>) {
+    guard !reels.isEmpty else { return }
+    for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
+      guard let id = UUID(uuidString: folder.lastPathComponent), !reels.contains(id) else { continue }
+      try? discard(folder)
     }
   }
 

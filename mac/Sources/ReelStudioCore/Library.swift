@@ -11,10 +11,16 @@ public struct Library: Sendable {
 
   /// `exclusive`: fails while another copy of the app has the folder open.
   public init(directory: URL, exclusive: Bool = false) throws {
+    try self.init(directory: directory, exclusive: exclusive, discard: MediaStore.toTrash)
+  }
+
+  init(directory: URL, exclusive: Bool = false, discard: @escaping @Sendable (URL) throws -> Void) throws {
     lock = exclusive ? try FolderLock(directory: directory) : nil
     store = try ReelStore(directory: directory)
-    media = MediaStore(directory: directory)
+    media = MediaStore(directory: directory, discard: discard)
     media.clearLeftovers()
+    // Only when no other copy of the app can be adding a video right now.
+    if exclusive { media.discardUnknown(keeping: store.idsAtOpen) }
   }
 }
 
