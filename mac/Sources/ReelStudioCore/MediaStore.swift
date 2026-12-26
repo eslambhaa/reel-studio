@@ -11,9 +11,13 @@ public struct MediaStore: Sendable {
   private let directory: URL
   private let discard: @Sendable (URL) throws -> Void
 
-  public init(directory: URL) {
-    self.init(directory: directory) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+  /// In a new reel's folder until the reel itself is saved.
+  static let unsaved = ".unsaved"
+  static let toTrash: @Sendable (URL) throws -> Void = {
+    try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
   }
+
+  public init(directory: URL) { self.init(directory: directory, discard: Self.toTrash) }
 
   init(directory: URL, discard: @escaping @Sendable (URL) throws -> Void) {
     (self.directory, self.discard) = (directory, discard)
@@ -61,6 +65,7 @@ public struct MediaStore: Sendable {
     do {
       try Self.disk {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if isNew { try Data().write(to: mark(folder)) }
         try FileManager.default.copyItem(at: file, to: part)
       }
       let frame = try await Self.firstFrame(of: part)
@@ -128,6 +133,21 @@ public struct MediaStore: Sendable {
       guard UUID(uuidString: folder.lastPathComponent) != nil else { continue }
       for file in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
       where file.lastPathComponent.hasPrefix(".part-") { try? files.removeItem(at: file) }
+    }
+  }
+
+  /// Call once the reel is in the database.
+  public func keep(_ reel: UUID) { try? FileManager.default.removeItem(at: mark(folder(of: reel))) }
+  private func mark(_ folder: URL) -> URL { folder.appending(path: Self.unsaved) }
+
+  /// Videos copied in just before the app stopped, so their reel was never saved. They go to the Trash.
+  /// Only marked ones: any other video missing from the database may be the last thing left of a lost one.
+  func discardUnsaved(knowing reels: Set<UUID>) {
+    for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
+      guard let id = UUID(uuidString: folder.lastPathComponent),
+        FileManager.default.fileExists(atPath: mark(folder).path)
+      else { continue }
+      if reels.contains(id) { keep(id) } else { try? discard(folder) }
     }
   }
 

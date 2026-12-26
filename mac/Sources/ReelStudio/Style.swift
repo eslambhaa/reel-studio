@@ -34,6 +34,41 @@ extension View {
   }
 }
 
+/// Shows where the keyboard is.
+private struct FocusMark: ViewModifier {
+  let isOn: Bool
+  let radius: CGFloat
+
+  func body(content: Content) -> some View {
+    content.overlay {
+      if isOn { RoundedRectangle(cornerRadius: radius).strokeBorder(.token(.fg), lineWidth: 2).padding(-3) }
+    }
+  }
+}
+
+extension View {
+  /// `radius`: the corners of the marked shape. 999 is a capsule.
+  func focusMark(_ isOn: Bool, radius: CGFloat) -> some View { modifier(FocusMark(isOn: isOn, radius: radius + 3)) }
+}
+
+/// A button that is only its label.
+struct BareButton: ButtonStyle {
+  let radius: CGFloat
+  @Environment(\.isFocused) private var isFocused
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1).focusMark(
+      isFocused, radius: radius
+    )
+    .focusEffectDisabled()
+  }
+}
+
+extension ButtonStyle where Self == BareButton {
+  static func bare(_ radius: CGFloat) -> BareButton { BareButton(radius: radius) }
+}
+
 enum Motion {
   /// Moving from one choice to another. Off when the Mac asks for less motion.
   static func selection(reduced: Bool) -> Animation? { reduced ? nil : .smooth(duration: 0.4) }

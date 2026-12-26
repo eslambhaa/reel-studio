@@ -118,7 +118,7 @@ struct SettingsView: View {
       .contentShape(.rect(cornerRadius: 20))
       .matchedGeometryEffect(id: choice, in: selection)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.bare(20))
     .accessibilityLabel("ثيم \(choice.title)")
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
@@ -129,11 +129,11 @@ struct SettingsView: View {
       appearance = choice
     } label: {
       ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }
-        .padding(.horizontal, 18).frame(minHeight: 40)
+        .padding(.horizontal, 18).frame(minHeight: 44)
         .matchedGeometryEffect(id: choice, in: selection)
         .contentShape(.capsule)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.bare(999))
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }

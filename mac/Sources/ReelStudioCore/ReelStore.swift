@@ -3,6 +3,8 @@ import Foundation
 /// Everything the app keeps on this Mac, except keys (see `SecretStore`).
 public actor ReelStore {
   private let database: Database
+  /// Every reel there was when the file was opened.
+  let idsAtOpen: Set<UUID>
 
   public init(directory: URL) throws {
     let files = FileManager.default
@@ -27,6 +29,8 @@ public actor ReelStore {
     }
     database = try Database(file: file)
     try Self.upgrade(database)
+    idsAtOpen = Set(
+      try database.query("SELECT id FROM reels") { $0.text(0).flatMap(UUID.init(uuidString:)) }.compactMap(\.self))
   }
 
   private static func upgrade(_ database: Database) throws {

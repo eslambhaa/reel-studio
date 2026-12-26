@@ -107,6 +107,7 @@ struct PageScroll<Content: View>: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) { content }.padding(.horizontal, gutter)
+        .padding(.vertical, 3)  // room for the keyboard mark
     }
     .padding(.horizontal, -gutter)
   }
@@ -170,6 +171,7 @@ struct Card<Content: View>: View {
 /// One per page, for the step that matters.
 struct PrimaryButton: ButtonStyle {
   @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.isFocused) private var isFocused
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
@@ -178,11 +180,14 @@ struct PrimaryButton: ButtonStyle {
       .background(.token(isEnabled ? .fg : .fill), in: .capsule)
       .contentShape(.capsule)
       .opacity(configuration.isPressed ? 0.7 : 1)
+      .focusMark(isFocused, radius: 999)
+      .focusEffectDisabled()
   }
 }
 
 struct QuietButton: ButtonStyle {
   @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.isFocused) private var isFocused
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
@@ -191,6 +196,8 @@ struct QuietButton: ButtonStyle {
       .background(.token(.fill), in: .capsule)
       .contentShape(.capsule)
       .opacity(configuration.isPressed ? 0.7 : 1)
+      .focusMark(isFocused, radius: 999)
+      .focusEffectDisabled()
   }
 }
 

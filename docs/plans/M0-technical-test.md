@@ -151,6 +151,7 @@ cd ~/phase0-spike/worker && npx cf auth whoami --profile phase0 && npx cf deploy
 - [ ] **Step 3:** `publish-fb <filePath>`: يجيب توكن الصفحة من `IG_TOKEN`، وبعدها `video_reels` بمراحل `start` ثم رفع الملف ثم `finish`. نفس خطوات `publishFacebookDirect` في `src/adapters/meta-direct.mjs`، من غير استيراده.
 - [ ] **Step 4:** شغّل سيرفر على `127.0.0.1:8099` لفولدر `media` بس، وفوقه `cloudflared tunnel --url http://127.0.0.1:8099`. بعد «انشر»، شغّل `publish-ig`. Expected: ريل عام. اقفل الاتنين بعدها.
 - [ ] **Step 5:** بعد «انشر»، شغّل `publish-fb media/test.mp4`. Expected: ريل عام على صفحة التجربة. لو توكن إنستجرام مايكفيش، سجل الصلاحية الناقصة وجرّب توكن منفصل.
+- [ ] **Step 5ب (من M2b):** فيديو من محوّل التطبيق، من خدمة Cloudflare مؤقتة بأجزاء 2 ميجا، لإنستجرام وفيسبوك بعد «انشر». ومعاه: فيديو من غير صوت، فيديو موبايل HDR، وملف 250 ميجا. ده بيحسم القرار 1، وهل Meta تقبل الـ edit list اللي في بداية الصوت.
 - [ ] **Step 6: التجديد الفعلي.** `renew-meta` ينادي `oauth/access_token` بـ `fb_exchange_token`. `renew-ig` ينادي `graph.instagram.com/refresh_access_token` بـ `ig_refresh_token`، لتوكن Instagram Login عمره أكتر من 24 ساعة. اكتب التوكن الجديد في الملف من غير طباعته.
 - [ ] **Step 7:** بعد التجديد: `token` يرجع `is_valid: true`، وكومنت جديد يترد عليه بالتوكن الجديد بعد إعادة التركيب.
 

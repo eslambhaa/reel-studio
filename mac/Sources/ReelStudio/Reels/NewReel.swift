@@ -72,6 +72,7 @@ final class NewReel {
         library.media.undoAdding(id)
         throw error
       }
+      library.media.keep(id)
       library.media.unstage(video)
       return id
     } catch {
