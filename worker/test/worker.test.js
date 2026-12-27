@@ -162,18 +162,17 @@ test("matches the word the way people type it", () => {
 
 test("an empty list of reels stops every reply", async () => {
   await ready();
-  assert.deepEqual(await read("PUT", "/rules", { texts, reels: [] }), { ok: true, reels: 0 });
+  assert.deepEqual(await read("PUT", "/rules", { texts, reels: [] }), { ok: true, reels: 0, bad: [] });
   await event(comment("c1"));
   assert.equal(messages().length, 0);
 });
 
-test("one bad reel is named and nothing is replaced", async () => {
+test("one bad reel is named and the others still work", async () => {
   await ready();
   const bad = [{ link: "http://example.com" }, { link: "javascript:alert(1)" }, { link: "https://u:p@example.com" }, { keyword: " " }, { keyword: "x".repeat(51) }, { mediaIds: ["../x"] }, { since: "yesterday" }, { followersOnly: "yes" }];
   for (const patch of bad) {
     const res = await send("PUT", "/rules", { texts, reels: [reel(), reel({ id: ID2, ...patch })] });
-    assert.equal(res.status, 400, JSON.stringify(patch));
-    assert.equal((await res.json()).reel, ID2);
+    assert.deepEqual(await res.json(), { ok: true, reels: 1, bad: [ID2] }, JSON.stringify(patch));
   }
   for (const patch of [{ openingButton: "x".repeat(21) }, { final: "" }, { publicReplies: ["x".repeat(301)] }, { gate: "x".repeat(641) }]) {
     assert.equal((await send("PUT", "/rules", { texts: { ...texts, ...patch }, reels: [] })).status, 400, JSON.stringify(patch));
@@ -196,9 +195,13 @@ test("the sweep finds what the webhook missed, ten at a time, and carries on nex
   assert.equal(new Set(answered).size, answered.length);
   // c0 came by webhook; "new" waited its three minutes; "old" is past a day.
   assert.deepEqual(answered.sort(), ["new", ...Array.from({ length: 61 }, (_, i) => `c${i + 1}`)].sort());
+  await sweep(env, new Date(+now + 14 * 60_000));  // once from the top, to know that nothing is left
   calls.length = 0;
   await sweep(env, new Date(+now + 20 * 60_000));
   assert.deepEqual(calls.map((c) => c.path), ["100/media"], "nothing changed, nothing read");
+  calls.length = 0;
+  await sweep(env, new Date(+now + 100 * 60_000));
+  assert.equal(calls.length, 3, "once an hour it looks anyway: one deleted and one new leave the same count");
 });
 
 test("between checks it asks Instagram nothing", async () => {
@@ -286,7 +289,10 @@ test("lists the account's posts for choosing an old one", async () => {
 
 test("takes exactly what the apps send", async () => {
   const shared = JSON.parse(readFileSync(new URL("../../shared/cases/replies.json", import.meta.url)));
-  const put = async (texts, reels) => (await send("PUT", "/rules", { texts, reels })).status;
+  const put = async (texts, reels) => {
+    const res = await send("PUT", "/rules", { texts, reels });
+    return res.status === 200 && (await res.json()).bad.length ? 400 : res.status;
+  };
   const { texts, reels } = shared.rules;
   assert.equal(await put(texts, reels), 200);
   for (const [name, longest] of Object.entries(shared.texts)) {
@@ -299,4 +305,131 @@ test("takes exactly what the apps send", async () => {
   const start = "https://example.com/";
   for (const [n, status] of [[shared.longestLink, 200], [shared.longestLink + 1, 400]]) assert.equal(await put(texts, [{ ...reels[0], link: start + "a".repeat(n - start.length) }]), status);
   for (const { link } of shared.links) if (link) assert.equal(await put(texts, [{ ...reels[0], link }]), 200, link);
+});
+
+const many = (n, from = 10, text) => Array.from({ length: n }, (_, i) => written(`k${i}`, from + i / 60, text));
+const M = (n) => String(17900000000000000n + BigInt(n));
+
+test("says whether Instagram's own signals arrive: without them the button does nothing", async () => {
+  ig.answer = (c) => (c.path.endsWith("/subscribed_apps") ? refusal(200) : null);
+  await ready();
+  assert.deepEqual(await read("GET", "/status").then((s) => [s.live, s.lastEvent, s.badSignature]), [false, null, null]);
+  await event(comment("c1"), "another-secret");
+  assert.ok((await read("GET", "/status")).badSignature);
+  await event(comment("c1"));
+  assert.ok((await read("GET", "/status")).lastEvent);
+  ig.answer = () => null;
+  await connect();
+  assert.deepEqual(await read("GET", "/status").then((s) => [s.live, s.lastEvent, s.badSignature]), [true, null, null]);
+});
+
+test("a missing permission uses no comment up, and is named", async () => {
+  await ready();
+  ig.media = [{ id: M(1), comments_count: 3 }];
+  ig.comments[M(1)] = [written("a", 10), written("b", 11), written("c", 12)];
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(10, 403) : null);
+  await sweep(env, now);
+  assert.equal((await read("GET", "/status")).problem, "permission");
+  assert.deepEqual(await results(), []);
+  const tried = messages().length;
+  await sweep(env, new Date(+now + 5 * 60_000));
+  assert.equal(messages().length, tried, "not every five minutes");
+  ig.answer = () => null;
+  await sweep(env, new Date(+now + 70 * 60_000));
+  assert.deepEqual(await results(), ["sent", "sent", "sent"]);
+  assert.equal((await read("GET", "/status")).problem, null);
+});
+
+test("connecting again tries the refused ones at once", async () => {
+  await ready();
+  ig.media = [{ id: M(1), comments_count: 1 }]; ig.comments[M(1)] = [written("a", 10)];
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(200, 403) : null);
+  await sweep(env, now);
+  ig.answer = () => null;
+  await connect();
+  await sweep(env, new Date(+now + 60_000));
+  assert.deepEqual(await results(), ["sent"]);
+});
+
+test("one reel Instagram refuses does not hold the others", async () => {
+  await ready([reel({ mediaIds: [M(1)] }), reel({ id: ID2, mediaIds: [M(2)] })]);
+  ig.media = [{ id: M(1), comments_count: 1 }, { id: M(2), comments_count: 1 }];
+  ig.comments[M(2)] = [written("b", 10)];
+  ig.answer = (c) => (c.path === `${M(1)}/comments` ? refusal(100) : null);
+  await sweep(env, now);
+  assert.deepEqual(messages().map((c) => c.body.recipient.comment_id), ["b"]);
+});
+
+test("busy reels take turns", async () => {
+  const ids = [1, 2, 3, 4, 5, 6, 7].map(M);
+  await ready([reel({ mediaIds: ids })]);
+  ig.media = ids.map((id) => ({ id, comments_count: 1 }));
+  for (const id of ids) ig.comments[id] = [written(`busy${id}`, 1, "حلو")];
+  ig.comments[M(7)] = [written("last", 10)];
+  for (let i = 0; i < 4; i++) {
+    for (const id of ids.slice(0, 6)) ig.comments[id][0].timestamp = new Date(+now + i * 300_000 - 60_000).toISOString();
+    await sweep(env, new Date(+now + i * 300_000));
+  }
+  assert.deepEqual(messages().map((c) => c.body.recipient.comment_id), ["last"]);
+});
+
+test("a reel that is no longer among the newest is still looked at", async () => {
+  await ready([reel({ mediaIds: [M(9)] })]);
+  ig.media = [{ id: M(1), comments_count: 5 }];
+  ig.comments[M(9)] = [written("old-reel", 10)];
+  await sweep(env, now);
+  assert.equal(messages().length, 1);
+});
+
+test("hundreds of comments are all answered", async () => {
+  await ready();
+  ig.media = [{ id: M(1), comments_count: 330 }];
+  ig.comments[M(1)] = many(330);
+  for (let i = 0; i < 60; i++) {
+    calls.length = 0;
+    await sweep(env, new Date(+now + i * 60_000));
+    assert.ok(calls.length <= 45, `${calls.length} calls`);
+  }
+  const { n } = env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE state = 'sent'").get();
+  assert.equal(n, 330);
+});
+
+test("a comment without its writer's number is answered by name, and never our own", async () => {
+  await ready();
+  ig.media = [{ id: M(1), comments_count: 3 }];
+  ig.comments[M(1)] = [{ ...written("named", 10), from: undefined, username: "fan" }, { ...written("ours", 11), from: undefined, username: "creator" }, { ...written("nobody", 12), from: undefined }];
+  await sweep(env, now);
+  assert.deepEqual(messages().map((c) => c.body.recipient.comment_id), ["named"]);
+});
+
+test("a run that died after taking a comment is shown as not sure", async () => {
+  await ready();
+  env.DB.sqlite.prepare("INSERT INTO claims (comment_id, state, at, about) VALUES ('dead', 'sending', ?, ?)")
+    .run(new Date(+now - 20 * 60_000).toISOString(), JSON.stringify({ reel: ID, username: "fan", text: "إضاءة" }));
+  await sweep(env, now);
+  const { rows } = await read("GET", "/log?after=0");
+  assert.deepEqual(rows.map((r) => [r.reel, r.username, r.result]), [[ID, "fan", "failed"]]);
+});
+
+test("disconnecting during a renewal stays disconnected", async () => {
+  await ready();
+  ig.answer = async (c) => {
+    if (!/access_token/.test(c.path)) return null;
+    await send("DELETE", "/connection");
+    return Response.json({ access_token: "NEWTOKEN789" });
+  };
+  await sweep(env, new Date(Date.now() + 8 * 86400_000));
+  assert.equal((await read("GET", "/status")).connected, false);
+});
+
+test("a person can be forgotten, and everyone is after three months", async () => {
+  await ready();
+  await event(comment("c1")); await event(comment("c2", "إضاءة", M(1), { id: "8", username: "other" }));
+  assert.equal((await send("DELETE", "/person?username=fan")).status, 200);
+  assert.deepEqual((await read("GET", "/log?after=0")).rows.map((r) => r.username), ["other"]);
+  assert.ok(!env.DB.dump().includes('"fan"'));
+  await event(comment("c1"));
+  assert.equal(messages().filter((c) => c.body.recipient.comment_id === "c1").length, 1, "still answered once");
+  await sweep(env, new Date(Date.now() + 91 * 86400_000));
+  assert.deepEqual((await read("GET", "/log?after=0")).rows, []);
 });

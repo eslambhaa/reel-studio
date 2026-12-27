@@ -15,16 +15,19 @@ struct AccountsCard: View {
   @State private var failure: String?
 
   private var replies: Replies { model.replies }
+  private var needsConnecting: Bool {
+    [.notConnected, .stopped(.expired), .stopped(.wrongSecret), .stopped(.permission)].contains(replies.state)
+  }
 
   var body: some View {
     Card("الحسابات", .folder) {
       RepliesStatus(model: model)
       if let failure { WarningRow(text: failure, isBad: true) }
       Group {
-        if replies.state == .notInstalled || isInstalling { install } else { installed }
+        if [.notInstalled, .stopped(.keys), .stopped(.notOurs)].contains(replies.state) || isInstalling { install } else { installed }
         if replies.forMeta != nil {
           Rectangle().fill(.token(.border)).frame(height: 1)
-          if replies.state == .notConnected || replies.state == .stopped(.expired) || isConnecting { connect } else { connected }
+          if needsConnecting || isConnecting { connect } else { connected }
         }
       }
       .disabled(isWorking)

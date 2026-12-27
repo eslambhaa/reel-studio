@@ -4,19 +4,28 @@ import SwiftUI
 struct RepliesView: View {
   let model: AppModel
   let store: ReelStore
-  @State private var form: RuleForm?
   @State private var posts: [AccountPost]?
   @State private var failure: String?
-  @State private var texts = ReplyTexts()
+  @State private var isSaving = false
+  @State private var isStuck = false
+  @State private var forgetting: String?
   @State private var removing: ReplyRule?
 
   private var replies: Replies { model.replies }
+  private var form: RuleForm? {
+    get { replies.form }
+    nonmutating set { replies.form = newValue }
+  }
+  private var texts: ReplyTexts {
+    get { replies.typed ?? replies.texts }
+    nonmutating set { replies.typed = newValue == replies.texts ? nil : newValue }
+  }
 
   var body: some View {
     HStack {
       PageHeader(Screen.replies.title, "حد يكتب الكلمة في الكومنتات، والملف يوصله في رسالة.")
       Spacer()
-      if replies.state.isWorking {
+      if replies.state.isConnected {
         Button("رد لريل قديم") { choosePost() }.buttonStyle(PrimaryButton()).disabled(form != nil)
       }
     }
@@ -27,11 +36,30 @@ struct RepliesView: View {
     Card("نص الرسايل", .edit) { textFields }
     Card("آخر الردود", .clock) { log }
       .task {
-        texts = replies.texts
-        model.leave = { await saveTexts() }
+        if form?.isNew == true, posts == nil { loadPosts() }  // the window was closed with it open
+        model.leave = {
+          if await saveTexts() { return true }
+          isStuck = true
+          return false
+        }
         await replies.refresh(in: store)
       }
-      .onChange(of: replies.texts) { old, new in if texts == old { texts = new } }
+      .alert("نصوص الرسايل لسه ما اتحفظتش", isPresented: $isStuck) {
+        Button("كمّل تعديل", role: .cancel) {}
+        Button("سيب التعديل", role: .destructive) { replies.typed = nil }
+      } message: {
+        Text(texts.problems.first?.text ?? "الحفظ مانفعش. جرّب تاني.")
+      }
+      .confirmationDialog(
+        "تمسح بيانات @\(forgetting ?? "")؟", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+        presenting: forgetting
+      ) { username in
+        Button("امسح", role: .destructive) {
+          attempt(words: Failure.setup) { try await replies.forget(username, in: store) }
+        }
+      } message: { _ in
+        Text("اسمه وكومنتاته هيتمسحوا من الخدمة ومن الجهاز. مش هينفع ترجّعهم.")
+      }
       .confirmationDialog(
         "تمسح الرد ده؟", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
         presenting: removing
@@ -56,7 +84,16 @@ struct RepliesView: View {
 
   private func row(_ rule: ReplyRule) -> some View {
     let entry = model.entries.first { $0.id == rule.id }
-    return HStack(spacing: 12) {
+    return VStack(alignment: .leading, spacing: 0) {
+      rowControls(rule, entry)
+      if replies.refused.contains(rule.id) {
+        WarningRow(text: "الخدمة مش قابلة الكلمة أو الرابط، فالرد ده مش شغال. عدّلهم.", isBad: true)
+      }
+    }
+  }
+
+  private func rowControls(_ rule: ReplyRule, _ entry: ReelEntry?) -> some View {
+    HStack(spacing: 12) {
       SwitchRow(
         title: "«\(rule.keyword)»",
         detail: [rule.title, rule.link.host(), rule.followersOnly ? "للمتابعين بس" : "للكل"].compactMap(\.self)
@@ -66,7 +103,7 @@ struct RepliesView: View {
         // Its reply is part of what gets approved.
         Button("افتح الريل") { Task { await model.show(.reel(entry.id)) } }.buttonStyle(QuietButton())
       } else {
-        Button("عدّل") { form = RuleForm(rule) }.buttonStyle(QuietButton()).accessibilityLabel("عدّل رد \(rule.keyword)")
+        Button("عدّل") { form = RuleForm(rule) }.buttonStyle(QuietButton()).disabled(form != nil).accessibilityLabel("عدّل رد \(rule.keyword)")
       }
       if entry == nil {
         Button {
@@ -81,11 +118,16 @@ struct RepliesView: View {
 
   private func choosePost() {
     form = RuleForm()
+    loadPosts()
+  }
+
+  private func loadPosts() {
     posts = nil
+    let id = form?.id
     Task {
       do { posts = try await replies.posts(in: store) } catch {
         failure = Failure.setup(error)
-        form = nil
+        if form?.id == id { form = nil }
       }
     }
   }
@@ -105,12 +147,14 @@ struct RepliesView: View {
         HStack(spacing: 12) {
           Button("احفظ") {
             guard let rule = form.rule else { return }
+            isSaving = true
             attempt {
+              defer { isSaving = false }
               try await replies.save(rule, in: store)
               self.form = nil
             }
           }
-          .buttonStyle(PrimaryButton()).disabled(form.rule == nil)
+          .buttonStyle(PrimaryButton()).disabled(form.rule == nil || isSaving)
           Button("إلغاء") { self.form = nil }.buttonStyle(QuietButton())
         }
       }
@@ -145,15 +189,15 @@ struct RepliesView: View {
         get: { texts.publicReplies.joined(separator: "\n") },
         set: { texts.publicReplies = $0.isEmpty ? [] : $0.components(separatedBy: "\n") }), lines: 3)
     Text("كل سطر رد، وكل مرة بنختار واحد منهم.").font(.plex(13)).foregroundStyle(.token(.muted))
-    pair(.opening, $texts.opening, .openingButton, $texts.openingButton)
-    pair(.gate, $texts.gate, .gateButton, $texts.gateButton)
-    pair(.final, $texts.final, .finalButton, $texts.finalButton)
+    pair(.opening, bound(\.opening), .openingButton, bound(\.openingButton))
+    pair(.gate, bound(\.gate), .gateButton, bound(\.gateButton))
+    pair(.final, bound(\.final), .finalButton, bound(\.finalButton))
     ForEach(texts.problems, id: \.self) { WarningRow(text: $0.text) }
-    if texts != replies.texts {
+    if replies.typed != nil {
       HStack(spacing: 12) {
         Button("احفظ النصوص") { Task { _ = await saveTexts() } }.buttonStyle(QuietButton())
           .disabled(!texts.problems.isEmpty)
-        Button("رجّع القديم") { texts = replies.texts }.buttonStyle(QuietButton())
+        Button("رجّع القديم") { replies.typed = nil }.buttonStyle(QuietButton())
       }
     }
   }
@@ -169,8 +213,12 @@ struct RepliesView: View {
 
   /// false: something is missing, and the page says what.
   private func saveTexts() async -> Bool {
-    guard texts != replies.texts else { return true }
-    return await replies.save(texts, in: store)
+    guard let typed = replies.typed else { return true }
+    return (try? await replies.save(typed, in: store)) != nil
+  }
+
+  private func bound(_ text: WritableKeyPath<ReplyTexts, String>) -> Binding<String> {
+    Binding(get: { texts[keyPath: text] }, set: { texts[keyPath: text] = $0 })
   }
 
   // MARK: Log
@@ -194,15 +242,21 @@ struct RepliesView: View {
           entry.result.badge
         }
         .padding(.vertical, 10)
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .contextMenu {
+          if !entry.username.isEmpty { Button("امسح بيانات @\(entry.username)…", role: .destructive) { forgetting = entry.username } }
+        }
       }
     }
   }
 
-  private func attempt(_ work: @escaping () async throws -> Void) {
+  private func attempt(
+    words: @escaping (any Error) -> String = Failure.text, _ work: @escaping () async throws -> Void
+  ) {
     Task {
       failure = nil
-      do { try await work() } catch { failure = Failure.text(error) }
+      do { try await work() } catch { failure = words(error) }
     }
   }
 }
@@ -228,7 +282,10 @@ struct RepliesStatus: View {
       }
       Spacer(minLength: 0)
       words.badge
-      if let fix = words.fix, model.screen != .settings {
+      if model.replies.hasNewerService {
+        Badge(text: "فيه تحديث للخدمة", icon: .info, ground: .info, ink: .infoInk)
+      }
+      if let fix = words.fix ?? (model.replies.hasNewerService ? .install : nil), model.screen != .settings {
         Button(fix.title) { Task { await model.show(.settings) } }.buttonStyle(QuietButton())
       }
     }

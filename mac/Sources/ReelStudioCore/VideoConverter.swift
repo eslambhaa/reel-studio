@@ -41,9 +41,17 @@ public enum VideoConverter {
     defer { try? FileManager.default.removeItem(at: folder) }
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      func size() throws -> Double {
+        Double(try FileManager.default.attributesOfItem(atPath: part.path)[.size] as? Int ?? .max)
+      }
       try await write(AVURLAsset(url: file), to: part, largest: largest, progress: progress)
-      let bytes = try part.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
-      guard Double(bytes) <= largest else { throw MediaError.failed }
+      let first = try size()
+      if first > largest {
+        // A very busy picture took more than was asked for. Asked for less by as much, and a little more.
+        try FileManager.default.removeItem(at: part)
+        try await write(AVURLAsset(url: file), to: part, largest: largest * largest / first * 0.85, progress: progress)
+        guard try size() <= largest else { throw MediaError.failed }
+      }
       try Task.checkCancellation()
       _ = try FileManager.default.replaceItemAt(output, withItemAt: part)
     } catch {

@@ -8,23 +8,39 @@ final class Replies {
   enum Stop: CaseIterable {
     /// Instagram no longer takes the key.
     case expired
+    /// Meta has not allowed the app to read comments or send messages.
+    case permission
+    /// Instagram's signals arrive, but the app's secret does not fit them.
+    case wrongSecret
     /// The service cannot reach Instagram.
     case instagram
     /// It has not looked for comments for a while.
     case silent
     /// It answers, but with older words than the ones on screen.
     case notUpdated
+    /// It answers with an error of its own.
+    case broken
     /// It was installed again from another Mac, or removed.
     case notOurs
+    /// The Keychain does not give us the service's keys.
+    case keys
   }
   enum State: Equatable {
     case loading, notInstalled, notConnected
     case working(ReplyStatus)
+    /// It looks for comments, but Instagram has never told it anything, so pressing the button would do nothing.
+    case unconfirmed
     case stopped(Stop)
-    /// This Mac cannot ask it now. The replies do not need this Mac.
-    case unknown
+    /// This Mac cannot ask it now. The replies do not need this Mac. `isBehind`: a change here has not reached it.
+    case unknown(isBehind: Bool)
 
-    var isWorking: Bool { if case .working = self { true } else { false } }
+    /// Connected and answering.
+    var isConnected: Bool {
+      switch self {
+      case .working, .unconfirmed: true
+      default: false
+      }
+    }
   }
 
   private(set) var state = State.loading
@@ -32,8 +48,16 @@ final class Replies {
   private(set) var texts = ReplyTexts()
   /// Newest first.
   private(set) var log: [ReplyLogEntry] = []
+  /// Rules the service does not have: it would not take the word or the link.
+  private(set) var refused: Set<UUID> = []
   /// What the user gives Meta: two addresses and a word. nil before installing.
   private(set) var forMeta: (webhook: String, privacy: String, word: String)?
+  /// This app came with a newer service than the one installed.
+  private(set) var hasNewerService = false
+
+  /// Typed and not saved. Here and not in the page, so closing the window loses nothing.
+  var typed: ReplyTexts?
+  var form: RuleForm?
 
   static let logOnScreen = 100
   /// The service looks every five minutes.
@@ -44,6 +68,7 @@ final class Replies {
   @ObservationIgnored private let script: @Sendable () -> Data?
   @ObservationIgnored private let pause: @Sendable () async throws -> Void
   @ObservationIgnored private var last: Task<Void, Never>?
+  @ObservationIgnored private lazy var bundledVersion = script().flatMap(Self.version)
 
   init(
     secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http,
@@ -57,19 +82,29 @@ final class Replies {
     Bundle.main.url(forResource: "worker", withExtension: "js").flatMap { try? Data(contentsOf: $0) }
   }
 
+  nonisolated static func version(of script: Data) -> Int? {
+    String(decoding: script, as: UTF8.self).firstMatch(of: /const VERSION = (\d+);/).flatMap { Int($0.1) }
+  }
+
   // MARK: Keeping up
 
-  /// One at a time, in order, so an older answer never lands on a newer one.
-  func refresh(in store: ReelStore, now: Date = .now) async {
-    try? await read(store)
+  /// What talks to the service goes one at a time, in order, so an older answer never lands on a newer one.
+  private func inTurn<T: Sendable>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
     let previous = last
     let task = Task {
       await previous?.value
-      state = await check(store, now: now) ?? state
+      return try await work()
     }
-    last = task
-    await task.value
+    last = Task { _ = await task.result }
+    return try await task.value
   }
+
+  func refresh(in store: ReelStore, now: Date = .now) async {
+    try? await inTurn { self.state = await self.check(store, now: now) }
+  }
+
+  /// Until everything asked so far is done.
+  func settle() async { await last?.value }
 
   private func read(_ store: ReelStore) async throws {
     rules = try await store.replyRules()
@@ -78,41 +113,64 @@ final class Replies {
   }
 
   private func service(_ store: ReelStore) async throws -> ReplyService? {
-    guard let url = try await store.setting(.serviceAddress, as: URL.self), let keys = try keys() else { return nil }
+    guard let url = try await store.setting(.serviceAddress, as: URL.self) else { return nil }
+    guard let keys = try keys() else { throw SecretError(status: errSecItemNotFound) }
     let address = url.absoluteString
     forMeta = ("\(address)/webhook", "\(address)/privacy", keys.verify)
     return ReplyService(url: url, syncKey: keys.sync, http: http)
   }
 
+  /// nil: none, or nothing that can be used.
   private func keys() throws -> ServiceKeys? {
-    try secrets.get(.replySync).map { try JSONDecoder().decode(ServiceKeys.self, from: Data($0.utf8)) }
+    try secrets.get(.replySync).flatMap { try? JSONDecoder().decode(ServiceKeys.self, from: Data($0.utf8)) }
   }
 
-  /// nil: our own file could not be read, so nothing new is known.
-  private func check(_ store: ReelStore, now: Date) async -> State? {
+  private func check(_ store: ReelStore, now: Date) async -> State {
+    // Without our own words, "none" would be sent and every reply would stop.
+    do { try await read(store) } catch { return state == .loading ? .stopped(.notUpdated) : state }
+    let wanted = RulesPayload(texts: texts, rules: rules)
+    var sent = try? await store.setting(.sentRules, as: SentRules.self)
     do {
       guard let service = try await service(store) else { return .notInstalled }
       let status = try await service.status()
-      let wanted = RulesPayload(texts: texts, rules: rules)
-      let sent = try await store.setting(.sentRules, as: RulesPayload.self)
-      if wanted != sent || status.reels != wanted.reels.count {
-        do { try await service.push(wanted) } catch { return .stopped(.notUpdated) }
-        try await store.set(wanted, for: .sentRules)
+      hasNewerService = status.version < bundledVersion ?? 0
+      if wanted != sent?.rules || status.reels != wanted.reels.count - (sent?.refused.count ?? 0) {
+        do {
+          let new = SentRules(rules: wanted, refused: try await service.push(wanted))
+          try await store.set(new, for: .sentRules)
+          sent = new
+        } catch let error as ServiceError where error != .offline {
+          sent = nil  // said below, after the log
+        }
       }
+      let known = Set(wanted.reels.map(\.id)).subtracting(sent?.refused ?? [])
+      refused = sent == nil ? [] : Set(rules.map(\.id)).subtracting(known)
       try await copyLog(from: service, to: store)
       guard status.isConnected else { return .notConnected }
-      switch status.problem {
-      case .expired: return .stopped(.expired)
-      case .unreachable: return .stopped(.instagram)
-      case nil: break
-      }
-      if let seen = status.lastCheck ?? status.connectedAt, now.timeIntervalSince(seen) > Self.silence {
-        return .stopped(.silent)
-      }
-      return .working(status)
+      return sent == nil ? .stopped(.notUpdated) : Self.state(status, now: now)
     } catch let error as ServiceError {
-      return error == .offline ? .unknown : .stopped(.notOurs)
-    } catch { return nil }
+      switch error {
+      case .offline: return .unknown(isBehind: wanted != sent?.rules)
+      case .broken: return .stopped(.broken)
+      default: return .stopped(.notOurs)
+      }
+    } catch is SecretError {
+      return .stopped(.keys)
+    } catch { return .stopped(.notUpdated) }
+  }
+
+  private static func state(_ status: ReplyStatus, now: Date) -> State {
+    switch status.problem {
+    case .expired: return .stopped(.expired)
+    case .permission: return .stopped(.permission)
+    case .unreachable: return .stopped(.instagram)
+    case nil: break
+    }
+    if let seen = status.lastCheck ?? status.connectedAt, now.timeIntervalSince(seen) > silence {
+      return .stopped(.silent)
+    }
+    if status.lastEvent == nil { return status.badSignature == nil ? .unconfirmed : .stopped(.wrongSecret) }
+    return .working(status)
   }
 
   private func copyLog(from service: ReplyService, to store: ReelStore) async throws {
@@ -126,28 +184,46 @@ final class Replies {
     log = try await store.replyLog(limit: Self.logOnScreen)
   }
 
-  // MARK: What the user changes
+  // MARK: What the user changes. Saved here at once; the service hears about it right after.
+
+  private func changed(_ store: ReelStore) async throws {
+    try await read(store)
+    Task { await refresh(in: store) }
+    await Task.yield()  // so `settle` waits for it
+  }
 
   func turn(_ isOn: Bool, _ rule: ReplyRule, in store: ReelStore) async throws {
     try await store.setReplies(isOn, for: rule.id)
-    await refresh(in: store)
+    try await changed(store)
   }
 
   func save(_ rule: ReplyRule, in store: ReelStore) async throws {
     try await store.save(rule)
-    await refresh(in: store)
+    try await changed(store)
   }
 
   /// An older post only. A reel's word goes from its own page.
   func remove(_ rule: ReplyRule, in store: ReelStore) async throws {
     try await store.deleteOldPost(rule.id)
-    await refresh(in: store)
+    try await changed(store)
   }
 
-  func save(_ texts: ReplyTexts, in store: ReelStore) async -> Bool {
-    guard texts.problems.isEmpty, (try? await store.set(texts, for: .replyTexts)) != nil else { return false }
-    await refresh(in: store)
-    return true
+  func save(_ texts: ReplyTexts, in store: ReelStore) async throws {
+    guard texts.problems.isEmpty else { throw StoreError.changed }
+    try await store.set(texts, for: .replyTexts)
+    typed = nil
+    try await changed(store)
+  }
+
+  /// Everywhere, or not at all: the service first, because it is the one that can refuse.
+  func forget(_ username: String, in store: ReelStore) async throws {
+    try await inTurn {
+      guard let service = try await self.service(store) else { return }
+      try await self.copyLog(from: service, to: store)  // or it would bring the person back
+      try await service.forget(username)
+      try await store.forgetPerson(username)
+      try await self.read(store)
+    }
   }
 
   /// The account's newest posts, for choosing one to answer on.
@@ -167,21 +243,22 @@ final class Replies {
       try secrets.set(String(decoding: JSONEncoder().encode(keys), as: UTF8.self), for: .replySync)
     }
     let url = try await Cloudflare(token: key, http: http, pause: pause).install(script: script, keys: keys)
-    try await store.set(url, for: .serviceAddress)
-    // It may be a new one, which knows nothing and counts from one.
-    try await store.set(RulesPayload?.none, for: .sentRules)
-    try await store.forgetReplyLog()
+    try await inTurn {
+      try await store.set(url, for: .serviceAddress)
+      // It may be a new one, which knows nothing and counts from one.
+      try await store.set(SentRules?.none, for: .sentRules)
+      try await store.forgetReplyLog()
+    }
     await refresh(in: store)
   }
 
   func connect(_ keys: InstagramKeys, in store: ReelStore) async throws {
-    guard let service = try await service(store) else { return }
-    _ = try await service.connect(keys)
+    try await inTurn { _ = try await self.service(store)?.connect(keys) }
     await refresh(in: store)
   }
 
   func disconnect(in store: ReelStore) async throws {
-    try await service(store)?.disconnect()
+    try await inTurn { try await self.service(store)?.disconnect() }
     await refresh(in: store)
   }
 }

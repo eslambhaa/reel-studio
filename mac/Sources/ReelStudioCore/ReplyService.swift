@@ -4,6 +4,8 @@ public enum ReplyProblem: String, Decodable, Sendable {
   /// Instagram no longer takes the key.
   case expired
   case unreachable
+  /// Instagram refuses what the service asks: a permission is missing at Meta.
+  case permission
 }
 
 /// What the service says about itself.
@@ -18,10 +20,14 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   /// The last time a file went out.
   public let lastReply: Date?
   public let problem: ReplyProblem?
+  /// The last time Instagram itself told the service something. Pressing a button reaches it only this way.
+  public let lastEvent: Date?
+  /// Someone called with a wrong signature. With no good one at all, the app's secret was copied wrong.
+  public let badSignature: Date?
   /// How many words it answers.
   public let reels: Int
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -31,6 +37,7 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     version = try values.decode(Int.self, forKey: .version)
     isConnected = try values.decode(Bool.self, forKey: .connected)
     username = try values.decodeIfPresent(String.self, forKey: .username)
+    (lastEvent, badSignature) = (try date(.lastEvent), try date(.badSignature))
     (lastCheck, lastReply, connectedAt) = (try date(.lastCheck), try date(.lastReply), try date(.connectedAt))
     // A newer service can have a problem this app has no name for. It is still a problem.
     problem = try values.decodeIfPresent(String.self, forKey: .problem).map { ReplyProblem(rawValue: $0) ?? .unreachable }
@@ -73,6 +80,8 @@ public struct AccountPost: Identifiable, Equatable, Decodable, Sendable {
 
 public enum ServiceError: Error, Equatable, Sendable {
   case offline
+  /// It answers, but with an error of its own.
+  case broken
   /// It was installed again with other keys.
   case wrongKey
   /// Something else answers at that address.
@@ -93,8 +102,16 @@ public struct ReplyService: Sendable {
 
   public func status() async throws(ServiceError) -> ReplyStatus { try await call("GET", "status") }
 
-  public func push(_ rules: RulesPayload) async throws(ServiceError) {
-    let _: Fine = try await call("PUT", "rules", rules)
+  /// Returns the ones it refused. The others work.
+  public func push(_ rules: RulesPayload) async throws(ServiceError) -> Set<UUID> {
+    struct Taken: Decodable { let bad: [String] }
+    let taken: Taken = try await call("PUT", "rules", rules)
+    return Set(taken.bad.compactMap(UUID.init(uuidString:)))
+  }
+
+  /// Deletes what the service has about a person who asked for it.
+  public func forget(_ username: String) async throws(ServiceError) {
+    let _: Fine = try await call("DELETE", "person", query: [URLQueryItem(name: "username", value: username)])
   }
 
   /// Returns the name of the account.
@@ -151,7 +168,7 @@ public struct ReplyService: Sendable {
       guard let refusal = try? JSONDecoder().decode(Refusal.self, from: data) else { throw .notOurs }
       throw .refused(refusal.error)
     case 403: throw .wrongKey
-    case 500...: throw .offline
+    case 500...: throw .broken
     default: throw .notOurs
     }
   }

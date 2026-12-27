@@ -14,7 +14,10 @@ import Testing
   /// A problem always comes with the way out.
   @Test func everyStateSaysWhatItIsAndWhatToDo() throws {
     let states: [Replies.State] =
-      [.notInstalled, .notConnected, .unknown, .working(try status())] + Replies.Stop.allCases.map { .stopped($0) }
+      [
+        .notInstalled, .notConnected, .unconfirmed, .unknown(isBehind: false), .unknown(isBehind: true),
+        .working(try status()),
+      ] + Replies.Stop.allCases.map { .stopped($0) }
     var seen: Set<String> = []
     for state in states {
       let words = state.words(now: .now)
@@ -43,7 +46,7 @@ import Testing
       .badKey, .missingPermission, .noAccount, .severalAccounts, .offline, .refused, .notReady,
     ]
     let connect: [ServiceError] = [
-      .offline, .wrongKey, .notOurs, .refused("expired"), .refused("refused"), .refused("unreachable"),
+      .offline, .broken, .wrongKey, .notOurs, .refused("expired"), .refused("refused"), .refused("unreachable"),
       .refused("new reason"),
     ]
     let words = (install as [any Error] + connect).map(Failure.setup)

@@ -128,14 +128,14 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
   @Test func sendsTheRulesAndNamesTheRefusedOne() async throws {
     let id = UUID()
     let (service, fake) = service { _, count in
-      count == 1 ? .json(#"{"ok": true, "reels": 0}"#) : .json(#"{"ok": false, "error": "reel", "reel": "\#(id)"}"#, 400)
+      count == 1 ? .json(#"{"ok": true, "reels": 0, "bad": ["\#(id)", ""]}"#) : .json(#"{"ok": false, "error": "texts"}"#, 400)
     }
     let rules = RulesPayload(texts: ReplyTexts(), rules: [])
-    try await service.push(rules)
+    #expect(try await service.push(rules) == [id])
     let sent = try #require(await fake.calls.first)
     #expect(sent.name == "PUT /rules")
     #expect(try JSONDecoder().decode(RulesPayload.self, from: Data(sent.body.utf8)) == rules)
-    await #expect(throws: ServiceError.refused("reel")) { try await service.push(rules) }
+    await #expect(throws: ServiceError.refused("texts")) { try await service.push(rules) }
   }
 
   @Test func readsTheLogAndSkipsWhatItDoesNotKnow() async throws {
@@ -164,7 +164,7 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
 
   @Test func saysWhatWentWrongWithoutTheKeys() async throws {
     for (answer, error): (FakeHTTP.Answer, ServiceError) in [
-      (.offline, .offline), (.json("", 403), .wrongKey), (.json("<html>", 502), .offline),
+      (.offline, .offline), (.json("", 403), .wrongKey), (.json("<html>", 502), .broken),
       (.json(#"{"ok": false, "error": "expired"}"#, 400), .refused("expired")), (.json("[]"), .notOurs),
     ] {
       let (service, _) = service { _, _ in answer }
