@@ -243,7 +243,9 @@ final class Replies {
       // Before anything is installed with them: a service whose keys are lost has to be connected again.
       try secrets.set(String(decoding: JSONEncoder().encode(keys), as: UTF8.self), for: .replySync)
     }
+    let old = try await store.setting(.serviceAddress, as: URL.self)
     let url = try await Cloudflare(token: key, http: http, pause: pause).install(script: script, keys: keys)
+    if let old, old != url { try await retire(old, keys, in: store) }
     try await inTurn {
       try await store.set(url, for: .serviceAddress)
       // It may be a new one, which knows nothing and counts from one.
@@ -251,6 +253,30 @@ final class Replies {
       try await store.forgetReplyLog()
     }
     await refresh(in: store)
+  }
+
+  /// The service moved to another Cloudflare account. The one left behind would go on answering, and publish what the
+  /// user has changed since.
+  private func retire(_ url: URL, _ keys: ServiceKeys, in store: ReelStore) async throws {
+    let service = ReplyService(url: url, syncKey: keys.sync, http: http)
+    var taken: [UUID] = []
+    do {
+      try await store.absorb(try await service.orders().posts, at: .now)
+      for post in try await store.posts() where post.isHandedOver {
+        try await service.cancel(post.id, attempt: post.attempt)
+        taken.append(post.id)
+      }
+      try await service.disconnectFacebook()
+      try await service.disconnect()
+    } catch ServiceError.missing {
+      taken = try await store.posts().filter(\.isHandedOver).map(\.id)  // deleted: nothing goes out from there
+    } catch {
+      try await store.approveAgain(taken, at: .now)
+      throw InstallError.oldServiceStillOn
+    }
+    try await store.approveAgain(taken, at: .now)
+    try await store.forgetUploads()
+    try await store.set(String?.none, for: .serviceStore)
   }
 
   func connect(_ keys: InstagramKeys, in store: ReelStore) async throws {

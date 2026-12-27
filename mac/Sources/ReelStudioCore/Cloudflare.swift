@@ -56,6 +56,8 @@ public enum InstallError: Error, Equatable, Sendable {
   case badKey, missingPermission, noAccount, severalAccounts, offline, refused
   /// Installed, but its address does not answer yet. Trying again is enough.
   case notReady
+  /// The service on the account used before could not be stopped, and two would answer and publish twice.
+  case oldServiceStillOn
 }
 
 /// Puts the service on the customer's Cloudflare account. Every step can run again, so stopping halfway does no harm.

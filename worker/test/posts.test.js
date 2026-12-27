@@ -14,7 +14,7 @@ let env, calls, meta, realFetch;
 beforeEach(async () => {
   env = { DB: new D1(), VIDEOS: new KV(), SYNC_KEY: "k", TOKEN_KEY: "ab".repeat(32), VERIFY_TOKEN: "v", ADDRESS: "https://s" };
   calls = [];
-  meta = { container: "FINISHED", answer: () => null };
+  meta = { container: "FINISHED", phases: { uploading: "complete", processing: "not_started", publishing: "not_started" }, video: "processing", answer: () => null };
   realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input)), path = url.pathname.replace(/^\/v\d+\.\d+\//, "").replace(/^\//, "");
@@ -33,15 +33,20 @@ beforeEach(async () => {
       case "GET 900": return Response.json({ name: "صفحتي", access_token: "PAGETOKEN" });
       case "POST 900/video_reels": return Response.json(call.body.upload_phase === "start" ? { video_id: "888", upload_url: "https://rupload.facebook.com/video-upload/v27.0/888" } : { success: true });
       case "POST video-upload/v27.0/888": case "POST 888": return Response.json({ success: true });
-      case "GET 888": return Response.json({ status: { video_status: "ready", uploading_phase: { status: "complete" }, processing_phase: { status: "complete" }, publishing_phase: { status: "not_started" } } });
+      case "GET 888": return Response.json({ status: { video_status: meta.video, uploading_phase: { status: meta.phases.uploading }, processing_phase: { status: meta.phases.processing }, publishing_phase: { status: meta.phases.publishing } } });
+      case "GET debug_token": return Response.json({ data: { is_valid: true, expires_at: 0 } });
       case "POST 888/thumbnails": return Response.json({ success: true });
       default: return refusal(100);
     }
   };
   assert.equal((await send("PUT", "/connection", { host: "graph.instagram.com", token: "IGTOKEN", appSecret: "s" })).status, 200);
   assert.equal((await send("PUT", "/facebook", { token: "EAUSER", pageId: "900" })).status, 200);
+  await files();
   calls.length = 0;
 });
+async function files() {
+  for (const [id, type] of [[VIDEO, "video/mp4"], [COVER, "image/jpeg"]]) { await env.VIDEOS.put(`${id}:meta`, JSON.stringify({ size: 3, piece: 2, type })); await env.VIDEOS.put(`${id}:0`, new Uint8Array([1, 2])); await env.VIDEOS.put(`${id}:1`, new Uint8Array([3])); }
+}
 afterEach(() => { globalThis.fetch = realFetch; });
 
 const send = (method, path, body, headers = { "x-sync-key": "k" }) =>
@@ -80,8 +85,6 @@ test("publishes on Instagram at its time, once", async () => {
 });
 
 test("publishes on Facebook at its time, once, with its cover", async () => {
-  await env.VIDEOS.put(`${COVER}:meta`, JSON.stringify({ size: 3, piece: 2, type: "image/jpeg" }));
-  await env.VIDEOS.put(`${COVER}:0`, new Uint8Array([1, 2])); await env.VIDEOS.put(`${COVER}:1`, new Uint8Array([3]));
   await deliver({ platform: "facebook" });
   await run(-30, -29, -28);
   assert.deepEqual([(await post()).state, sentLast()], ["ready", 0]);
@@ -89,6 +92,9 @@ test("publishes on Facebook at its time, once, with its cover", async () => {
   assert.equal(upload.headers.file_url, `https://s/v/${VIDEO}.mp4`);
   assert.equal(upload.headers.Authorization, "OAuth PAGETOKEN");
   await run(0, 1);
+  assert.deepEqual([(await post()).state, sentLast()], ["publishing", 1], "accepted is not public");
+  meta.phases.publishing = "complete";
+  await run(2);
   assert.deepEqual([(await post()).state, (await post()).externalId, sentLast()], ["published", "888", 1]);
   assert.equal((await post()).url, "https://www.facebook.com/reel/888");
   assert.equal(calls.filter((c) => c.path === "888/thumbnails").length, 1);
@@ -136,6 +142,8 @@ test("a clear refusal is a failure with its reason", async () => {
   await run(-30, -29);
   meta.answer = (c) => (c.path === "100/media_publish" ? refusal(9007) : null);
   await run(0, 1);
+  assert.equal((await post()).state, "unknown", "Instagram itself is asked before it is called a failure");
+  await run(7);
   assert.deepEqual([(await post()).state, (await post()).error, sentLast()], ["failed", "9007", 1]);
 });
 
@@ -166,12 +174,14 @@ test("a cancelled post never goes out, and a late order does not bring it back",
   assert.equal(await cancel(), 200);
   assert.equal(await cancel(), 200);
   assert.deepEqual(await deliver(), [409, "cancelled"]);
+  assert.equal((await post()).state, "cancelled", "said, so the app can tell");
   await run(0, 1);
   assert.equal(sentLast(), 0);
   // Cancelled before it ever arrived.
   const other = "11111111-0000-4000-8000-000000000002";
   assert.equal(await cancel(20, other), 200);
   assert.deepEqual(await deliver({ attempt: 20 }, other), [409, "cancelled"]);
+  await files();  // the cancel took them
   assert.deepEqual(await deliver({ attempt: 21 }, other), [200, "waiting"]);
 });
 
@@ -209,6 +219,7 @@ test("the word starts working the moment the reel is out", async () => {
 
 test("serves any part of the video", async () => {
   const bytes = Uint8Array.from({ length: 25 }, (_, i) => i), piece = 10;
+  await send("DELETE", `/files/${VIDEO}`);
   for (let n = 0; n < 3; n++) assert.equal((await send("PUT", `/files/${VIDEO}/${n}`, bytes.slice(n * piece, (n + 1) * piece))).status, 200);
   const get = (range, method = "GET", path = `/v/${VIDEO}.mp4`) => send(method, path, undefined, range ? { range } : {});
   assert.equal((await get()).status, 404, "not until it is whole");
@@ -231,11 +242,12 @@ test("serves any part of the video", async () => {
 
 test("the video goes once no post needs it", async () => {
   const other = "11111111-0000-4000-8000-000000000002";
-  await send("PUT", `/files/${VIDEO}/0`, "x"); await send("PUT", `/files/${VIDEO}/meta`, { size: 1, piece: 10, type: "video/mp4" });
   await deliver(); await deliver({ platform: "facebook", due: at(60).toISOString() }, other);
   await run(-30, -29, 0, 1);
   assert.ok(env.VIDEOS.map.has(`${VIDEO}:0`), "Facebook still needs it");
-  await run(30, 31, 32, 60, 61, 90);
+  await run(30, 31, 32, 60, 61);
+  meta.phases.publishing = "complete";
+  await run(62, 90);
   assert.equal((await post(other)).state, "published");
   assert.equal([...env.VIDEOS.map.keys()].filter((k) => k.startsWith(VIDEO)).length, 0);
 });
@@ -266,5 +278,148 @@ test("an unknown one goes again only after the user looked", async () => {
   assert.equal(await cancel(), 409);
   assert.deepEqual(await deliver({ attempt: 11 }), [409, "unknown"]);
   assert.equal((await send("DELETE", `/posts/${POST}?attempt=10&sure=1`)).status, 200);
+  await files();
   assert.deepEqual(await deliver({ attempt: 11 }), [200, "waiting"]);
+});
+
+const facebook = (patch) => deliver({ platform: "facebook", ...patch });
+
+test("Facebook still working on it is not a no", async () => {
+  await facebook();
+  await run(-30, -29);
+  meta.answer = (c) => { if (c.body?.upload_phase === "finish") throw new TypeError("lost"); };
+  await run(0, 1, 7, 30, 200);
+  assert.deepEqual([(await post()).state, sentLast()], ["unknown", 1]);
+  meta.phases.publishing = "completed";
+  await run(201);
+  assert.equal((await post()).state, "published");
+});
+
+test("a reel Facebook could not process is never called published", async () => {
+  await facebook();
+  await run(-30, -29, 0);
+  meta.phases.processing = "error";
+  await run(1);
+  assert.deepEqual([(await post()).state, (await post()).error, sentLast()], ["failed", "video", 1]);
+});
+
+for (const code of [-1, 1, 2, 4]) {
+  test(`refusal ${code} may be a lie, so Instagram is asked`, async () => {
+    await deliver();
+    await run(-30, -29);
+    meta.answer = (c) => (c.path === "100/media_publish" ? refusal(code) : null);
+    await run(0);
+    assert.equal((await post()).state, "unknown");
+    meta.container = "PUBLISHED";
+    await run(1);
+    assert.deepEqual([(await post()).state, sentLast()], ["published", 1]);
+  });
+}
+
+test("the user's own look is checked once more against the platform", async () => {
+  await deliver();
+  await run(-30, -29);
+  meta.answer = (c) => { if (c.path === "100/media_publish") throw new TypeError("lost"); };
+  await run(0);
+  meta.container = "PUBLISHED";
+  assert.equal((await send("DELETE", `/posts/${POST}?attempt=10&sure=1`)).status, 409);
+  assert.equal((await post()).state, "published");
+});
+
+test("a late cancel for an older order leaves the newer one", async () => {
+  await deliver();
+  await deliver({ attempt: 11 });
+  assert.equal(await cancel(10), 409);
+  assert.deepEqual([(await post()).state, (await post()).attempt], ["waiting", 11]);
+  assert.equal(await cancel(11), 200);
+});
+
+test("an order without its files is refused, and can come again with them", async () => {
+  await send("DELETE", `/files/${VIDEO}`);
+  const res = await send("PUT", `/posts/${POST}`, order());
+  assert.deepEqual([res.status, (await res.json()).error], [400, "no file"]);
+  assert.equal(await post(), undefined);
+});
+
+test("busy minutes at Meta do not use up the tries", async () => {
+  await deliver();
+  meta.answer = (c) => (c.name === "POST 100/media" ? refusal(4) : null);
+  await run(-30, -29, -28, -27, -26, -25);
+  assert.equal((await post()).state, "waiting");
+  meta.answer = () => null;
+  await run(-24, -23, 0);
+  assert.equal((await post()).state, "published");
+});
+
+test("a silent Facebook upload is looked at, not started again, and holds nobody up", async () => {
+  const id = (n) => `11111111-0000-4000-8000-0000000000${n}`;
+  for (const n of [21, 22, 23, 24]) await deliver({ platform: "facebook" }, id(n));
+  await deliver({ due: at(5).toISOString() });
+  meta.phases.uploading = "in_progress";
+  meta.answer = (c) => { if (c.host === "rupload.facebook.com") throw new TypeError("slow"); };
+  await run(...Array.from({ length: 40 }, (_, i) => i - 30));
+  assert.equal((await post()).state, "published", "Instagram did not wait for them");
+  const started = calls.filter((c) => c.body?.upload_phase === "start").length;
+  assert.ok(started <= 5 * 3, `${started} uploads started`);
+});
+
+test("another Instagram account does not get what was approved for the first", async () => {
+  await deliver();
+  await send("PUT", "/connection", { host: "graph.instagram.com", token: "IGTOKEN", appSecret: "s" });
+  assert.equal((await post()).state, "waiting", "the same account again changes nothing");
+  meta.answer = (c) => (c.name === "GET me" ? Response.json({ user_id: "200", username: "other" }) : null);
+  await send("PUT", "/connection", { host: "graph.instagram.com", token: "IGTOKEN2", appSecret: "s" });
+  assert.deepEqual([(await post()).state, (await post()).error], ["failed", "other account"]);
+});
+
+test("a page key that ends in hours is refused", async () => {
+  meta.answer = (c) => (c.name === "GET debug_token" ? Response.json({ data: { is_valid: true, expires_at: Math.floor(Date.now() / 1000) + 3600 } }) : null);
+  const res = await send("PUT", "/facebook", { token: "EASHORT", pageId: "900" });
+  assert.deepEqual([res.status, (await res.json()).error], [400, "short"]);
+  meta.answer = (c) => (c.name === "GET debug_token" ? refusal(100) : null);
+  assert.equal((await send("PUT", "/facebook", { token: "EAUSER", pageId: "900" })).status, 200, "not being told is not a no");
+});
+
+test("the status says when Facebook's key has ended", async () => {
+  await facebook();
+  meta.answer = (c) => (c.name === "POST 900/video_reels" ? refusal(190, 401) : null);
+  await run(-30);
+  assert.equal((await (await send("GET", "/status")).json()).facebookExpired, true);
+  meta.answer = () => null;
+  await send("PUT", "/facebook", { token: "EAUSER", pageId: "900" });
+  assert.equal((await (await send("GET", "/status")).json()).facebookExpired, false);
+});
+
+test("unfinished files can be dropped, and a full store says so", async () => {
+  const half = "d".repeat(32);
+  for (let n = 0; n < 3; n++) await send("PUT", `/files/${half}/${n}`, "xx");
+  await send("DELETE", `/files/${half}?pieces=3`);
+  assert.equal([...env.VIDEOS.map.keys()].filter((k) => k.startsWith(half)).length, 0);
+  env.VIDEOS.put = async () => { throw new Error("KV put() limit exceeded for the day."); };
+  assert.equal((await send("PUT", `/files/${half}/0`, "xx")).status, 507);
+});
+
+test("the list says which store it is from", async () => {
+  const which = async () => (await (await send("GET", "/posts")).json()).store;
+  const first = await which();
+  assert.ok(first.length > 20);
+  assert.equal(await which(), first);
+  env.DB = new D1();
+  assert.notEqual(await which(), first);
+});
+
+test("two reels with the same words are told apart after a lost answer", async () => {
+  const other = "11111111-0000-4000-8000-000000000002";
+  await deliver({}, other);
+  await run(-30, -29, 0);
+  await files();
+  await deliver({ due: at(3).toISOString() });
+  await run(1, 2);
+  meta.answer = (c) => { if (c.path === "100/media_publish") throw new TypeError("lost"); };
+  await run(3);
+  meta.container = "PUBLISHED";
+  const line = (id, m) => ({ id, caption: "كابشن", timestamp: at(m).toISOString(), permalink: `https://www.instagram.com/reel/${id}/` });
+  meta.answer = (c) => (c.name === "GET 100/media" ? Response.json({ data: [line("777", 2.5), line("779", 2.4)] }) : null);
+  await run(4);
+  assert.equal((await post()).externalId, "779");
 });

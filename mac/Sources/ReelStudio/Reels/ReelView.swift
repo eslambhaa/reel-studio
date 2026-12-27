@@ -23,7 +23,7 @@ struct ReelView: View {
     StepPage {
       header
       if let failure = editor.failure { WarningRow(text: failure, isBad: true) }
-      if editor.entry.status == .missed {
+      if editor.entry.status == .missed && !editor.isLocked {
         WarningRow(text: "الميعاد عدّى بأكتر من ساعتين والريل مانزلش. اختار ميعاد جديد ووافق، أو انشره دلوقتي.", isBad: true)
       }
       if editor.canUnlock && problems.contains(.noVideo) {
@@ -98,7 +98,7 @@ struct ReelView: View {
           TimePicker(date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime)
         }
         Button("انشر دلوقتي") { isPublishing = true }.buttonStyle(QuietButton())
-          .disabled(!editor.canPublishNow(at: model.now))
+          .disabled(!editor.canPublishNow(at: model.now) || !editor.draft.platforms.contains(where: \.isPublishedByService))
         Button("وافق وجدول") { act { await editor.approve(at: .now) } }
           .buttonStyle(PrimaryButton())
           .disabled(!editor.canApprove(at: model.now))
@@ -115,7 +115,7 @@ struct ReelView: View {
     .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
     .confirmationDialog("تنشر «\(editor.entry.reel.title)» دلوقتي؟", isPresented: $isPublishing) {
-      Button("انشر على \(platforms)") { act { await editor.approve(at: .now, immediately: true) } }
+      Button("انشر على \(editor.draft.platforms.filter(\.isPublishedByService).names)") { act { await editor.approve(at: .now, immediately: true) } }
       Button("إلغاء", role: .cancel) {}
     } message: {
       Text("هينزل للناس خلال كام دقيقة، ومش هينفع يترجع من هنا.")
@@ -175,7 +175,7 @@ struct ReelView: View {
     guard let time = editor.draft.scheduledAt else { return "لسه ما اخترتش الميعاد." }
     let text = ArabicDate.text(time, now: model.now)
     if editor.canUnlock { return "متوافق عليه لميعاد \(text). لو عدّلت هتحتاج توافق تاني." }
-    if editor.isLocked { return "الميعاد كان \(text)." }
+    if editor.isLocked { return editor.entry.posts.contains { $0.status == .scheduled } ? "نزل على منصة، والباقي ميعاده \(text)." : "الميعاد كان \(text)." }
     return "الميعاد: \(text)\(platforms.isEmpty ? "" : "، على \(platforms)")."
   }
 

@@ -20,6 +20,7 @@ extension Post {
     case "expired": "\(name): الربط انتهى. اربط الحساب تاني من الإعدادات، وبعدها حاول تاني."
     case "not connected": "\(name): الحساب مش مربوط. اربطه من الإعدادات، وبعدها حاول تاني."
     case "video": "\(name): رفض الفيديو بعد 3 محاولات. جرّب تاني، ولو اتكرر جرّب فيديو تاني."
+    case "other account": "\(name): ربطت حساب تاني بعد الموافقة، فوقفناه. لو عايزه على الحساب الجديد، حاول تاني."
     case "not published": "\(name): الرد ضاع، واتأكدنا إنه مانزلش. تقدر تحاول تاني."
     case let code?: "\(name): رفض النشر (رقم \(code)). راجع صلاحيات التطبيق عند Meta وحاول تاني."
     case nil: "\(name): مانزلش. حاول تاني."
@@ -34,6 +35,16 @@ extension Collection<Post> {
     let same = filter { $0.status == leading }
     return (same.first { $0.delivery.deliveredAt == nil } ?? same.first)?.badge ?? leading.badge
   }
+}
+
+extension Platform {
+  /// What a reel can go to in this version. YouTube joins when it can publish.
+  static let offered: [Platform] = [.instagram, .facebook, .tiktok]
+}
+
+extension Post {
+  /// The platform needs a few minutes before a look at it means anything.
+  func canBeSettled(at now: Date) -> Bool { now.timeIntervalSince(scheduledAt ?? now) > 15 * 60 }
 }
 
 extension Publisher.Step {
@@ -52,6 +63,7 @@ extension Publisher.Problem {
     case .notConnected(let platform): "\(platform.title) مش مربوط، فالريل مش هينزل عليه لحد ما تربطه."
     case .offline: "مستني النت عشان يتسلّم. سيب التطبيق مفتوح لحد ما يخلص."
     case .service: "الخدمة مش راضية تستلم الريل. بنحاول تاني كل دقيقة، ولو طوّلت شغّلها تاني من الإعدادات."
+    case .full: "المساحة المجانية لخدمتك مليانة بالريلز المستنية. هنكمّل لوحدنا أول ما ريل ينزل ويفضّي مكان."
     case .noSpace: "مفيش مساحة كفاية على الجهاز لتجهيز الفيديو. فضّي مساحة وهنكمّل لوحدنا."
     case .video: "مش قادرين نجهّز الفيديو ده للنشر. دوس «عدّل»، وجرّب فيديو تاني."
     case .tooEarly: "الميعاد بعد أكتر من شهر. هنسلّمه قبلها بـ 30 يوم، فلازم تفتح التطبيق وقتها."

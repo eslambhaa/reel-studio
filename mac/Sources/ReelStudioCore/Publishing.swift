@@ -17,6 +17,8 @@ public struct RemotePost: Decodable, Equatable, Sendable {
 
   public static func taken(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .waiting) }
   public static func missed(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .missed) }
+  /// Nobody can say any more whether it went out.
+  public static func lost(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .unknown) }
 }
 
 /// What the service needs to publish one post.
@@ -60,6 +62,8 @@ public struct Upload: Codable, Equatable, Sendable {
   /// Pieces that arrived.
   public var done = 0
   public var isWhole = false
+  /// How often the service said that it does not have them.
+  public var misses = 0
 
   public init(of reel: Reel, until: Date) {
     func name() -> String {
@@ -95,6 +99,11 @@ extension Post {
   /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.
   mutating func absorb(_ remote: RemotePost, at now: Date) -> Bool {
     guard delivery.sentAt != nil, remote.attempt == attempt else { return false }
+    if status == .scheduled && remote.state == .cancelled {
+      // It was taken back, and the answer to that was lost: here it is still approved. It needs a new order.
+      renewApproval(at: now)
+      return true
+    }
     // It started in time, even when this Mac hears about it days later.
     let then = min(now, scheduledAt ?? now)
     var post = self
@@ -132,11 +141,19 @@ extension Post {
 
 extension ReelStore {
   /// Before the order leaves this Mac: from here on the service may have it, whatever answer comes back.
-  public func markSent(_ id: UUID, at now: Date) throws {
-    try change(id) { post in
-      guard post.status == .scheduled else { throw StoreError.changed }
+  public func markSent(_ sent: Post, at now: Date) throws {
+    try change(sent.id) { post in
+      guard post.status == .scheduled, post.attempt == sent.attempt else { throw StoreError.changed }
       if post.delivery.sentAt == nil { post.delivery.sentAt = now.wholeMilliseconds }
     }
+  }
+
+  /// `store`: which database the answer came from. With another one than before, a post that is not listed may have gone
+  /// out all the same.
+  public func isSameStore(_ store: String) throws -> Bool {
+    let known = try setting(.serviceStore, as: String.self)
+    if known != store { try set(store, for: .serviceStore) }
+    return known == nil || known == store
   }
 
   /// true: something changed.
@@ -185,6 +202,18 @@ extension ReelStore {
       try post.apply(.approve, at: now)
     }
   }
+
+  /// The reel no longer goes to this platform. Only for one that is not out, and not at the service.
+  public func dropPost(_ id: UUID) throws {
+    try database.transaction {
+      guard let post = try storedPost(id), !post.isLockedForGood else { throw StoreError.notEditable }
+      guard !post.isHandedOver else { throw StoreError.handedOver }
+      try database.run("DELETE FROM posts WHERE id = ?", [.text(id.uuidString)])
+    }
+  }
+
+  /// Files that went to a service that is no longer used.
+  public func forgetUploads() throws { try database.execute("DELETE FROM uploads") }
 
   public func postedByHand(_ id: UUID, at now: Date) throws {
     try change(id) { post in

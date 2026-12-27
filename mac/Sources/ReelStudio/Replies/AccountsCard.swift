@@ -10,6 +10,7 @@ struct AccountsCard: View {
   @State private var keys = InstagramKeys()
   @State private var isWorking = false
   @State private var isAddingPage = false
+  @State private var isDroppingPage = false
   @State private var pageKey = ""
   @State private var pageID = ""
   @State private var isInstalling = false
@@ -46,7 +47,12 @@ struct AccountsCard: View {
     .confirmationDialog("تفصل إنستجرام؟", isPresented: $isDisconnecting) {
       Button("افصل", role: .destructive) { attempt { try await replies.disconnect(in: store) } }
     } message: {
-      Text("الردود هتقف لحد ما تربطه تاني. الكلمات والسجل مش هيتمسحوا.")
+      Text("الردود هتقف، والريلز المجدولة على إنستجرام مش هتنزل، لحد ما تربطه تاني. الكلمات والسجل مش هيتمسحوا.")
+    }
+    .confirmationDialog("تفصل صفحة فيسبوك؟", isPresented: $isDroppingPage) {
+      Button("افصل", role: .destructive) { attempt { try await model.publisher.disconnectFacebook(in: store) } }
+    } message: {
+      Text("الريلز المجدولة على فيسبوك مش هتنزل لحد ما تربطها تاني.")
     }
   }
 
@@ -111,12 +117,21 @@ struct AccountsCard: View {
 
   // MARK: Facebook
 
+  private static func detail(_ page: Publisher.Page?) -> String {
+    switch page {
+    case nil: "بنشوف حالتها."
+    case Publisher.Page.none?: "مش مربوطة. إنستجرام مش محتاجها."
+    case .on?: "مربوطة، والريلز بتنزل عليها."
+    case .expired?: "الربط انتهى، فالريلز مش هتنزل عليها. اربطها تاني."
+    }
+  }
+
   @ViewBuilder private var facebook: some View {
-    let isOn = model.publisher.connected.contains(.facebook)
-    row("صفحة فيسبوك", isOn ? "مربوطة، والريلز بتنزل عليها" : "مش مربوطة. إنستجرام مش محتاجها.") {
-      if isOn {
-        Button("افصلها") { attempt { try await model.publisher.disconnectFacebook(in: store) } }.buttonStyle(QuietButton())
-      } else if !isAddingPage {
+    let page = model.publisher.facebook
+    let isOn = page == .on
+    row("صفحة فيسبوك", Self.detail(page)) {
+      if isOn || page == .expired { Button("افصلها") { isDroppingPage = true }.buttonStyle(QuietButton()) }
+      if !isOn && page != nil && !isAddingPage {
         Button("اربطها") { isAddingPage = true }.buttonStyle(QuietButton())
       }
     }

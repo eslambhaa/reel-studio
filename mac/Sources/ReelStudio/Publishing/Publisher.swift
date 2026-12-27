@@ -13,10 +13,12 @@ final class Publisher {
   /// Why a reel is not handed over yet.
   enum Problem: Hashable, CaseIterable {
     static let allCases: [Problem] =
-      [.noService, .offline, .service, .noSpace, .video, .tooEarly] + Platform.allCases.filter(\.isPublishedByService).map { .notConnected($0) }
+      [.noService, .offline, .service, .full, .noSpace, .video, .tooEarly] + Platform.allCases.filter(\.isPublishedByService).map { .notConnected($0) }
     case noService, offline
     /// The service answers with an error.
     case service
+    /// No free space left at the service.
+    case full
     case noSpace, video
     /// The service keeps files for about a month.
     case tooEarly
@@ -28,6 +30,9 @@ final class Publisher {
   private(set) var problems: [UUID: Problem] = [:]
   /// Where the service can publish now.
   private(set) var connected: Set<Platform> = []
+  /// The Facebook page, once the service has been asked. nil: not asked yet.
+  private(set) var facebook: Page?
+  enum Page: Equatable { case none, on, expired }
 
   typealias Convert = @Sendable (URL, URL, @escaping @Sendable (Double) -> Void) async throws -> Void
 
@@ -35,6 +40,10 @@ final class Publisher {
   @ObservationIgnored private let replies: Replies
   @ObservationIgnored private let convert: Convert
   @ObservationIgnored private var work: Task<Void, Never>?
+  /// The reel being handed over now.
+  @ObservationIgnored private var current: UUID?
+  /// Being taken back: nothing of these is sent.
+  @ObservationIgnored private var recalling: Set<UUID> = []
 
   init(replies: Replies, convert: @escaping Convert = { try await VideoConverter.convert($0, to: $1, progress: $2) }) {
     (self.replies, self.convert) = (replies, convert)
@@ -62,15 +71,17 @@ final class Publisher {
       guard let service = try await replies.service(store) else {
         return mark(waiting, .noService)
       }
-      let orders = try await service.orders()
+      let (name, orders) = try await service.orders()
+      let isSame = try await store.isSameStore(name)
       try await store.absorb(orders, at: now)
       let status = try await service.status()
       connected = Set([status.isConnected ? .instagram : nil, status.facebook == nil ? nil : .facebook].compactMap(\.self))
+      facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
       let listed = Set(orders.map(\.id))
       for entry in waiting {
         // As it is after what was just heard.
         guard let entry = try await stored(entry.id, in: store) else { continue }
-        try await handOver(entry, listed: listed, to: service, library, now: now)
+        try await handOver(entry, listed: listed, isSame: isSame, to: service, library, now: now)
         if Task.isCancelled { return }
       }
     } catch { mark(waiting, Self.problem(error)) }
@@ -81,15 +92,21 @@ final class Publisher {
   }
 
   private func handOver(
-    _ entry: ReelEntry, listed: Set<UUID>, to service: ReplyService, _ library: Library, now: Date
+    _ entry: ReelEntry, listed: Set<UUID>, isSame: Bool, to service: ReplyService, _ library: Library, now: Date
   ) async throws {
     let store = library.store
+    guard !recalling.contains(entry.id) else { return }
+    current = entry.id
+    defer { current = nil }
     problems[entry.id] = nil
     var left: [Post] = []
     for post in entry.posts where post.status == .scheduled && post.platform.isPublishedByService {
       if listed.contains(post.id) && post.delivery.deliveredAt != nil { continue }
-      if post.isTooLate(at: now) {
-        // The service answered, and does not have it. So it never went out, and it is too late for it to.
+      if post.isHandedOver, !listed.contains(post.id), !isSame, post.scheduledAt.map({ $0 <= now }) ?? true {
+        // The service lost what it knew, and by then this may have gone out.
+        try await store.absorb([.lost(post)], at: now)
+      } else if post.isTooLate(at: now) {
+        // The service answers from the same store, and never had it. So it never went out, and it is too late for it to.
         if post.isHandedOver { try await store.absorb([.missed(post)], at: now) }
       } else {
         left.append(post)
@@ -116,15 +133,28 @@ final class Publisher {
       for post in left {
         try Task.checkCancellation()
         guard let order = post.order(for: entry.reel, upload) else { continue }
-        try await store.markSent(post.id, at: now)
+        guard !recalling.contains(entry.id) else { return }
+        try await store.markSent(post, at: now)
         try await service.deliver(post.id, order)
         try await store.absorb([.taken(post)], at: .now)
       }
+    } catch ServiceError.refused("no file") {
+      try await sendAgain(entry.reel, in: store)
+    } catch ServiceError.full {
+      problems[entry.id] = .full
     } catch let error as ServiceError where error != .conflict {
       throw error  // the others would meet the same
     } catch {
       if !Task.isCancelled { problems[entry.id] = Self.problem(error) }
     }
+  }
+
+  /// Another platform was finished with the files, or the service is new. It can also take a minute until what was just
+  /// sent is seen everywhere, so not at the first word.
+  private func sendAgain(_ reel: Reel, in store: ReelStore) async throws {
+    guard var upload = try await store.upload(of: reel.id) else { return }
+    upload.misses += 1
+    try await store.save(upload.misses < 3 ? upload : nil, of: reel.id)
   }
 
   /// Goes on from the last piece that arrived.
@@ -200,8 +230,12 @@ final class Publisher {
   /// here either.
   func recall(_ entry: ReelEntry, in library: Library) async throws {
     let store = library.store
-    work?.cancel()
-    await work?.value
+    recalling.insert(entry.id)
+    defer { recalling.remove(entry.id) }
+    if current == entry.id {
+      work?.cancel()
+      await work?.value
+    }
     guard let entry = try await stored(entry.id, in: store) else { return }
     let sent = entry.posts.filter(\.isHandedOver)
     if !sent.isEmpty {
@@ -216,26 +250,58 @@ final class Publisher {
         // One is already on its way. The others stay approved, so they need a new order to go out.
         try await store.approveAgain(recalled, at: .now)
         if error == .conflict {
-          if let orders = try? await service.orders() { try await store.absorb(orders, at: .now) }
+          if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
           throw StoreError.notEditable
         }
         throw error
       }
       try await store.markRecalled(recalled)
-      if let upload = try await store.upload(of: entry.id) {
-        for file in [upload.video, upload.cover].compactMap(\.self) { try? await service.drop(file) }
-      }
     }
-    try await store.save(Upload?.none, of: entry.id)
+    try await dropFiles(of: entry.id, in: store)
     try? FileManager.default.removeItem(at: library.media.outgoing(entry.id))
     problems[entry.id] = nil
+  }
+
+  /// Also what was only partly sent: it would hold the free space for a month.
+  private func dropFiles(of reel: UUID, in store: ReelStore) async throws {
+    guard let upload = try await store.upload(of: reel) else { return }
+    if let service = try? await replies.service(store) {
+      try? await service.drop(upload.video, pieces: upload.pieces)
+      if let cover = upload.cover { try? await service.drop(cover, pieces: 8) }
+    }
+    try await store.save(Upload?.none, of: reel)
+  }
+
+  /// One platform of a reel that is already out on another. The rest stay as they are.
+  func stop(_ post: Post, in library: Library) async throws {
+    let store = library.store
+    recalling.insert(post.reelID)
+    defer { recalling.remove(post.reelID) }
+    if current == post.reelID {
+      work?.cancel()
+      await work?.value
+    }
+    guard let post = try await store.posts().first(where: { $0.id == post.id }) else { return }
+    if post.isHandedOver {
+      guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
+      do { try await service.cancel(post.id, attempt: post.attempt) } catch ServiceError.conflict {
+        if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
+        throw StoreError.notEditable
+      }
+      try await store.markRecalled([post.id])
+    }
+    try await store.dropPost(post.id)
   }
 
   /// The user looked at the platform, because nobody knew whether the post is there.
   func settle(_ post: Post, wasPublished: Bool, in library: Library) async throws {
     if !wasPublished {
       guard let service = try await replies.service(library.store) else { throw ServiceError.notOurs }
-      try await service.cancel(post.id, attempt: post.attempt, sure: true)
+      do { try await service.cancel(post.id, attempt: post.attempt, sure: true) } catch ServiceError.conflict {
+        // The platform says it is there after all.
+        try await library.store.absorb(try await service.orders().posts, at: .now)
+        throw StoreError.changed
+      }
     }
     try await library.store.apply(wasPublished ? .confirmPublished : .confirmNotPublished, to: post.id, at: .now)
   }
@@ -244,12 +310,14 @@ final class Publisher {
     guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
     _ = try await service.connectFacebook(token: token, page: page)
     connected.insert(.facebook)
+    facebook = .on
     await replies.refresh(in: store)
   }
 
   func disconnectFacebook(in store: ReelStore) async throws {
     try await replies.service(store)?.disconnectFacebook()
     connected.remove(.facebook)
+    facebook = Page.none
     await replies.refresh(in: store)
   }
 }
