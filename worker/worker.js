@@ -26,7 +26,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS claims (comment_id TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL, about TEXT)",
   "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT)",
+  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT, images TEXT)",
   "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, platform TEXT NOT NULL, caption TEXT NOT NULL, permalink TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS numbers (day TEXT NOT NULL, media TEXT NOT NULL, views INTEGER, reach INTEGER, saves INTEGER, shares INTEGER, likes INTEGER, comments INTEGER, PRIMARY KEY (day, media))",
   "CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, followers INTEGER)",
@@ -389,6 +389,13 @@ const platforms = {
   instagram: {
     knows: true,
     async prepare(env, account, post) {
+      if (post.images) {
+        // All of them or none: one that is refused stops the whole post.
+        const children = await Promise.all(JSON.parse(post.images).map((id) =>
+          graph(account, "POST", `${account.userId}/media`, { body: { image_url: fileUrl(env, id, "jpg"), is_carousel_item: true } })));
+        if (!children.every((c) => c.id)) throw new GraphError(200);
+        return { id: (await graph(account, "POST", `${account.userId}/media`, { body: { media_type: "CAROUSEL", children: children.map((c) => c.id).join(), caption: post.caption } })).id };
+      }
       const made = await graph(account, "POST", `${account.userId}/media`, { body: {
         media_type: "REELS", video_url: fileUrl(env, post.video, "mp4"), ...(post.cover ? { cover_url: fileUrl(env, post.cover, "jpg") } : {}),
         caption: post.caption, share_to_feed: true,
@@ -576,6 +583,7 @@ async function answerOn(env, reel, mediaId) {
 
 /// Once no other post needs them. A failed one may be sent again, so its files stay until they run out by themselves.
 async function dropFiles(env, post) {
+  if (post.images) { await Promise.all(JSON.parse(post.images).map((id) => dropFile(env, id))); return; }  // only on one platform
   if (!post.video) return;
   const needed = await (await database(env)).prepare("SELECT 1 FROM posts WHERE video = ? AND state NOT IN ('published', 'cancelled') LIMIT 1").bind(post.video).first();
   if (!needed) await Promise.all([post.video, post.cover].map((id) => id && dropFile(env, id)));
@@ -745,7 +753,8 @@ const refuse = (error) => json({ ok: false, error }, 400);
 const FILE = /^[0-9a-f]{32}$/;
 const goodPost = (p) => !!p && UUID.test(p.reel) && Object.hasOwn(platforms, p.platform) && Number.isSafeInteger(p.attempt) && p.attempt > 0
   && (p.account == null || /^\d{1,40}$/.test(p.account)) && !Number.isNaN(Date.parse(p.due)) && typeof p.caption === "string" && p.caption.length <= 2200
-  && FILE.test(p.video) && (p.cover === null || FILE.test(p.cover));
+  && (p.images == null ? FILE.test(p.video) && (p.cover === null || FILE.test(p.cover))
+    : p.platform === "instagram" && p.video == null && p.cover == null && Array.isArray(p.images) && p.images.length >= 2 && p.images.length <= 10 && p.images.every((f) => FILE.test(f)));
 
 /// Addresses with a name in them.
 const named = [
@@ -772,16 +781,16 @@ const named = [
     const before = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
     if (!before || (p.attempt > before.attempt && !["publishing", "confirming", "published", "unknown"].includes(before.state))) {
       // Another platform may have finished with them, or this may be a new service.
-      const files = await Promise.all([p.video, p.cover].map((f) => !f || env.VIDEOS.get(`${f}:meta`, "json")));
+      const files = await Promise.all([p.video, p.cover, ...(p.images || [])].map((f) => !f || env.VIDEOS.get(`${f}:meta`, "json")));
       if (!files.every(Boolean)) return refuse("no file");
     }
     // A newer order takes the place of an older one, but never of one that has started.
     await db.prepare(
-      `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover, account) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?)
+      `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover, account, images) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET reel = excluded.reel, platform = excluded.platform, attempt = excluded.attempt, due = excluded.due, state = 'waiting',
-         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0, account = excluded.account
+         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0, account = excluded.account, images = excluded.images
        WHERE excluded.attempt > posts.attempt AND posts.state NOT IN ('publishing', 'confirming', 'published', 'unknown')`,
-    ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video, p.cover, account).run();
+    ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video ?? null, p.cover ?? null, account, p.images ? JSON.stringify(p.images) : null).run();
     const now = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
     const taken = now.attempt === p.attempt && now.state !== "cancelled";
     return json({ ok: taken, state: now.state, attempt: now.attempt }, taken ? 200 : 409);
@@ -806,7 +815,7 @@ const named = [
        ON CONFLICT (id) DO UPDATE SET state = 'cancelled', attempt = excluded.attempt, touched = excluded.touched
        WHERE excluded.attempt >= posts.attempt AND (posts.state IN ('waiting', 'preparing', 'ready', 'failed', 'missed', 'cancelled') OR (posts.state = 'unknown' AND ?))`,
     ).bind(id, attempt, new Date().toISOString(), sure ? 1 : 0).run();
-    const now = await db.prepare("SELECT state, attempt, video, cover FROM posts WHERE id = ?").bind(id).first();
+    const now = await db.prepare("SELECT state, attempt, video, cover, images FROM posts WHERE id = ?").bind(id).first();
     if (now.state !== "cancelled") return json({ ok: false, state: now.state, attempt: now.attempt }, 409);
     await dropFiles(env, now);
     return json({ ok: true });

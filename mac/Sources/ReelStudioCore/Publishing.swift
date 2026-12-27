@@ -34,12 +34,14 @@ public struct PostOrder: Encodable, Equatable, Sendable {
   public let attempt: Int
   public let due: String
   public let caption: String
-  public let video: String
+  /// nil with `images`.
+  public let video: String?
   public let cover: String?
+  public let images: [String]?
   /// The service refuses it when another account is connected there.
   public let account: String?
 
-  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, account }
+  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, images, account }
 
   public func encode(to encoder: any Encoder) throws {
     var values = encoder.container(keyedBy: Key.self)
@@ -50,6 +52,7 @@ public struct PostOrder: Encodable, Equatable, Sendable {
     try values.encode(caption, forKey: .caption)
     try values.encode(video, forKey: .video)
     try values.encode(cover, forKey: .cover)  // null, not missing: the service wants to be told
+    try values.encode(images, forKey: .images)
     try values.encode(account, forKey: .account)
   }
 }
@@ -61,6 +64,8 @@ public struct Upload: Codable, Equatable, Sendable {
   /// The names of the files at the service. Long and random: whoever has one can watch the video.
   public let video: String
   public let cover: String?
+  /// The same for pictures, when it is a carousel.
+  public let images, imagePaths: [String]
   /// What they were made from.
   public let videoPath: String
   public let coverPath: String?
@@ -80,12 +85,13 @@ public struct Upload: Codable, Equatable, Sendable {
       return (0..<2).map { _ in String(format: "%016llx", random.next() as UInt64) }.joined()
     }
     (video, cover) = (name(), reel.coverPath.map { _ in name() })
+    (images, imagePaths) = (reel.slides.map { _ in name() }, reel.slides)
     (videoPath, coverPath, self.until) = (reel.videoPath, reel.coverPath, until.wholeMilliseconds)
   }
 
   /// Can it still be used for this reel, for a post at this time?
   public func fits(_ reel: Reel, due: Date) -> Bool {
-    videoPath == reel.videoPath && coverPath == reel.coverPath && until > due.addingTimeInterval(Post.latestStart)
+    videoPath == reel.videoPath && coverPath == reel.coverPath && imagePaths == reel.slides && until > due.addingTimeInterval(Post.latestStart)
   }
 
   public var pieces: Int { (size + Self.piece - 1) / Self.piece }
@@ -104,7 +110,8 @@ extension Post {
     guard let scheduledAt, status == .scheduled else { return nil }
     return PostOrder(
       reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption(for: platform),
-      video: upload.video, cover: upload.cover, account: account)
+      video: upload.images.isEmpty ? upload.video : nil, cover: upload.cover, images: upload.images.isEmpty ? nil : upload.images,
+      account: account)
   }
 
   /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.

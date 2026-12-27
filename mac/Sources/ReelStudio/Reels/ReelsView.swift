@@ -26,6 +26,7 @@ struct ReelsView: View {
     HStack {
       PageHeader(Screen.reels.title)
       Spacer()
+      Button("كاروسيل صور") { Task { await model.show(.carousel) } }.buttonStyle(QuietButton())
       Button("كذا ريل مرة واحدة") { Task { await model.show(.batch) } }.buttonStyle(QuietButton())
       NewReelButton(model: model)
     }

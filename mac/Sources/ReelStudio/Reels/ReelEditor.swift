@@ -165,6 +165,11 @@ final class ReelEditor {
       failure = "الغلاف مش موجود. اختاره تاني."
       return false
     }
+    if entry.reel.isCarousel {
+      if entry.reel.slides.allSatisfy(isThere) { return true }
+      failure = "فيه صورة من الكاروسيل مش موجودة. امسحه وضيفه تاني."
+      return false
+    }
     if !isThere(entry.reel.videoPath) {
       await loadVideo()  // shows the missing video among the problems
       return false

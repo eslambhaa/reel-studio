@@ -11,6 +11,10 @@ public struct Reel: Identifiable, Equatable, Sendable {
   public var caption: String
   /// Where one platform says something else.
   public var captions: [Platform: String] = [:]
+  /// Pictures in order, instead of a video. Instagram only.
+  public var slides: [String] = []
+  public var isCarousel: Bool { !slides.isEmpty }
+  public static let slideCount = 2...10
   public var replyKeyword: String?
   public var replyLink: URL?
   public var followersOnly: Bool

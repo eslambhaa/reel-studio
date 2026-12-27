@@ -207,6 +207,19 @@ final class Publisher {
     }
     if upload.isWhole { return upload }
 
+    if reel.isCarousel {
+      for (index, (name, path)) in zip(upload.images, upload.imagePaths).enumerated().dropFirst(upload.done) {
+        try Task.checkCancellation()
+        steps[reel.id] = .uploading(Double(index) / Double(upload.images.count))
+        guard let picture = media.url(path) else { throw MediaError.failed }
+        try await put(try Data(contentsOf: picture), as: name, until: upload.until, to: service)
+        upload.done = index + 1
+        try await store.save(upload, of: reel.id)
+      }
+      upload.isWhole = true
+      try await store.save(upload, of: reel.id)
+      return upload
+    }
     let file = media.outgoing(reel.id)
     if upload.size == 0 || !FileManager.default.fileExists(atPath: file.path) {
       guard let original = media.url(reel.videoPath) else { throw MediaError.failed }
@@ -222,12 +235,7 @@ final class Publisher {
       try await store.save(upload, of: reel.id)
     }
     if let name = upload.cover, let path = reel.coverPath, let cover = media.url(path) {
-      let bytes = try Data(contentsOf: cover)
-      for (number, start) in stride(from: 0, to: bytes.count, by: Upload.piece).enumerated() {
-        let piece = Data(bytes[start..<min(start + Upload.piece, bytes.count)])
-        try await service.put(piece, number, of: name, until: upload.until)
-      }
-      try await service.finish(name, size: bytes.count, type: "image/jpeg", until: upload.until)
+      try await put(try Data(contentsOf: cover), as: name, until: upload.until, to: service)
     }
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
@@ -245,6 +253,13 @@ final class Publisher {
     try await store.save(upload, of: reel.id)
     try? FileManager.default.removeItem(at: file)
     return upload
+  }
+
+  private func put(_ picture: Data, as name: String, until: Date, to service: ReplyService) async throws {
+    for (number, start) in stride(from: 0, to: picture.count, by: Upload.piece).enumerated() {
+      try await service.put(Data(picture[start..<min(start + Upload.piece, picture.count)]), number, of: name, until: until)
+    }
+    try await service.finish(name, size: picture.count, type: "image/jpeg", until: until)
   }
 
   private func mark(_ entries: [ReelEntry], _ problem: Problem) {
@@ -304,7 +319,8 @@ final class Publisher {
   private func dropFiles(of reel: UUID, in store: ReelStore) async throws {
     guard let upload = try await store.upload(of: reel) else { return }
     if let service = try? await replies.service(store) {
-      try? await service.drop(upload.video, pieces: upload.pieces)
+      for name in upload.images { try? await service.drop(name, pieces: 4) }
+      if upload.images.isEmpty { try? await service.drop(upload.video, pieces: upload.pieces) }
       if let cover = upload.cover { try? await service.drop(cover, pieces: 8) }
     }
     try await store.save(Upload?.none, of: reel)

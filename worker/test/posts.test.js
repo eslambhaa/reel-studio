@@ -461,3 +461,40 @@ test("an order for another account is not taken, and the app is told whose is co
   assert.deepEqual(await deliver({ account: "100" }), [200, "waiting"]);
   assert.deepEqual(await deliver({ platform: "facebook", account: "900" }, "11111111-0000-4000-8000-000000000002"), [200, "waiting"]);
 });
+
+const SLIDES = ["c", "d", "e"].map((c) => c.repeat(32));
+const carousel = async (patch = {}) => {
+  for (const id of SLIDES) { await env.VIDEOS.put(`${id}:meta`, JSON.stringify({ size: 3, piece: 2, type: "image/jpeg" })); await env.VIDEOS.put(`${id}:0`, new Uint8Array([1, 2])); await env.VIDEOS.put(`${id}:1`, new Uint8Array([3])); }
+  return deliver({ video: null, cover: null, images: SLIDES, ...patch });
+};
+
+test("pictures go out together as one post, and then they are gone", async () => {
+  let made = 0;
+  meta.answer = (c) => (c.name === "POST 100/media" && c.body.is_carousel_item ? Response.json({ id: String(9000 + ++made) }) : null);
+  assert.deepEqual(await carousel(), [200, "waiting"]);
+  await run(-30, -29, 0);
+  assert.equal((await post()).state, "published");
+  const bodies = calls.filter((c) => c.name === "POST 100/media").map((c) => c.body);
+  assert.deepEqual(bodies.slice(0, 3).map((b) => b.image_url), SLIDES.map((id) => `https://s/v/${id}.jpg`));
+  assert.deepEqual([bodies[3].media_type, bodies[3].children, bodies[3].caption], ["CAROUSEL", "9001,9002,9003", "كابشن"]);
+  assert.equal(sentLast(), 1);
+  assert.equal(await env.VIDEOS.get(`${SLIDES[0]}:meta`), null);
+});
+
+test("a carousel with a refused picture never goes out short", async () => {
+  meta.answer = (c) => (c.body?.is_carousel_item && c.body.image_url.includes(SLIDES[1]) ? refusal(9004) : null);
+  await carousel();
+  await run(-30, -29, -28, -27, 0, 1);
+  assert.equal((await post()).state, "failed");
+  assert.equal(calls.filter((c) => c.body?.media_type === "CAROUSEL").length + sentLast(), 0);
+});
+
+test("an order has a video or from two to ten pictures, on Instagram", async () => {
+  for (const bad of [{ images: SLIDES.slice(0, 1) }, { images: Array(11).fill(SLIDES[0]) }, { images: ["x", "y"] }, { platform: "facebook" }, { video: VIDEO }]) {
+    assert.equal((await carousel(bad))[0], 400, JSON.stringify(bad));
+  }
+  assert.equal((await deliver({ video: null, cover: null, images: ["f".repeat(32), SLIDES[0]] }))[0], 400, "a file that never came");
+  await carousel();
+  assert.equal(await cancel(), 200);
+  assert.equal(await env.VIDEOS.get(`${SLIDES[2]}:meta`), null, "cancelled, so the pictures go");
+});

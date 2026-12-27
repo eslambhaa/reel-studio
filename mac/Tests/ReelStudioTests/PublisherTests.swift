@@ -439,4 +439,29 @@ private final class FakeService: Sendable {
       }
     }
   }
+
+  @Test func aCarouselSendsItsPicturesAndNoVideo() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      let id = UUID()
+      let folder = try #require(stage.library.media.url("media/\(id)"))
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      var reel = Reel(id: id, title: "صور", videoPath: "", caption: "ك")
+      for name in ["slide-1.jpg", "slide-2.jpg"] {
+        try Data(name.utf8).write(to: folder.appending(path: name))
+        reel.slides.append("media/\(id)/\(name)")
+      }
+      try await stage.library.store.delete(stage.entry.id)
+      let draft = ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: .now.addingTimeInterval(7200))
+      #expect(draft.problems(video: nil, now: .now).isEmpty, "it has no video to miss")
+      let approved = try await stage.library.store.approve(try await stage.library.store.save(draft, at: .now), at: .now)
+      #expect(approved.reel.slides == reel.slides)
+      await stage.step()
+      let post = try await stage.one(.instagram)
+      let files = stage.service.state.withLock(\.files)
+      #expect(post.delivery.deliveredAt != nil && stage.conversions.withLock(\.self) == 0)
+      #expect(files.count == 4 && files.values.allSatisfy { $0 == 1 }, "a piece and an end for each")
+      try await stage.publisher.recall(approved, in: stage.library)
+      #expect(stage.service.state.withLock(\.drops).count == 2)
+    }
+  }
 }

@@ -97,6 +97,7 @@ enum Failure {
     switch error {
     case MediaError.notAVideo: "مش قادرين نفتح الفيديو ده. جرّب فيديو MP4 أو MOV، واتأكد إنه لسه في مكانه."
     case MediaError.notAnImage: "مش قادرين نفتح الصورة دي. جرّب صورة JPG أو PNG."
+    case MediaError.badShape: "إنستجرام بيقبل الصور من مقاس 4:5 بالطول لحد 1.91:1 بالعرض. قص الصورة دي وضيفها تاني."
     case MediaError.noSpace: "مفيش مساحة كفاية على الجهاز. فضّي مساحة وجرّب تاني."
     case StoreError.changed: "الريل اتغير. راجعه تاني قبل ما توافق."
     case StoreError.timePassed: "الميعاد ده عدّى. اختار ميعاد جديد."

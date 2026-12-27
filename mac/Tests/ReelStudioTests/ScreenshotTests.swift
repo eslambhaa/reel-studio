@@ -25,6 +25,7 @@ import Testing
         ("stats-whole", .paper, CGSize(width: 1280, height: 2300)),
         ("ideas", .paper, CGSize(width: 1280, height: 820)),
         ("profile", .paper, CGSize(width: 1280, height: 820)),
+        ("carousel", .paper, CGSize(width: 1280, height: 1000)),
         ("batch", .paper, CGSize(width: 1280, height: 1000)),
         ("replies-whole", .paper, CGSize(width: 1280, height: 1700)),
         ("accounts", .paper, CGSize(width: 1280, height: 1000)),
@@ -91,6 +92,7 @@ import Testing
         try await model.replies.install(key: "k", in: store)
         await model.show(name == "replies-working" ? .replies : .accounts)
       case "replies", "replies-whole": await model.show(.replies)
+      case "carousel": await model.show(.carousel)
       case "ideas", "profile":
         let store = try #require(model.library?.store)
         for (title, day) in [("3 أخطاء في الإضاءة، الجزء التاني", 1), ("إزاي أختار الغلاف", 3), ("جولة في الاستوديو", nil)] as [(String, Int?)] {

@@ -3,7 +3,7 @@ import Observation
 import ReelStudioCore
 
 enum Screen: Hashable {
-  case home, reels, newReel, batch
+  case home, reels, newReel, batch, carousel
   case reel(UUID)
   case replies, stats, accounts, settings, setup
 
@@ -11,7 +11,7 @@ enum Screen: Hashable {
 
   var tab: Screen {
     switch self {
-    case .newReel, .batch, .reel: .reels
+    case .newReel, .batch, .carousel, .reel: .reels
     case .setup: .accounts
     default: self
     }
@@ -42,6 +42,7 @@ final class AppModel {
   private(set) var newReel = NewReel()
   /// The same for many at once.
   private(set) var batch = BatchForm()
+  private(set) var carousel = CarouselForm()
   /// Which side of the reels page is open.
   var reelsWay = ReelsView.Way.list
   let replies: Replies
@@ -330,6 +331,13 @@ final class AppModel {
     await show(.reels)
   }
 
+  func saveCarousel() async {
+    guard let library, let id = await carousel.save(in: library, at: .now) else { return }
+    carousel = CarouselForm()
+    await load()
+    await show(.reel(id))
+  }
+
   /// Exactly the ones that were shown. Returns those that could not be approved, and why.
   func approveAll(_ seen: [ReelEntry]) async -> [String] {
     guard let library else { return [] }
@@ -358,8 +366,8 @@ final class AppModel {
       case .discard: self.leave = nil
       }
     }
-    if !batch.isUntouched {
-      await show(.batch)
+    if !batch.isUntouched || !carousel.isUntouched {
+      await show(batch.isUntouched ? .carousel : .batch)
       guard await ask(.unsavedBatch) == .discard else { return false }
     }
     while newReel.isSaving { try? await Task.sleep(for: .milliseconds(20)) }

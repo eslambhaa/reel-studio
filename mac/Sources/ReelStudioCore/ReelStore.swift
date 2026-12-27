@@ -151,17 +151,18 @@ public actor ReelStore {
     // An update, not a replace: replacing the row would delete the reel's posts.
     try database.run(
       """
-      INSERT INTO reels (id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO reels (id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET title = excluded.title, video_path = excluded.video_path,
         cover_path = excluded.cover_path, caption = excluded.caption, reply_keyword = excluded.reply_keyword,
-        reply_link = excluded.reply_link, followers_only = excluded.followers_only, captions = excluded.captions
+        reply_link = excluded.reply_link, followers_only = excluded.followers_only, captions = excluded.captions, slides = excluded.slides
       """,
       [
         .text(reel.id.uuidString), .text(reel.title), .text(reel.videoPath), SQLValue(reel.coverPath),
         .text(reel.caption), SQLValue(reel.replyKeyword), SQLValue(reel.replyLink?.absoluteString),
         .integer(reel.followersOnly ? 1 : 0), .text(StoredDate.text(reel.createdAt)),
         SQLValue(reel.captions.isEmpty ? nil : try Self.json(reel.captions)),
+        SQLValue(reel.slides.isEmpty ? nil : String(decoding: try JSONEncoder().encode(reel.slides), as: UTF8.self)),
       ])
   }
 
@@ -196,7 +197,7 @@ public actor ReelStore {
   private func storedReels() throws -> [Reel?] {
     try database.query(
       """
-      SELECT id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions
+      SELECT id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides
       FROM reels ORDER BY created_at DESC, id
       """
     ) { row in
@@ -207,6 +208,11 @@ public actor ReelStore {
         createdAt: StoredDate.date(row.requiredText(8)))
       else { return nil }
       reel.captions = Self.captions(row.text(9))
+      if let slides = row.text(10) {
+        // Without its pictures it would look like a video that is missing.
+        guard let paths = try? JSONDecoder().decode([String].self, from: Data(slides.utf8)) else { return nil }
+        reel.slides = paths
+      }
       return reel
     }
   }

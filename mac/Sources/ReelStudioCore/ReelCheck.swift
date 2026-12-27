@@ -54,7 +54,9 @@ extension ReelDraft {
 
   public func problems(video: VideoInfo?, now: Date) -> [ReelProblem] {
     var found: Set<ReelProblem> = []
-    if let video {
+    if reel.isCarousel {
+      // The pictures were checked when they were chosen.
+    } else if let video {
       if video.seconds < 3 { found.insert(.tooShort) }
       for platform in platforms where video.seconds > platform.longestSeconds { found.insert(.tooLong(platform)) }
       if video.width >= video.height { found.insert(.notVertical) }

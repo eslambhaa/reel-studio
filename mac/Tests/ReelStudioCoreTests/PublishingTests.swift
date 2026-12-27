@@ -174,7 +174,7 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
       let order = try #require(entry.posts[0].order(for: entry.reel, Upload(of: entry.reel, until: due)))
       let json = try #require(
         JSONSerialization.jsonObject(with: JSONEncoder().encode(order)) as? [String: Any])
-      #expect(Set(json.keys) == ["reel", "platform", "attempt", "due", "caption", "video", "cover", "account"])
+      #expect(Set(json.keys) == ["reel", "platform", "attempt", "due", "caption", "video", "cover", "images", "account"])
       #expect(json["cover"] is NSNull && json["platform"] as? String == "instagram")
       #expect(json["due"] as? String == "2027-01-15T09:00:00.000Z" && json["attempt"] as? Int == 1_800_000_000_000)
     }

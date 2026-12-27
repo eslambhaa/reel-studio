@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-public enum MediaError: Error, Equatable { case notAVideo, notAnImage, noSpace, failed }
+public enum MediaError: Error, Equatable { case notAVideo, notAnImage, badShape, noSpace, failed }
 
 /// The app's own copy of every video and cover: what was approved stays as it was, whatever happens to the original.
 /// Files are in media/<reel id>/ beside the database, and stored paths are relative to that folder's parent.
@@ -40,7 +40,7 @@ public struct MediaStore: Sendable {
 
   /// The chosen cover, else a frame of the video.
   public func picture(of reel: Reel) -> URL? {
-    [reel.coverPath.flatMap(url), folder(of: reel.id).appending(path: "frame.jpg")].compactMap(\.self)
+    [reel.coverPath.flatMap(url), reel.slides.first.flatMap(url), folder(of: reel.id).appending(path: "frame.jpg")].compactMap(\.self)
       .first { FileManager.default.fileExists(atPath: $0.path) }
   }
 
@@ -94,6 +94,29 @@ public struct MediaStore: Sendable {
     let name = "cover-\(UUID()).jpg"
     try Self.disk { try FileManager.default.createDirectory(at: folder(of: reel), withIntermediateDirectories: true) }
     try Self.writeJPEG(picture, to: folder(of: reel).appending(path: name))
+    return "media/\(reel.uuidString)/\(name)"
+  }
+
+  /// A picture of a carousel. Instagram takes from 4:5 to 1.91:1.
+  public func addSlide(_ image: URL, to reel: UUID) async throws -> String {
+    let options =
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1440,
+      ] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+      let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    else { throw MediaError.notAnImage }
+    let ratio = Double(picture.width) / Double(picture.height)
+    guard (0.79...1.92).contains(ratio) else { throw MediaError.badShape }
+    let folder = folder(of: reel)
+    let isNew = !FileManager.default.fileExists(atPath: folder.path)
+    try Self.disk {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      if isNew { try Data().write(to: mark(folder)) }
+    }
+    let name = "slide-\(UUID()).jpg"
+    try Self.writeJPEG(picture, to: folder.appending(path: name))
     return "media/\(reel.uuidString)/\(name)"
   }
 
