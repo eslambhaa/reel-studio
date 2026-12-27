@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 3;
+const VERSION = 4;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -311,6 +311,7 @@ async function tidy(env, now) {
   ]);
 }
 async function clean(env, now) {
+  await tidy(env, now);  // it runs here too, because without a connection nothing else does
   const db = await database(env), old = new Date(+now - KEEP).toISOString();
   await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old),
     db.prepare("DELETE FROM numbers WHERE day < ?").bind(new Date(+now - 2 * KEEP).toISOString().slice(0, 10))]);
@@ -691,7 +692,7 @@ const refuse = (error) => json({ ok: false, error }, 400);
 
 const FILE = /^[0-9a-f]{32}$/;
 const goodPost = (p) => !!p && UUID.test(p.reel) && Object.hasOwn(platforms, p.platform) && Number.isSafeInteger(p.attempt) && p.attempt > 0
-  && !Number.isNaN(Date.parse(p.due)) && typeof p.caption === "string" && p.caption.length <= 2200
+  && (p.account == null || /^\d{1,40}$/.test(p.account)) && !Number.isNaN(Date.parse(p.due)) && typeof p.caption === "string" && p.caption.length <= 2200
   && FILE.test(p.video) && (p.cover === null || FILE.test(p.cover));
 
 /// Addresses with a name in them.
@@ -713,6 +714,8 @@ const named = [
   [/^PUT \/posts\/([0-9A-Fa-f-]{36})$/, async (env, req, [id]) => {
     const p = await req.json().catch(() => null);
     if (!goodPost(p)) return refuse("post");
+    const account = idOf((await connected(env))[p.platform]);
+    if (p.account != null && p.account !== account) return refuse("other account");
     const db = await database(env), due = Date.parse(p.due);
     const before = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
     if (!before || (p.attempt > before.attempt && !["publishing", "confirming", "published", "unknown"].includes(before.state))) {
@@ -720,7 +723,6 @@ const named = [
       const files = await Promise.all([p.video, p.cover].map((f) => !f || env.VIDEOS.get(`${f}:meta`, "json")));
       if (!files.every(Boolean)) return refuse("no file");
     }
-    const account = idOf((await connected(env))[p.platform]);
     // A newer order takes the place of an older one, but never of one that has started.
     await db.prepare(
       `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover, account) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?)
@@ -849,7 +851,7 @@ const routes = {
     const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
     const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
     return json({
-      ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
+      ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, account: idOf(account), page: idOf(facebook), facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
     });
   },
@@ -862,7 +864,8 @@ const routes = {
   async "DELETE /person"(env, _body, url) {
     const username = url.searchParams.get("username");
     if (!text(username, 100)) return refuse("username");
-    await (await database(env)).prepare("DELETE FROM log WHERE username = ?").bind(username).run();
+    const db = await database(env);
+    await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
     return json({ ok: true });
   },
   async "GET /media"(env) {

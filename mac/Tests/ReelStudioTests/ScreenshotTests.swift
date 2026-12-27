@@ -21,6 +21,9 @@ import Testing
       + [
         ("home-small", .paper, CGSize(width: 1000, height: 680)),
         ("settings-small", .mint, CGSize(width: 1000, height: 680)),
+        ("settings-whole", .paper, CGSize(width: 1280, height: 2000)),
+        ("licence", .paper, CGSize(width: 1280, height: 820)),
+        ("youtube", .paper, CGSize(width: 1100, height: 760)),
       ]
 
     private static let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.screens")
@@ -54,7 +57,8 @@ import Testing
       Theme.registerFonts(in: fontsDirectory)
       let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
       defer { try? FileManager.default.removeItem(at: directory) }
-      let model = AppModel(replies: name == "replies-working" ? Self.working : Replies(secrets: Self.secrets)) {
+      let licensing = name == "licence" ? Licensing(publicKey: Data(count: 32).base64EncodedString(), secrets: Self.secrets) : nil
+      let model = AppModel(replies: name == "replies-working" ? Self.working : Replies(secrets: Self.secrets), licensing: licensing) {
         if name == "error" { throw DatabaseError.damaged }
         return try Library(directory: directory)
       }
@@ -97,7 +101,11 @@ import Testing
       defer { UserDefaults.discard(suite) }
       defaults.set(theme.rawValue, forKey: "theme")
 
-      let view = NSHostingView(rootView: RootView(model: model).defaultAppStorage(defaults))
+      let root =
+        if name == "youtube", let store = model.library?.store {
+          AnyView(Card("الحسابات", .folder) { YouTubeForm(model: model, store: store, isOpen: true) }.padding(16).background(.token(.ground)).environment(\.layoutDirection, .rightToLeft))
+        } else { AnyView(RootView(model: model)) }
+      let view = NSHostingView(rootView: root.defaultAppStorage(defaults))
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
         backing: .buffered,

@@ -16,14 +16,14 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case noVideo, tooShort
   case tooLong(Platform)
   case notVertical
-  case badYouTubeTitle
+  case badYouTubeTitle, badYouTubeCaption
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
   case noPlatform, noTime, timePassed
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
-      .notVertical, .badYouTubeTitle, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
+      .notVertical, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
       .linkWithoutKeyword, .keywordTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
@@ -65,6 +65,7 @@ extension ReelDraft {
     if platforms.contains(.youtube), title.isEmpty || title.count > 100 || title.contains(where: "<>".contains) {
       found.insert(.badYouTubeTitle)
     }
+    if platforms.contains(.youtube), reel.caption.contains(where: "<>".contains) { found.insert(.badYouTubeCaption) }
     if reel.caption.utf16.count > Self.captionLimit { found.insert(.captionTooLong) }
     if CaptionMarks.count("#", in: reel.caption) > 30 { found.insert(.tooManyHashtags) }
     if CaptionMarks.count("@", in: reel.caption) > 20 { found.insert(.tooManyMentions) }

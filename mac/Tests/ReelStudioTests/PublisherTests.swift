@@ -15,6 +15,7 @@ private final class FakeService: Sendable {
     var isOffline = false
     var losesAnswers = false
     var facebook = true
+    var account = "100"
     var cancels: [String: Int] = [:]
     var stopAtPiece: Int?
     var store = "one"
@@ -46,7 +47,7 @@ private final class FakeService: Sendable {
       switch (call.method, call.path) {
       case ("GET", "/status"):
         let page = state.facebook ? #""صفحتي""# : "null"
-        return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "facebook": \#(page), "reels": 0}"#)
+        return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "account": \#(state.account.isEmpty ? "null" : "\"\(state.account)\""), "facebook": \#(page), "page": \#(state.facebook ? "\"900\"" : "null"), "reels": 0}"#)
       case ("GET", "/posts"): return .json(#"{"ok": true, "store": "\#(state.store)", "posts": [\#(state.orders.values.joined(separator: ","))]}"#)
       case ("PUT", let path) where path.hasPrefix("/posts/"):
         if state.hasNoFile { return .json(#"{"ok": false, "error": "no file"}"#, 400) }
@@ -118,10 +119,10 @@ private final class FakeService: Sendable {
   let replies = Replies(secrets: secrets, http: fake.http, script: { Data("s".utf8) }, pause: {})
   if installed { try await replies.install(key: "k", in: library.store) }
   let conversions = OSAllocatedUnfairLock(initialState: 0)
-  let publisher = Publisher(replies: replies) { _, output, _ in
+  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http, convert: { _, output, _ in
     conversions.withLock { $0 += 1 }
     try Data(count: size).write(to: output)
-  }
+  })
   try await body(Stage(publisher: publisher, replies: replies, library: library, service: service, conversions: conversions, entry: entry))
 }
 
@@ -388,6 +389,54 @@ private final class FakeService: Sendable {
       let post = try await stage.one(.instagram)
       let orders = stage.service.state.withLock(\.orders)
       #expect(post.status == .unknown && orders.isEmpty)
+    }
+  }
+
+  /// Approved for one account, and another was connected before it was handed over.
+  @Test func anotherAccountDoesNotGetIt() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      stage.service.state.withLock { $0.isFull = true }
+      await stage.step()
+      stage.service.state.withLock { ($0.isFull, $0.account) = (false, "200") }
+      await stage.step()
+      let orders = stage.service.state.withLock(\.orders)
+      #expect(orders.isEmpty && stage.publisher.problems[stage.entry.id] == .otherAccount(.instagram))
+      // Moving the service renews the approval, and not for whom it was.
+      let post = try await stage.one(.instagram)
+      try await stage.library.store.approveAgain([post.id], at: .now)
+      await stage.step()
+      #expect(stage.service.state.withLock(\.orders).isEmpty)
+      let open = try await stage.library.store.cancelApproval(stage.entry.id, at: .now)
+      _ = try await stage.library.store.approve(open, at: .now)
+      await stage.step()
+      #expect(stage.service.state.withLock(\.orders).count == 1, "approved again, for this one")
+    }
+  }
+
+  /// The old service lost its database: what was due may be out, also when the service moves.
+  @Test func movingFromAServiceWithANewDatabaseDoesNotPostAgain() async throws {
+    let due = Date.now.addingTimeInterval(1)
+    try await withStage(on: [.instagram], due: due) { stage in
+      await stage.step()
+      try await Task.sleep(for: .seconds(1.1))
+      stage.service.state.withLock { ($0.store, $0.orders, $0.address) = ("two", [:], "other") }
+      try await stage.replies.install(key: "k", in: stage.library.store)
+      let post = try await stage.one(.instagram)
+      #expect(post.status == .unknown)
+    }
+  }
+
+  /// Facebook is on at first and needs a page, so this is most people's first reel.
+  @Test func aPlatformThatWasNeverConnectedIsSaidAndNotOrdered() async throws {
+    for missing in [Platform.facebook, .instagram] {
+      try await withStage(installed: false) { stage in
+        stage.service.state.withLock { if missing == .facebook { $0.facebook = false } else { $0.account = "" } }
+        try await stage.replies.install(key: "k", in: stage.library.store)
+        await stage.step()
+        let (out, other) = (try await stage.one(missing), try await stage.one(missing == .facebook ? .instagram : .facebook))
+        #expect(!out.isHandedOver && stage.publisher.problems[stage.entry.id] == .notConnected(missing))
+        #expect(other.delivery.deliveredAt != nil)
+      }
     }
   }
 }

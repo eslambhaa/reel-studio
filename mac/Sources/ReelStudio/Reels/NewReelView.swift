@@ -39,7 +39,7 @@ struct NewReelView: View {
           }
           Card("ينزل فين وإمتى", .calendar) {
             TimeField(date: $new.draft.scheduledAt, now: model.now)
-            PlatformRows(draft: $new.draft)
+            PlatformRows(draft: $new.draft, hasYouTube: model.publisher.channel != nil)
           }
         }
       }
@@ -65,11 +65,17 @@ struct NewReelView: View {
 
 struct PlatformRows: View {
   @Binding var draft: ReelDraft
+  let hasYouTube: Bool
 
   var body: some View {
-    ForEach(Platform.offered, id: \.self) { platform in
+    let offered = Platform.offered(youTube: hasYouTube || draft.platforms.contains(.youtube))
+    ForEach(offered, id: \.self) { platform in
       SwitchRow(title: platform.title, detail: platform.limit, isOn: $draft.platform(platform))
-      if platform != Platform.offered.last { Rectangle().fill(.token(.border)).frame(height: 1) }
+      if platform != offered.last { Rectangle().fill(.token(.border)).frame(height: 1) }
+    }
+    // It often starts as the name of the file, and only YouTube shows it to people.
+    if draft.platforms.contains(.youtube), !draft.reel.title.isEmpty {
+      Note("يوتيوب هيعرض العنوان ده للناس: «\(draft.reel.title)».")
     }
   }
 }

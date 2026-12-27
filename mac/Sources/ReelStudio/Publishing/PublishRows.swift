@@ -53,18 +53,8 @@ struct PublishRows: View {
 
   var body: some View {
     if let failure { WarningRow(text: failure, isBad: true) }
-    if let step = model.publisher.steps[entry.id] {
-      HStack(spacing: 8) {
-        ProgressView().controlSize(.small)
-        Text(step.text).font(.plex(13)).foregroundStyle(.token(.muted))
-      }
-      .accessibilityElement(children: .combine)
-    } else if let problem = model.publisher.problems[entry.id] {
-      WarningRow(text: problem.text)
-      if problem.isAboutAccounts {
-        Button("افتح الإعدادات") { Task { await model.show(.settings) } }.buttonStyle(QuietButton())
-      }
-    }
+    progress(model.publisher.steps[entry.id], model.publisher.problems[entry.id])
+    progress(model.publisher.youTubeSteps[entry.id], model.publisher.youTubeProblems[entry.id])
     ForEach(entry.posts.sorted { $0.platform.title < $1.platform.title }) { post in
       VStack(alignment: .leading, spacing: 8) {
         HStack {
@@ -92,6 +82,21 @@ struct PublishRows: View {
     }
   }
 
+  @ViewBuilder private func progress(_ step: Publisher.Step?, _ problem: Publisher.Problem?) -> some View {
+    if let step {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text(step.text).font(.plex(13)).foregroundStyle(.token(.muted))
+      }
+      .accessibilityElement(children: .combine)
+    } else if let problem {
+      WarningRow(text: problem.text)
+      if problem.isAboutAccounts {
+        Button("افتح الإعدادات") { Task { await model.show(.settings) } }.buttonStyle(QuietButton())
+      }
+    }
+  }
+
   private func answer(_ question: Question) {
     let post = question.post
     act {
@@ -108,7 +113,7 @@ struct PublishRows: View {
     switch post.status {
     case .failed, .missed:
       HStack(spacing: 12) {
-        if post.platform.isPublishedByService { Button("انشره دلوقتي على \(post.platform.title)") { asking = .retry(post) } }
+        if post.platform.isAutomatic { Button("انشره دلوقتي على \(post.platform.title)") { asking = .retry(post) } }
         if isPartlyOut { Button("مش عايزه على \(post.platform.title)") { asking = .stop(post) } }
       }
       .buttonStyle(QuietButton())
@@ -116,14 +121,14 @@ struct PublishRows: View {
       Text("الرد من \(post.platform.title) ضاع في النص. بنتأكد لوحدنا نزل ولا لأ. استنى ربع ساعة.")
         .font(.plex(13)).foregroundStyle(.token(.muted))
     case .unknown:
-      Text("مش قادرين نتأكد لوحدنا. افتح \(post.platform.title) وشوف الريل نزل ولا لأ، عشان ما ينزلش مرتين.")
-        .font(.plex(13)).foregroundStyle(.token(.muted))
+      Text(post.question)
+        .font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 12) {
         Button("نزل") { act { try await model.publisher.settle(post, wasPublished: true, in: library) } }
         Button("مانزلش") { asking = .notThere(post) }
       }
       .buttonStyle(QuietButton())
-    case .scheduled where post.platform.isPublishedByService && isPartlyOut:
+    case .scheduled where post.platform.isAutomatic && isPartlyOut:
       Button("ماتنزّلوش على \(post.platform.title)") { asking = .stop(post) }.buttonStyle(QuietButton())
     case .scheduled where post.platform == .tiktok: tiktok(post)
     default: EmptyView()
@@ -175,6 +180,10 @@ extension Failure {
   static func publishing(_ error: any Error) -> String {
     switch error {
     case ServiceError.offline: "مفيش نت، والريل متسلّم للخدمة. مش هينفع يتغير غير لما نوصلها، عشان ما تنزلش النسخة القديمة."
+    case YouTubeError.offline: "مفيش نت، والفيديو على يوتيوب. مش هينفع يتغير غير لما نوصله، عشان ما تنزلش النسخة القديمة."
+    case YouTubeError.otherChannel(let name): "الفيديو على قناة «\(name)»، والمربوطة دلوقتي قناة تانية، فلسه هينزل في ميعاده. اربط «\(name)» من الإعدادات وجرّب تاني، أو امسحه من YouTube Studio."
+    case YouTubeError.expired: "الفيديو على يوتيوب، والربط انتهى، فلسه هينزل في ميعاده. اربط القناة تاني من الإعدادات، أو امسحه من YouTube Studio."
+    case is YouTubeError: "يوتيوب مش راضي يسيب الفيديو، فلسه هينزل في ميعاده. جرّب تاني بعد دقيقة، أو امسحه من YouTube Studio."
     case StoreError.notEditable: "الريل بدأ ينزل خلاص، فمش هينفع يتغير."
     case is ServiceError, is SecretError: "الخدمة مش راضية تسيب الريل، فمش هينفع يتغير دلوقتي. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني من الإعدادات."
     case is CocoaError: "الحفظ مانفعش. جرّب مكان تاني."

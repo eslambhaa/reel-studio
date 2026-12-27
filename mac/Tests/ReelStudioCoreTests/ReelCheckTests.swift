@@ -6,6 +6,8 @@ import Testing
 private struct Case: Decodable {
   let name: String
   let title: String?
+  /// As it is, instead of one made from the counts.
+  let writtenCaption: String?
   let seconds: Double?, width: Int?, height: Int?
   let captionLength: Int, hashtags: Int, mentions: Int
   let keyword: String?, link: URL?
@@ -13,7 +15,13 @@ private struct Case: Decodable {
   let minutesFromNow: Double?
   let problems: [String]
 
+  private enum CodingKeys: String, CodingKey {
+    case name, title, seconds, width, height, captionLength, hashtags, mentions, keyword, link, platforms, minutesFromNow, problems
+    case writtenCaption = "caption"
+  }
+
   var caption: String {
+    if let writtenCaption { return writtenCaption }
     let marks = Array(repeating: "#وسم", count: hashtags) + Array(repeating: "@user.name", count: mentions)
     let start = marks.joined(separator: " ")
     return start + String(repeating: "س", count: max(0, captionLength - start.utf16.count - 1)).prefixed(by: " ")

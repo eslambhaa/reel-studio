@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if model.leave == nil && model.newReel.isUntouched { return .terminateNow }
+    if model.leave == nil && model.newReel.isUntouched && !model.publisher.isUploading { return .terminateNow }
     Task { sender.reply(toApplicationShouldTerminate: await model.canQuit(ask: Self.ask)) }
     return .terminateLater
   }
@@ -74,7 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private static func ask(_ question: QuitQuestion) async -> QuitAnswer {
     let alert = NSAlert()
     var answers: [QuitAnswer] = [.cancel, .discard]
+    var (anyway, why) = ("اقفل من غير حفظ", "لو قفلت من غير حفظ، مش هتقدر ترجّع اللي كتبته.")
     switch question {
+    case .uploading:
+      alert.messageText = "فيه ريل بيترفع دلوقتي"
+      (anyway, why) = ("اقفل برضه", "لو قفلت، الرفع هيقف ويكمّل لما تفتح التطبيق تاني. لو ميعاده عدّى قبلها بأكتر من ساعتين، مش هينزل.")
     case .unsavedReel:
       alert.messageText = "الريل الجديد لسه ما اتحفظش"
       alert.addButton(withTitle: "احفظ مسودة")
@@ -87,8 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       alert.messageText = "بدأت ريل جديد من غير فيديو، فمش هيتحفظ"
     }
     alert.addButton(withTitle: "إلغاء")
-    alert.addButton(withTitle: "اقفل من غير حفظ").hasDestructiveAction = true
-    alert.informativeText = "لو قفلت من غير حفظ، مش هتقدر ترجّع اللي كتبته."
+    alert.addButton(withTitle: anyway).hasDestructiveAction = true
+    alert.informativeText = why
     let pressed = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     return answers.indices.contains(pressed) ? answers[pressed] : .cancel
   }

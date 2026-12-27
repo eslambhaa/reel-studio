@@ -148,6 +148,7 @@ final class Replies {
       guard let service = try await service(store) else { return .notInstalled }
       let status = try await service.status()
       hasNewerService = status.version < bundledVersion ?? 0
+      try await store.know(status.accounts)
       if wanted != sent?.rules || status.reels != wanted.reels.count - (sent?.refused.count ?? 0) {
         do {
           let new = SentRules(rules: wanted, refused: try await service.push(wanted))
@@ -275,8 +276,9 @@ final class Replies {
     let service = ReplyService(url: url, syncKey: keys.sync, http: http)
     var taken: [UUID] = []
     do {
-      try await store.absorb(try await service.orders().posts, at: .now)
-      for post in try await store.posts() where post.isHandedOver {
+      let (name, orders) = try await service.orders()
+      try await store.absorb(orders, from: name, at: .now)
+      for post in try await store.posts() where post.isHandedOver && post.platform.isPublishedByService {
         try await service.cancel(post.id, attempt: post.attempt)
         taken.append(post.id)
       }

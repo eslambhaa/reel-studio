@@ -20,8 +20,8 @@ enum Screen: Hashable {
 
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 
-/// `unfinishedReel` has no video yet, so it cannot be saved.
-enum QuitQuestion { case unsavedReel, unfinishedReel, saveFailed }
+/// `uploading`: a reel is on its way, and stops with the app. `unfinishedReel` has no video yet, so it cannot be saved.
+enum QuitQuestion { case uploading, unsavedReel, unfinishedReel, saveFailed }
 /// `save` also means "try again" when a save has failed.
 enum QuitAnswer { case save, discard, cancel }
 
@@ -193,9 +193,7 @@ final class AppModel {
     every(.seconds(60)) { await $0.load() }
     every(.seconds(60)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
-      guard let library = model.library else { return }
-      await model.publisher.step(in: library)
-      await model.load()
+      model.handOver()
     }
     every(.seconds(60)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
@@ -209,12 +207,14 @@ final class AppModel {
     every(.seconds(6 * 3600)) { await $0.readFeed() }
   }
 
-  /// Without waiting: it can take many minutes.
+  /// Without waiting: it can take many minutes. Each lane is shown as soon as it ends.
   func handOver() {
     guard let library else { return }
-    Task {
-      await publisher.step(in: library)
-      await load()
+    for lane in Publisher.Lane.allCases {
+      Task {
+        await publisher.step(in: library, [lane])
+        await load()
+      }
     }
   }
 
@@ -269,6 +269,7 @@ final class AppModel {
     leave = nil
     openEditor = nil
     if next == .newReel && newReel.isUntouched { newReel = NewReel() }  // settings may have changed
+    if next == .newReel && publisher.channel == nil { newReel.draft.platforms.remove(.youtube) }
     screen = next
   }
 
@@ -285,6 +286,7 @@ final class AppModel {
 
   /// Nothing the user typed is lost without asking.
   func canQuit(ask: (QuitQuestion) async -> QuitAnswer) async -> Bool {
+    if publisher.isUploading, await ask(.uploading) != .discard { return false }
     while let leave, await !leave() {
       switch await ask(.saveFailed) {
       case .save: continue

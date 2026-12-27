@@ -2,34 +2,51 @@ import Foundation
 import Observation
 import ReelStudioCore
 
-/// Hands approved reels to the customer's service, and hears from it what came of them. The service publishes; this
-/// Mac never does.
+/// Hands approved reels to the customer's service and to YouTube, and hears what came of them. They publish at the time;
+/// this Mac never does.
 @MainActor @Observable
 final class Publisher {
   enum Step: Equatable {
     case converting(Double)
     case uploading(Double)
+    case toYouTube(Double)
   }
   /// Why a reel is not handed over yet.
   enum Problem: Hashable, CaseIterable {
     static let allCases: [Problem] =
-      [.noService, .offline, .service, .full, .noSpace, .video, .tooEarly] + Platform.allCases.filter(\.isPublishedByService).map { .notConnected($0) }
+      [.noService, .offline, .service, .full, .youTubeUsedUp, .youTubeRefused, .youTubeExpired, .youTubeUnseen, .noSpace, .video, .tooEarly]
+      + Platform.allCases.filter(\.isAutomatic).flatMap { [.notConnected($0), .otherAccount($0)] }
     case noService, offline
     /// The service answers with an error.
     case service
     /// No free space left at the service.
     case full
+    case youTubeUsedUp, youTubeRefused, youTubeExpired
+    /// It is on the channel and its time came, and the channel cannot be asked.
+    case youTubeUnseen
     case noSpace, video
     /// The service keeps files for about a month.
     case tooEarly
     case notConnected(Platform)
+    /// It was approved for another account than the one connected now.
+    case otherAccount(Platform)
   }
+
+  /// They do not wait for each other: a long upload to one must not hold a reel that is due on the other.
+  enum Lane: CaseIterable { case service, youTube }
 
   /// By reel.
   private(set) var steps: [UUID: Step] = [:]
   private(set) var problems: [UUID: Problem] = [:]
-  /// Where the service can publish now.
-  private(set) var connected: Set<Platform> = []
+  /// The same for YouTube, which goes its own way.
+  private(set) var youTubeSteps: [UUID: Step] = [:]
+  private(set) var youTubeProblems: [UUID: Problem] = [:]
+  /// The channel reels go to. nil: not connected, and then YouTube is not offered.
+  private(set) var channel: String?
+  /// Where the service can publish now, and whose account that is.
+  private(set) var connected: [Platform: String] = [:]
+  /// Closing the app now would stop it.
+  var isUploading: Bool { !steps.isEmpty || !youTubeSteps.isEmpty }
   /// The Facebook page, once the service has been asked. nil: not asked yet.
   private(set) var facebook: Page?
   enum Page: Equatable { case none, on, expired }
@@ -38,26 +55,48 @@ final class Publisher {
 
   static let earliest: TimeInterval = 30 * 86400
   @ObservationIgnored private let replies: Replies
+  @ObservationIgnored private let secrets: SecretStore
+  @ObservationIgnored private let http: HTTP
   @ObservationIgnored private let convert: Convert
-  @ObservationIgnored private var work: Task<Void, Never>?
+  @ObservationIgnored private var work: [Lane: Task<Void, Never>] = [:]
   /// The reel being handed over now.
-  @ObservationIgnored private var current: UUID?
+  @ObservationIgnored private var current: [Lane: UUID] = [:]
   /// Being taken back: nothing of these is sent.
   @ObservationIgnored private var recalling: Set<UUID> = []
 
-  init(replies: Replies, convert: @escaping Convert = { try await VideoConverter.convert($0, to: $1, progress: $2) }) {
-    (self.replies, self.convert) = (replies, convert)
+  init(
+    replies: Replies, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http,
+    convert: @escaping Convert = { try await VideoConverter.convert($0, to: $1, progress: $2) }
+  ) {
+    (self.replies, self.secrets, self.http, self.convert) = (replies, secrets, http, convert)
+    channel = (try? youTubeKeys())?.channel
   }
 
   // MARK: Every minute
 
   /// Hears the results, then hands over what is waiting. One at a time: a long upload is not started twice.
-  func step(in library: Library, now: Date = .now) async {
-    if let work { return await work.value }
-    let task = Task { await run(library, now: now) }
-    work = task
-    await task.value
-    work = nil
+  func step(in library: Library, _ lanes: [Lane] = Lane.allCases, now: Date = .now) async {
+    let running = lanes.map { lane in
+      if let task = work[lane] { return task }
+      let task = Task {
+        switch lane {
+        case .service: await run(library, now: now)
+        case .youTube: await runYouTube(library, now: now)
+        }
+        work[lane] = nil
+      }
+      work[lane] = task
+      return task
+    }
+    for task in running { await task.value }
+  }
+
+  /// Nothing of this reel is on its way when this returns.
+  private func halt(_ reel: UUID) async {
+    for lane in Lane.allCases where current[lane] == reel {
+      work[lane]?.cancel()
+      await work[lane]?.value
+    }
   }
 
   private func run(_ library: Library, now: Date) async {
@@ -74,7 +113,8 @@ final class Publisher {
       let (name, orders) = try await service.orders()
       try await store.absorb(orders, from: name, at: now)
       let status = try await service.status()
-      connected = Set([status.isConnected ? .instagram : nil, status.facebook == nil ? nil : .facebook].compactMap(\.self))
+      connected = status.accounts
+      try await store.know(connected)
       facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
       let listed = Set(orders.map(\.id))
       for entry in waiting {
@@ -95,8 +135,8 @@ final class Publisher {
   ) async throws {
     let store = library.store
     guard !recalling.contains(entry.id) else { return }
-    current = entry.id
-    defer { current = nil }
+    current[.service] = entry.id
+    defer { current[.service] = nil }
     problems[entry.id] = nil
     var left: [Post] = []
     for post in entry.posts where post.status == .scheduled && post.platform.isPublishedByService {
@@ -108,9 +148,11 @@ final class Publisher {
         left.append(post)
       }
     }
-    if let missing = left.first(where: { !connected.contains($0.platform) }) {
-      problems[entry.id] = .notConnected(missing.platform)
-      left.removeAll { !connected.contains($0.platform) }
+    // Two missing numbers are not the same account.
+    func isForWhoIsConnected(_ post: Post) -> Bool { connected[post.platform].map { $0 == post.account } ?? false }
+    if let other = left.first(where: { !isForWhoIsConnected($0) }) {
+      problems[entry.id] = connected[other.platform] == nil ? .notConnected(other.platform) : .otherAccount(other.platform)
+      left.removeAll { !isForWhoIsConnected($0) }
     }
     guard let due = left.compactMap(\.scheduledAt).max() else { return }
     guard due.timeIntervalSince(now) < Self.earliest else {
@@ -228,34 +270,34 @@ final class Publisher {
     let store = library.store
     recalling.insert(entry.id)
     defer { recalling.remove(entry.id) }
-    if current == entry.id {
-      work?.cancel()
-      await work?.value
-    }
+    await halt(entry.id)
     guard let entry = try await stored(entry.id, in: store) else { return }
-    let sent = entry.posts.filter(\.isHandedOver)
+    var sent: [Post] = []
+    for post in entry.posts where try await isAway(post, in: store) { sent.append(post) }
     if !sent.isEmpty {
-      guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
       var recalled: [UUID] = []
       do {
         for post in sent {
-          try await service.cancel(post.id, attempt: post.attempt)
+          try await take(back: post, in: store)
           recalled.append(post.id)
         }
       } catch {
         // One is already on its way. The others stay approved, so they need a new order to go out.
         try await store.approveAgain(recalled, at: .now)
-        if error == .conflict {
-          if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
-          throw StoreError.notEditable
-        }
         throw error
       }
       try await store.markRecalled(recalled)
     }
     try await dropFiles(of: entry.id, in: store)
     try? FileManager.default.removeItem(at: library.media.outgoing(entry.id))
-    problems[entry.id] = nil
+    (problems[entry.id], youTubeProblems[entry.id]) = (nil, nil)
+  }
+
+  /// Something of it left this Mac, and can still go out.
+  private func isAway(_ post: Post, in store: ReelStore) async throws -> Bool {
+    if post.isHandedOver { return true }
+    guard post.platform == .youtube, post.status == .scheduled else { return false }
+    return try await store.youTubeUpload(of: post.id) != nil
   }
 
   /// Also what was only partly sent: it would hold the free space for a month.
@@ -273,18 +315,10 @@ final class Publisher {
     let store = library.store
     recalling.insert(post.reelID)
     defer { recalling.remove(post.reelID) }
-    if current == post.reelID {
-      work?.cancel()
-      await work?.value
-    }
+    await halt(post.reelID)
     guard let post = try await store.posts().first(where: { $0.id == post.id }) else { return }
-    if post.isHandedOver {
-      guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
-      // Asked and answered in two steps: GitHub's older compiler crashes on a catch for one case here.
-      guard try await isCancelled(post, at: service) else {
-        if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
-        throw StoreError.notEditable
-      }
+    if try await isAway(post, in: store) {
+      try await take(back: post, in: store)
       try await store.markRecalled([post.id])
     }
     try await store.dropPost(post.id)
@@ -292,7 +326,8 @@ final class Publisher {
 
   /// The user looked at the platform, because nobody knew whether the post is there.
   func settle(_ post: Post, wasPublished: Bool, in library: Library) async throws {
-    if !wasPublished {
+    if !wasPublished && post.platform == .youtube { try await clearFromYouTube(post, in: library.store) }
+    if !wasPublished && post.platform.isPublishedByService {
       guard let service = try await replies.service(library.store) else { throw ServiceError.notOurs }
       guard try await isCancelled(post, at: service, sure: true) else {
         // The platform says it is there after all.
@@ -301,6 +336,16 @@ final class Publisher {
       }
     }
     try await library.store.apply(wasPublished ? .confirmPublished : .confirmNotPublished, to: post.id, at: .now)
+  }
+
+  /// Returning means it will not go out.
+  private func take(back post: Post, in store: ReelStore) async throws {
+    if post.platform == .youtube { return try await takeBackFromYouTube(post, in: store) }
+    guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
+    guard try await isCancelled(post, at: service) else {
+      if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
+      throw StoreError.notEditable
+    }
   }
 
   /// false: it has started, or is out.
@@ -314,17 +359,272 @@ final class Publisher {
     }
   }
 
+  // MARK: YouTube. It takes the whole video before the time, and makes it public by itself.
+
+  private func youTubeKeys() throws -> YouTubeKeys? {
+    try secrets.get(.youtube).flatMap { try? JSONDecoder().decode(YouTubeKeys.self, from: Data($0.utf8)) }
+  }
+
+  /// Opens the user's browser for Google's own page, and waits for it to come back. The password never comes near here.
+  /// Without the two from Google, the ones from the last time are used.
+  func connectYouTube(
+    clientID: String, clientSecret: String, in store: ReelStore, open: @escaping @Sendable (URL) -> Void
+  ) async throws {
+    let typed = YouTubeKeys(clientID: clientID, clientSecret: clientSecret)
+    let keys = typed.clientID.isEmpty && typed.clientSecret.isEmpty ? try youTubeKeys() ?? typed : typed
+    let back = try SignInReturn()
+    let (state, verifier) = (back.state, back.verifier)
+    let answer = await back.code { address in
+      open(YouTube.signInPage(clientID: keys.clientID, redirect: address, state: state, verifier: verifier))
+    }
+    guard let answer else { throw YouTubeError.refused("not finished") }
+    let done = try await YouTube.finishSignIn(
+      keys, code: answer.code, redirect: answer.redirect, verifier: verifier, http: http)
+    try secrets.set(String(decoding: JSONEncoder().encode(done), as: UTF8.self), for: .youtube)
+    channel = done.channel
+    try await store.know([.youtube: done.channelID])
+  }
+
+  func disconnectYouTube() throws {
+    try secrets.remove(.youtube)
+    channel = nil
+  }
+
+  private func runYouTube(_ library: Library, now began: Date) async {
+    let (store, start) = (library.store, Date.now)
+    // An upload can take hours, and what was in time when it started may be too late when it ends.
+    let clock = { began.addingTimeInterval(Date.now.timeIntervalSince(start)) }
+    guard let read = try? await store.library(at: began) else { return }
+    let waiting = ReelEntry.group(read.reels, read.posts).filter { Self.youTubePost(of: $0) != nil }
+      .sorted { ($0.draft.scheduledAt ?? .distantFuture) < ($1.draft.scheduledAt ?? .distantFuture) }
+    youTubeProblems = youTubeProblems.filter { id, _ in waiting.contains { $0.id == id } }
+    guard !waiting.isEmpty else { return }
+    var left = waiting
+    func mark(_ problem: Problem, _ entries: [ReelEntry]) {
+      for entry in entries { youTubeProblems[entry.id] = Self.youTubePost(of: entry).flatMap { Self.seen(problem, for: $0, at: clock()) } }
+    }
+    do {
+      guard let keys = try youTubeKeys() else { return mark(.notConnected(.youtube), waiting) }
+      try await store.know([.youtube: keys.channelID])
+      let youtube = try await YouTube(keys, http: http)
+      for entry in waiting {
+        // As it is now: the one before may have taken an hour.
+        guard let entry = try await stored(entry.id, in: store), let post = Self.youTubePost(of: entry) else { continue }
+        if Task.isCancelled { return }
+        guard !recalling.contains(entry.id) else { continue }
+        current[.youTube] = entry.id
+        defer { (current[.youTube], youTubeSteps[entry.id]) = (nil, nil) }
+        do {
+          defer { left.removeAll { $0.id == entry.id } }
+          try await handToYouTube(entry.reel, post, youtube, keys, library, clock)
+          youTubeProblems[entry.id] = nil
+        } catch {
+          if Task.isCancelled { return }
+          switch error {
+          // The others would meet the same.
+          case YouTubeError.offline, YouTubeError.expired:
+            left.insert(entry, at: 0)
+            throw error
+          case YouTubeError.usedUp: mark(.youTubeUsedUp, [entry])
+          case YouTubeError.otherChannel: mark(.otherAccount(.youtube), [entry])
+          case is YouTubeError: mark(.youTubeRefused, [entry])
+          default: mark(.video, [entry])
+          }
+        }
+      }
+    } catch {
+      if Task.isCancelled { return }
+      switch error {
+      case YouTubeError.expired: mark(.youTubeExpired, left)
+      case YouTubeError.offline: mark(.offline, left)
+      default: mark(.youTubeRefused, left)
+      }
+    }
+  }
+
+  private static func youTubePost(of entry: ReelEntry) -> Post? {
+    entry.posts.first { $0.platform == .youtube && [.scheduled, .unknown].contains($0.status) }
+  }
+
+  /// One that is already on the channel goes out by itself, whatever is wrong here. Only its result is missing.
+  private static func seen(_ problem: Problem, for post: Post, at now: Date) -> Problem? {
+    guard post.delivery.deliveredAt != nil else { return problem }
+    guard post.delivery.externalID != nil, post.scheduledAt.map({ $0 <= now }) ?? false else { return nil }
+    return switch problem {
+    case .notConnected, .otherAccount, .youTubeExpired: .youTubeUnseen
+    default: nil
+    }
+  }
+
+  private static func watch(_ id: String) -> String { "https://www.youtube.com/shorts/\(id)" }
+
+  private func handToYouTube(
+    _ reel: Reel, _ post: Post, _ youtube: YouTube, _ keys: YouTubeKeys, _ library: Library, _ clock: () -> Date
+  ) async throws {
+    let store = library.store
+    var upload = try await store.youTubeUpload(of: post.id)
+    if let upload, upload.mayHaveVideo, upload.channelID != keys.channelID { throw YouTubeError.otherChannel(upload.channel) }
+    if let old = upload, old.attempt != post.attempt {
+      // An earlier try. If it left a video, that one is used or taken away: two would be the same reel twice.
+      do {
+        if let id = try await clear(old, of: post, youtube, store) { return try await isOut(post, id, in: store, at: clock()) }
+      } catch YouTubeError.missing {
+        // Nobody can say whether it did, but the user.
+        try await store.markSent(post, at: clock())
+        try await store.absorb([.lost(post)], at: clock())
+        return
+      }
+      upload = nil
+    }
+    if let id = upload?.videoID { return try await follow(post, id, youtube, store, now: clock()) }
+    // Not known by its number, so nobody can look at it but the user.
+    guard post.status == .scheduled else { return }
+    guard post.account == keys.channelID else { throw YouTubeError.otherChannel("") }
+    if post.isTooLate(at: clock()) && upload?.isLastSent != true {
+      // Without its last piece there is no video, and it is too late for one.
+      return try await miss(post, in: store, at: clock())
+    }
+    guard let file = library.media.url(reel.videoPath),
+      let size = try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int, size > 0
+    else { throw CocoaError(.fileNoSuchFile) }
+    var place = upload ?? YouTubeUpload(attempt: post.attempt, size: size, for: keys)
+    if place.session == nil {
+      let due = post.scheduledAt.flatMap { $0 > clock().addingTimeInterval(60) ? $0 : nil }
+      place.session = try await youtube.start(reel, size: size, due: due)
+      try await store.save(place, of: post.id)
+    }
+    guard let session = place.session else { return }
+    try await store.markSent(post, at: clock())
+    let activity = ProcessInfo.processInfo.beginActivity(
+      options: [.idleSystemSleepDisabled, .suddenTerminationDisabled], reason: "Uploading to YouTube")
+    defer { ProcessInfo.processInfo.endActivity(activity) }
+
+    do {
+      // Always asked first: the last answer may have been lost, with the video already there.
+      var progress = try await youtube.send(nil, at: 0, of: size, to: session)
+      let handle = try FileHandle(forReadingFrom: file)
+      defer { try? handle.close() }
+      while case .arrived(let offset) = progress {
+        try Task.checkCancellation()
+        guard !recalling.contains(reel.id) else { throw CancellationError() }
+        // YouTube makes a video whose time has passed public at once, so the rest of a late one stays here.
+        if post.isTooLate(at: clock()) { return try await miss(post, in: store, at: clock()) }
+        youTubeSteps[reel.id] = .toYouTube(Double(offset) / Double(size))
+        try handle.seek(toOffset: UInt64(offset))
+        guard let piece = try handle.read(upToCount: YouTube.piece), !piece.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        if offset + piece.count >= size && !place.isLastSent {
+          place.isLastSent = true  // before it goes, whatever comes back
+          try await store.save(place, of: post.id)
+        }
+        progress = try await youtube.send(piece, at: offset, of: size, to: session)
+      }
+      guard case .complete(let id) = progress else { return }
+      place.videoID = id
+      try await store.save(place, of: post.id)
+      try await store.absorb([.at(post, .waiting, id: id)], at: clock())
+      if let path = reel.coverPath, let cover = library.media.url(path), let jpeg = try? Data(contentsOf: cover) {
+        try? await youtube.setCover(jpeg, of: id)
+      }
+      if let late = try await store.posts().first(where: { $0.id == post.id }) {
+        try await follow(late, id, youtube, store, now: clock())
+      }
+    } catch YouTubeError.missing {
+      // The place for the bytes ran out. With the last piece sent, the video may be there all the same.
+      if place.isLastSent {
+        try await store.absorb([.lost(post)], at: clock())
+      } else {
+        try await store.save(YouTubeUpload?.none, of: post.id)
+      }
+    }
+  }
+
+  private func miss(_ post: Post, in store: ReelStore, at now: Date) async throws {
+    try await store.absorb([.missed(post)], at: now)  // one that was never sent, the store calls missed by itself
+    try await store.save(YouTubeUpload?.none, of: post.id)
+  }
+
+  private func isOut(_ post: Post, _ id: String, in store: ReelStore, at now: Date) async throws {
+    if post.status == .scheduled { try await store.markSent(post, at: now) }
+    try await store.absorb([.at(post, .published, id: id, url: Self.watch(id))], at: now)
+  }
+
+  /// After its time: is it public?
+  private func follow(_ post: Post, _ id: String, _ youtube: YouTube, _ store: ReelStore, now: Date) async throws {
+    if post.status == .scheduled && post.delivery.deliveredAt == nil {
+      try await store.absorb([.at(post, .waiting, id: id)], at: now)
+    }
+    guard let due = post.scheduledAt, due <= now else { return }
+    switch try await youtube.state(of: id) {
+    case .isPublic: try await isOut(post, id, in: store, at: now)
+    case .missing: try await store.absorb([.at(post, .failed, id: id, error: "gone")], at: now)
+    case .rejected: try await store.absorb([.at(post, .failed, id: id, error: "rejected")], at: now)
+    case .isPrivate:
+      // It takes a while. After that YouTube is keeping it private, and only the user can change that, there.
+      guard now.timeIntervalSince(due) > 3600 else { return }
+      try await store.absorb(
+        [.at(post, .unknown, id: id, url: "https://studio.youtube.com/video/\(id)/edit", error: "private")], at: now)
+    }
+  }
+
+  /// The upload whatever approval it was for: a video that is there goes out by itself.
+  private func takeBackFromYouTube(_ post: Post, in store: ReelStore) async throws {
+    guard let upload = try await store.youTubeUpload(of: post.id) else { return }
+    guard upload.mayHaveVideo else { return try await store.save(YouTubeUpload?.none, of: post.id) }
+    if let id = try await clear(upload, of: post, try await youTube(for: upload), store) {
+      try await isOut(post, id, in: store, at: .now)
+      throw StoreError.notEditable
+    }
+  }
+
+  /// The user looked, and it is not public. A video that stayed private could still become so.
+  private func clearFromYouTube(_ post: Post, in store: ReelStore) async throws {
+    guard let upload = try await store.youTubeUpload(of: post.id) else { return }
+    do {
+      if let id = try await clear(upload, of: post, try await youTube(for: upload), store) {
+        try await isOut(post, id, in: store, at: .now)
+        throw StoreError.changed
+      }
+    } catch YouTubeError.missing where upload.videoID == nil {
+      // The right channel was asked and cannot say any more, so what the user saw is all there is.
+      try await store.save(YouTubeUpload?.none, of: post.id)
+    }
+  }
+
+  /// Signed in to the channel that this upload is on. No other can see the video, and would take it for gone.
+  private func youTube(for upload: YouTubeUpload) async throws -> YouTube {
+    guard let keys = try youTubeKeys() else { throw YouTubeError.expired }
+    guard keys.channelID == upload.channelID else { throw YouTubeError.otherChannel(upload.channel) }
+    return try await YouTube(keys, http: http)
+  }
+
+  /// Deletes what an upload left on the channel. When people see it already it stays, and this is its number.
+  private func clear(_ upload: YouTubeUpload, of post: Post, _ youtube: YouTube, _ store: ReelStore) async throws -> String? {
+    if let id = try await video(of: upload, youtube) {
+      if try await youtube.state(of: id) == .isPublic { return id }
+      try await youtube.delete(id)
+    }
+    try await store.save(YouTubeUpload?.none, of: post.id)
+    return nil
+  }
+
+  /// The video an upload left, if it left one. Throws when that cannot be known.
+  private func video(of upload: YouTubeUpload, _ youtube: YouTube) async throws -> String? {
+    if let id = upload.videoID { return id }
+    guard upload.isLastSent, let session = upload.session else { return nil }
+    guard case .complete(let id) = try await youtube.send(nil, at: 0, of: upload.size, to: session) else { return nil }
+    return id
+  }
+
   func connectFacebook(token: String, page: String, in store: ReelStore) async throws {
     guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
     _ = try await service.connectFacebook(token: token, page: page)
-    connected.insert(.facebook)
     facebook = .on
     await replies.refresh(in: store)
   }
 
   func disconnectFacebook(in store: ReelStore) async throws {
     try await replies.service(store)?.disconnectFacebook()
-    connected.remove(.facebook)
+    connected[.facebook] = nil
     facebook = Page.none
     await replies.refresh(in: store)
   }

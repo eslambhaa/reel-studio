@@ -144,7 +144,7 @@ struct SetupView: View {
   }
 }
 
-private struct Steps: View {
+struct Steps: View {
   let steps: [String]
   init(_ steps: [String]) { self.steps = steps }
 
@@ -172,7 +172,7 @@ struct SetupCard: View {
         IconView(.settings)
         VStack(alignment: .leading, spacing: 0) {
           Text("كمّل التجهيز: \(step.title)").font(.plex(15, .semibold))
-          Text("خطوة \(model.setup.number) من \(SetupStep.allCases.count). \(step == .test ? "فاضل نتأكد إن الملف بيوصل فعلًا." : "من غيرها مفيش ريل هينزل ولا رد هيوصل.")")
+          Text("خطوة \(model.setup.number) من \(SetupStep.allCases.count). \(step == .test ? "فاضل نتأكد إن الملف بيوصل فعلًا." : "من غيرها مفيش ريل هينزل على إنستجرام ولا رد هيوصل.")")
             .font(.plex(13)).foregroundStyle(.token(.muted))
         }
         .accessibilityElement(children: .combine)
