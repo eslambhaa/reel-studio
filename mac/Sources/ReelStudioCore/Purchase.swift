@@ -22,8 +22,10 @@ public struct Purchase: Equatable, Sendable {
 
   /// `built`: the day this app was made. The Mac's own clock is not asked: it can be wrong, and it can be changed.
   public init(_ text: String, publicKey: Data, built: Date) throws(PurchaseError) {
-    // Mail programs break long lines.
-    let parts = text.filter { !$0.isWhitespace }.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+    // Mail programs break long lines and add marks nobody sees, and people copy the words around the key.
+    let plain = String(text.unicodeScalars.filter { $0.isASCII && $0.value > 32 })
+    let key64 = plain.firstMatch(of: /RS1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}/).map { String($0.0) } ?? ""
+    let parts = key64.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
     guard parts.count == 3, parts[0] == Self.mark, let payload = Data(web64: parts[1]), let signature = Data(web64: parts[2]),
       let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey), key.isValidSignature(signature, for: payload),
       let read = try? JSONDecoder().decode(Payload.self, from: payload), let until = NumberDay.date(read.until)

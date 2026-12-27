@@ -3,9 +3,15 @@ import ReelStudioCore
 
 extension Replies.State {
   enum Fix {
-    case install, connect
+    case install, connect, facebook
 
-    var title: String { self == .install ? "شغّل الخدمة" : "اربط إنستجرام" }
+    var title: String {
+      switch self {
+      case .install: "شغّل الخدمة"
+      case .connect: "اربط إنستجرام"
+      case .facebook: "اربط الصفحة"
+      }
+    }
   }
 
   struct Words {
@@ -42,6 +48,11 @@ extension Replies.State {
       return Words(
         title: "الردود شغالة", detail: "آخر فحص للكومنتات\(account): \(ArabicDate.text(check, now: now)).",
         badge: Badge(text: "شغالة", icon: .check, ground: .good, ink: .goodInk))
+    case .unconfirmed(isSubscribed: false):
+      return Words(
+        title: "الردود لسه مش مؤكدة",
+        detail: "إنستجرام رفض يبعت الإشعارات لخدمتك، فاللي يدوس الزرار مش هيوصله الملف. اتأكد إن تطبيقك عند Meta منشور، وإن الاشتراك في comments وmessages وmessaging_postbacks مفتوح، وبعدها اربط تاني.",
+        fix: .connect, badge: Badge(text: "مش مؤكدة", icon: .help, ground: .warn, ink: .warnInk))
     case .unconfirmed:
       return Words(
         title: "الردود لسه مش مؤكدة",

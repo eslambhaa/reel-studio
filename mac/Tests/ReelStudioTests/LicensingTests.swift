@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import ReelStudioCore
 import Testing
+import os
 
 @testable import ReelStudio
 
@@ -15,7 +16,7 @@ import Testing
     try body(secrets)
   }
   private func open(_ secrets: SecretStore) -> Licensing {
-    Licensing(publicKey: key.publicKey.rawRepresentation, built: built, secrets: secrets)
+    Licensing(publicKey: key.publicKey.rawRepresentation.base64EncodedString(), built: built, secrets: secrets)
   }
 
   @Test func aBuildWithoutOurKeyAsksForNothing() {
@@ -45,5 +46,28 @@ import Testing
       #expect(licensing.state == .tooNew(updatesUntil: Licensing.day("2026-12-31")!))
       #expect(licensing.state.text.contains("31 ديسمبر"))
     }
+  }
+
+  /// A bad paste into licence.pub must not give the app away, or tell customers that their key is wrong.
+  @Test func aBrokenBuildIsClosedAndSaysWhoseFaultItIs() {
+    for text in ["not base64!", "AAAA", ""] {
+      with { secrets in
+        let licensing = Licensing(publicKey: text, built: built, secrets: secrets)
+        #expect(licensing.state == .brokenBuild && !licensing.state.isOpen)
+      }
+    }
+  }
+
+  /// Opening the customer's file would upgrade it, and their own older version could not read it any more.
+  @Test func aClosedAppDoesNotTouchTheFile() async throws {
+    let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.\(UUID())")
+    let opened = OSAllocatedUnfairLock(initialState: false)
+    let model = AppModel(licensing: open(secrets)) {
+      opened.withLock { $0 = true }
+      throw DatabaseError.damaged
+    }
+    await model.load()
+    let wasOpened = opened.withLock(\.self)
+    #expect(!wasOpened && model.library == nil)
   }
 }

@@ -99,7 +99,16 @@ struct SetupView: View {
       Steps(["اعمل حساب مجاني على Cloudflare، أو ادخل على حسابك.", "دوس «اعمل المفتاح»، وانسخ المفتاح اللي هيظهر.", "الصقه هنا وشغّل الخدمة."])
       Button("اعمل حساب Cloudflare") { NSWorkspace.shared.open(SetupLinks.cloudflareAccount) }.buttonStyle(QuietButton())
       ServiceForm(model: model, store: library.store)
-    case .instagram: InstagramForm(model: model, store: library.store)
+    case .instagram:
+      Steps([
+        "افتح صفحة Meta للمطورين بحساب فيسبوك بتاعك، واعمل تطبيق جديد لإدارة المحتوى والرسايل على إنستجرام.",
+        "ضيف حساب إنستجرام للتطبيق، واسمحله بالصلاحيات: الأساسية، النشر، الكومنتات، الرسايل، والأرقام.",
+        "في الإشعارات (Webhooks): الصق العنوان وكلمة التأكيد اللي تحت، وافتح الاشتراك في comments وmessages وmessaging_postbacks.",
+        "في الإعدادات الأساسية: الصق عنوان سياسة الخصوصية، وانسخ المفتاح السري (App secret).",
+        "انشر التطبيق (Publish)، وبعدها اعمل مفتاح الوصول (Access token) وانسخه.",
+      ])
+      if model.replies.state != .notConnected { RepliesStatus(model: model) }
+      InstagramForm(model: model, store: library.store)
     case .test: test
     }
   }
@@ -108,7 +117,7 @@ struct SetupView: View {
     let hasWord = model.replies.rules.contains { $0.isOn && !$0.mediaIDs.isEmpty }
     let last = model.replies.log.first?.result
     if !hasWord {
-      Steps(["اختار ريل موجود على حسابك، واكتبله كلمة ورابط."])
+      Steps(["اختار ريل موجود على حسابك، واكتبله كلمة ورابط. لو الحساب جديد، نزّل عليه أي ريل من الموبايل الأول."])
       Button("ضيف كلمة لريل") { Task { await model.show(.replies) } }.buttonStyle(PrimaryButton())
     } else {
       Steps([
@@ -163,7 +172,7 @@ struct SetupCard: View {
         IconView(.settings)
         VStack(alignment: .leading, spacing: 0) {
           Text("كمّل التجهيز: \(step.title)").font(.plex(15, .semibold))
-          Text("خطوة \(model.setup.number) من \(SetupStep.allCases.count). من غيره مفيش ريل هينزل ولا رد هيوصل.")
+          Text("خطوة \(model.setup.number) من \(SetupStep.allCases.count). \(step == .test ? "فاضل نتأكد إن الملف بيوصل فعلًا." : "من غيرها مفيش ريل هينزل ولا رد هيوصل.")")
             .font(.plex(13)).foregroundStyle(.token(.muted))
         }
         .accessibilityElement(children: .combine)

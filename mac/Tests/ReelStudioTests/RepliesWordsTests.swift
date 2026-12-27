@@ -15,7 +15,7 @@ import Testing
   @Test func everyStateSaysWhatItIsAndWhatToDo() throws {
     let states: [Replies.State] =
       [
-        .notInstalled, .notConnected, .unconfirmed, .unknown(isBehind: false), .unknown(isBehind: true),
+        .notInstalled, .notConnected, .unconfirmed(isSubscribed: true), .unconfirmed(isSubscribed: false), .unknown(isBehind: false), .unknown(isBehind: true),
         .working(try status()),
       ] + Replies.Stop.allCases.map { .stopped($0) }
     var seen: Set<String> = []

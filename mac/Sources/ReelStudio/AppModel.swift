@@ -76,6 +76,8 @@ final class AppModel {
   private(set) var setup = SetupProgress()
   private(set) var hasReadSetup = false
   private(set) var feed: Feed?
+  /// A form the health check asked the accounts card to open.
+  var wantedForm: Replies.State.Fix?
 
   /// Where the newest version and the videos are written. Without it the app does not mention either.
   nonisolated static var feedAddress: URL? {
@@ -85,7 +87,7 @@ final class AppModel {
   /// A newer version than this one, and where it is.
   var update: (version: String, download: URL)? {
     guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
-    return feed?.update(from: current)
+    return feed?.update(from: current, paidUntil: licensing.state == .notNeeded ? nil : licensing.paidUntil ?? .distantPast)
   }
 
   func readFeed() async {
@@ -98,10 +100,11 @@ final class AppModel {
   /// Looks at what works, and remembers it.
   func noteSetup() async {
     guard let store = library?.store else { return }
-    if !hasReadSetup, let saved = try? await store.setting(.setup, as: SetupProgress?.self) {
-      setup = saved ?? SetupProgress()
+    if !hasReadSetup {
+      // Not read is not the same as not started: writing now would lose how far they got.
+      guard let saved = try? await store.setup() else { return }
+      (setup, hasReadSetup) = (saved, true)
     }
-    hasReadSetup = true
     switch replies.state {
     case .loading, .notInstalled, .unknown, .stopped(.notOurs), .stopped(.keys): break
     case .working, .unconfirmed, .stopped(.instagram), .stopped(.silent): await see(.instagram)
@@ -217,6 +220,8 @@ final class AppModel {
 
   func load(at now: Date = .now) async {
     defer { isLoaded = true }
+    // Opening the file can upgrade it, and then the older version that the customer paid for could not read it.
+    guard licensing.state.isOpen else { return }
     do {
       let library = try await opened()
       let read = try await library.store.library(at: now)

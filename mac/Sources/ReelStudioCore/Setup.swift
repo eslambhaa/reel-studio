@@ -22,26 +22,37 @@ public struct SetupProgress: Codable, Equatable, Sendable {
   }
 }
 
+extension ReelStore {
+  /// None saved is a new start. One that cannot be read throws.
+  public func setup() throws -> SetupProgress { try setting(.setup, as: SetupProgress.self) ?? SetupProgress() }
+}
+
 /// A small file on the web: the newest version, and where the videos are. It can change without a new app.
 public struct Feed: Equatable, Sendable {
   public let version: String?
   public let download: URL?
+  /// The day the newest version was made: whether it is covered by what a customer bought.
+  public let built: Date?
+  /// Where the older versions are.
+  public let older: URL?
   public let videos: [SetupStep: URL]
 
   private struct File: Decodable {
-    let version: String?
-    let download: String?
+    let version, download, built, older: String?
     let videos: [String: String]?
   }
 
-  /// nil when it is not what it should be. An address that is not https is left out.
-  public init?(_ data: Data) {
+  /// nil when it is not what it should be. An address that is not https is left out, and so is an app that is not on
+  /// the file's own host: whoever gets to change this file must not be able to hand customers another app.
+  public init?(_ data: Data, from host: String) {
     guard data.count < 100_000, let file = try? JSONDecoder().decode(File.self, from: data) else { return nil }
     func safe(_ text: String?) -> URL? {
       text.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" && $0.host()?.isEmpty == false ? $0 : nil }
     }
     version = file.version.flatMap { Self.parts($0) == nil ? nil : $0 }
-    download = safe(file.download)
+    func ours(_ text: String?) -> URL? { safe(text).flatMap { $0.host()?.lowercased() == host.lowercased() ? $0 : nil } }
+    (download, older) = (ours(file.download), ours(file.older))
+    built = file.built.flatMap(NumberDay.date)
     var videos: [SetupStep: URL] = [:]
     for (name, address) in file.videos ?? [:] {
       if let step = SetupStep(rawValue: name), let url = safe(address) { videos[step] = url }
@@ -49,8 +60,9 @@ public struct Feed: Equatable, Sendable {
     self.videos = videos
   }
 
-  /// Where to get a version newer than this one.
-  public func update(from current: String) -> (version: String, download: URL)? {
+  /// Where to get a version newer than this one. `paidUntil`: none that was made later, because it would not open.
+  public func update(from current: String, paidUntil: Date? = nil) -> (version: String, download: URL)? {
+    if let paidUntil { guard let built, built <= paidUntil else { return nil } }
     guard let version, let download, let new = Self.parts(version), let old = Self.parts(current) else { return nil }
     let length = max(new.count, old.count)
     let padded = { (parts: [Int]) in parts + Array(repeating: 0, count: length - parts.count) }
@@ -64,7 +76,7 @@ public struct Feed: Equatable, Sendable {
 
   public static func read(_ url: URL, http: HTTP = Web.http) async -> Feed? {
     guard let (data, response) = try? await http(URLRequest(url: url)), response.statusCode == 200 else { return nil }
-    return Feed(data)
+    return Feed(data, from: url.host() ?? "")
   }
 }
 

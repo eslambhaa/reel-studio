@@ -29,7 +29,8 @@ final class Replies {
     case loading, notInstalled, notConnected
     case working(ReplyStatus)
     /// It looks for comments, but Instagram has never told it anything, so pressing the button would do nothing.
-    case unconfirmed
+    /// `isSubscribed`: whether Instagram agreed to tell it when it was connected.
+    case unconfirmed(isSubscribed: Bool)
     case stopped(Stop)
     /// This Mac cannot ask it now. The replies do not need this Mac. `isBehind`: a change here has not reached it.
     case unknown(isBehind: Bool)
@@ -67,6 +68,9 @@ final class Replies {
   /// Typed and not saved. Here and not in the page, so closing the window loses nothing.
   var typed: ReplyTexts?
   var form: RuleForm?
+  /// Pasted and not used yet. In memory only, and here for the same reason: the page they are on changes by itself.
+  var typedCloudflareKey = ""
+  var typedKeys = InstagramKeys()
 
   static let logOnScreen = 100
   /// The service looks every five minutes.
@@ -179,7 +183,7 @@ final class Replies {
     if let seen = status.lastCheck ?? status.connectedAt, now.timeIntervalSince(seen) > silence {
       return .stopped(.silent)
     }
-    if status.lastEvent == nil { return status.badSignature == nil ? .unconfirmed : .stopped(.wrongSecret) }
+    if status.lastEvent == nil { return status.badSignature == nil ? .unconfirmed(isSubscribed: status.isSubscribed) : .stopped(.wrongSecret) }
     return .working(status)
   }
 

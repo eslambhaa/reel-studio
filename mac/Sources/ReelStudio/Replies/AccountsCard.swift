@@ -41,6 +41,15 @@ struct AccountsCard: View {
         }
       }
     }
+    .onChange(of: model.wantedForm, initial: true) {
+      switch model.wantedForm {
+      case .install?: isInstalling = true
+      case .connect?: isConnecting = true
+      case .facebook?: isAddingPage = true
+      case nil: return
+      }
+      model.wantedForm = nil
+    }
     .confirmationDialog("تفصل إنستجرام؟", isPresented: $isDisconnecting) {
       Button("افصل", role: .destructive) { attempt { try await replies.disconnect(in: store) } }
     } message: {

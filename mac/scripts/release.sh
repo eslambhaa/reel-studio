@@ -6,7 +6,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 : "${SIGN_ID:?the name of the Developer ID certificate}" "${NOTARY_PROFILE:?the notarytool profile}"
-[ -s licence.pub ] || { echo "licence.pub is missing: anyone could use this build without paying" >&2; exit 1; }
+# Without it anyone could use this build, and with a wrong one no customer could.
+[ -s licence.pub ] && [ "$(tr -d '[:space:]' < licence.pub)" = "$(swift run -q licence-tool public)" ] || {
+  echo "licence.pub is missing, or is not the public half of your signing key" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "There are changes that are not committed" >&2; exit 1; }
 ./scripts/build-app.sh
 version=$(cat VERSION) app="build/Reel Studio.app" image="build/Reel Studio $(cat VERSION).dmg"

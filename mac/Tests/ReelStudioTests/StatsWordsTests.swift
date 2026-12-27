@@ -44,15 +44,17 @@ import Testing
   @Test func healthNamesTheFirstThingThatIsWrong() throws {
     let status = try JSONDecoder().decode(ReplyStatus.self, from: Data(#"{"version": 1, "connected": true, "reels": 0}"#.utf8))
     let states: [Replies.State] =
-      [.loading, .notInstalled, .notConnected, .unconfirmed, .unknown(isBehind: false)] + Replies.Stop.allCases.map { .stopped($0) }
+      [.loading, .notInstalled, .notConnected, .unconfirmed(isSubscribed: true), .unconfirmed(isSubscribed: false), .unknown(isBehind: false)] + Replies.Stop.allCases.map { .stopped($0) }
     for state in states {
-      let lines = HealthLine.all(state, connected: [])
+      let lines = HealthLine.all(state, page: nil)
       #expect(lines.count == 3 && lines.contains { $0.level != .good }, "\(state)")
       for line in lines where line.level == .bad { #expect(line.fix != nil, "\(state): \(line.title)") }
       let first = try #require(lines.firstIndex { $0.level != .good })
       if state == .stopped(.notUpdated) { continue }  // Instagram itself is fine then
       #expect(lines.suffix(from: first).allSatisfy { $0.level != .good }, "\(state)")
     }
-    #expect(HealthLine.all(.working(status), connected: [.facebook]).allSatisfy { $0.level == .good })
+    #expect(HealthLine.all(.working(status), page: .on).allSatisfy { $0.level == .good })
+    let expired = HealthLine.all(.working(status), page: .expired)
+    #expect(expired.last?.level == .bad && expired.last?.fix == .facebook)
   }
 }

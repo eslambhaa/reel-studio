@@ -18,7 +18,7 @@ struct HealthLine: Equatable {
   }
 
   /// Everything between a comment and its file, and between a reel and the people, in the order it breaks.
-  static func all(_ state: Replies.State, connected: Set<Platform>) -> [HealthLine] {
+  static func all(_ state: Replies.State, page: Publisher.Page?) -> [HealthLine] {
     let service = "خدمتك على Cloudflare"
     func after(_ first: HealthLine) -> [HealthLine] {
       [first] + ["إنستجرام", "إشعارات إنستجرام"].map { HealthLine(title: $0, detail: "هيبان بعد حل اللي فوق.", level: .unknown, fix: nil) }
@@ -54,7 +54,12 @@ struct HealthLine: Equatable {
       default: ("هتبان بعد حل اللي فوق.", .unknown, nil)
       }
     lines.append(HealthLine(title: "إشعارات إنستجرام", detail: signals.0, level: signals.1, fix: signals.2))
-    if connected.contains(.facebook) { lines.append(HealthLine(title: "صفحة فيسبوك", detail: "مربوطة.", level: .good, fix: nil)) }
+    switch page {
+    case .on?: lines.append(HealthLine(title: "صفحة فيسبوك", detail: "مربوطة.", level: .good, fix: nil))
+    case .expired?:
+      lines.append(HealthLine(title: "صفحة فيسبوك", detail: "الربط انتهى، فالريلز مش هتنزل عليها.", level: .bad, fix: .facebook))
+    default: break  // not used, or not asked yet
+    }
     return lines
   }
 }
@@ -63,7 +68,8 @@ struct HealthCard: View {
   let model: AppModel
 
   var body: some View {
-    let lines = HealthLine.all(model.replies.state, connected: model.publisher.connected)
+    let words = model.replies.state.words(now: model.now)
+    let lines = HealthLine.all(model.replies.state, page: model.publisher.facebook)
     Card("فحص الحالة", .check) {
       ForEach(lines, id: \.title) { line in
         HStack(spacing: 12) {
@@ -74,9 +80,11 @@ struct HealthCard: View {
           .accessibilityElement(children: .combine)
           Spacer(minLength: 0)
           line.badge
+          if let fix = line.fix { Button(fix.title) { model.wantedForm = fix }.buttonStyle(QuietButton()) }
         }
         .frame(minHeight: 48)
       }
+      if words.fix != nil || !model.replies.state.isConnected { Note(words.detail) }
     }
   }
 }

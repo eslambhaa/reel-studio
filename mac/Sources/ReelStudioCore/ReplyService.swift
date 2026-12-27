@@ -22,6 +22,8 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   public let problem: ReplyProblem?
   /// The last time Instagram itself told the service something. Pressing a button reaches it only this way.
   public let lastEvent: Date?
+  /// Instagram agreed to tell the service when it was connected.
+  public let isSubscribed: Bool
   /// Someone called with a wrong signature. With no good one at all, the app's secret was copied wrong.
   public let badSignature: Date?
   /// The Facebook page it publishes on.
@@ -30,7 +32,7 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   /// How many words it answers.
   public let reels: Int
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -39,6 +41,7 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     }
     version = try values.decode(Int.self, forKey: .version)
     isConnected = try values.decode(Bool.self, forKey: .connected)
+    isSubscribed = try values.decodeIfPresent(Bool.self, forKey: .live) ?? true
     isFacebookExpired = try values.decodeIfPresent(Bool.self, forKey: .facebookExpired) ?? false
     facebook = try values.decodeIfPresent(String.self, forKey: .facebook)
     username = try values.decodeIfPresent(String.self, forKey: .username)

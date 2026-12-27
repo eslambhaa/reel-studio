@@ -35,7 +35,7 @@ struct RootView: View {
     if model.screen == .settings {
       scrolling { SettingsView(model: model, theme: $theme, appearance: $appearance) }
     } else if !model.licensing.state.isOpen {
-      LicenceView(licensing: model.licensing)
+      LicenceView(model: model)
     } else if let problem = model.problem {
       ErrorView(problem: problem)
     } else if let library = model.library, model.isLoaded {

@@ -30,6 +30,8 @@ import Testing
     let text = try Purchase.issue(updatesUntil: until, privateKey: key)
     let broken = "  \(text.prefix(40))\r\n\(text.dropFirst(40))\u{a0}\n"
     #expect((try? Purchase(broken, publicKey: publicKey, built: until)) != nil)
+    let mail = "مفتاحك يا فلان:\u{200f} \u{202b}\(text)\u{202c}\nشكرًا"
+    #expect((try? Purchase(mail, publicKey: publicKey, built: until)) != nil)
   }
 
   @Test func anythingElseIsRefused() throws {
@@ -39,7 +41,7 @@ import Testing
     let longer = Data(#"{"id":"\#(UUID())","until":"2099-12-31"}"#.utf8).base64EncodedString().replacing("=", with: "")
     for bad in [
       "", "RS1", "RS1..", other, text.replacing("RS1", with: "RS2"), String(text.dropLast()),
-      "RS1.\(longer).\(parts[2])", text + "." + parts[2],
+      "RS1.\(longer).\(parts[2])", String(text.dropFirst(6)),
     ] {
       #expect(throws: PurchaseError.bad, "\(bad.prefix(20))") { try Purchase(bad, publicKey: publicKey, built: until) }
     }
