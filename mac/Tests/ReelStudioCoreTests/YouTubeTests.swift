@@ -25,10 +25,10 @@ private func client(
 
     let fake = FakeHTTP { call, _ in
       call.path == "/token"
-        ? .json(#"{"access_token": "a", "refresh_token": "r"}"#) : .json(#"{"items": [{"snippet": {"title": "قناتي"}}]}"#)
+        ? .json(#"{"access_token": "a", "refresh_token": "r"}"#) : .json(#"{"items": [{"id": "UC1", "snippet": {"title": "قناتي"}}]}"#)
     }
     let done = try await YouTube.finishSignIn(keys, code: "c+d", redirect: "http://127.0.0.1:5000", verifier: "v", http: fake.http)
-    #expect(done.refreshToken == "r" && done.channel == "قناتي" && done.clientID == "id")
+    #expect(done.refreshToken == "r" && done.channel == "قناتي" && done.channelID == "UC1" && done.clientID == "id")
     let body = try #require(await fake.calls.first?.body)
     #expect(body.contains("code=c%2Bd") && body.contains("client_secret=secret%2Bx") && body.contains("code_verifier=v"))
   }
@@ -121,7 +121,7 @@ private func client(
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)
       let entry = try await store.save(ReelDraft(reel: sampleReel(), platforms: [.youtube], scheduledAt: nil), at: .now)
-      var upload = YouTubeUpload(attempt: 5, size: 9)
+      var upload = YouTubeUpload(attempt: 5, size: 9, for: keys)
       (upload.session, upload.isLastSent) = (URL(string: session), true)
       try await store.save(upload, of: entry.posts[0].id)
       let read = try await ReelStore(directory: directory).youTubeUpload(of: entry.posts[0].id)

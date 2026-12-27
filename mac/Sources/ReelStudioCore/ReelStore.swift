@@ -84,10 +84,30 @@ public actor ReelStore {
       for var post in seen.posts where post.status != .scheduled {
         if post.status == .draft { try post.apply(.submit, at: now) }
         if post.status == .awaitingApproval, let due = post.scheduledAt, due <= now { throw StoreError.timePassed }
-        try post.apply(.approve, at: now)
+        try approve(&post, at: now)
         try write(post)
       }
       return try saved(seen.id)
+    }
+  }
+
+  /// For the account that is connected now, and no other.
+  func approve(_ post: inout Post, at now: Date) throws {
+    try post.apply(.approve, at: now)
+    post.account = try setting(.accounts, as: [String: String].self)?[post.platform.rawValue]
+  }
+
+  /// What is connected now. What was approved before anything was connected is for the first account that is.
+  public func know(_ accounts: [Platform: String]) throws {
+    try database.transaction {
+      let before = try setting(.accounts, as: [String: String].self) ?? [:]
+      let known = before.merging(accounts.map { ($0.key.rawValue, $0.value) }) { $1 }
+      if known != before { try set(known, for: .accounts) }
+      for var post in try posts() where post.status == .scheduled && post.account == nil {
+        guard let account = known[post.platform.rawValue] else { continue }
+        post.account = account
+        try write(post)
+      }
     }
   }
 
@@ -211,11 +231,11 @@ public actor ReelStore {
     try database.run(
       """
       INSERT INTO posts (id, reel_id, platform, status, scheduled_at, approved_at, sent_at, delivered_at, published_at,
-        external_id, external_url, last_error, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        external_id, external_url, last_error, attempt, account) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET status = excluded.status, scheduled_at = excluded.scheduled_at,
         approved_at = excluded.approved_at, sent_at = excluded.sent_at, delivered_at = excluded.delivered_at,
         published_at = excluded.published_at, external_id = excluded.external_id, external_url = excluded.external_url,
-        last_error = excluded.last_error, attempt = excluded.attempt
+        last_error = excluded.last_error, attempt = excluded.attempt, account = excluded.account
       """,
       [
         .text(post.id.uuidString), .text(post.reelID.uuidString), .text(post.platform.rawValue),
@@ -224,7 +244,7 @@ public actor ReelStore {
         SQLValue(post.delivery.deliveredAt.map(StoredDate.text)),
         SQLValue(post.delivery.publishedAt.map(StoredDate.text)), SQLValue(post.delivery.externalID),
         SQLValue(post.delivery.url?.absoluteString), SQLValue(post.delivery.failure),
-        .integer(Int64(post.attempt)),
+        .integer(Int64(post.attempt)), SQLValue(post.account),
       ])
   }
 
@@ -232,7 +252,7 @@ public actor ReelStore {
     try database.query(
       """
       SELECT id, reel_id, platform, status, scheduled_at, approved_at, sent_at, delivered_at, published_at, external_id,
-        external_url, last_error, attempt
+        external_url, last_error, attempt, account
       FROM posts ORDER BY id
       """
     ) { row in
@@ -250,6 +270,7 @@ public actor ReelStore {
         sentAt: sent, deliveredAt: delivered, publishedAt: published, externalID: row.text(9),
         url: row.text(10).flatMap(URL.init(string:)), failure: row.text(11))
       post.attempt = Int(row.integer(12))
+      post.account = row.text(13)
       return post
     }
   }

@@ -29,10 +29,12 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   /// The Facebook page it publishes on.
   public let facebook: String?
   public let isFacebookExpired: Bool
+  /// Where it publishes now, by the platforms' own numbers.
+  public let accounts: [Platform: String]
   /// How many words it answers.
   public let reels: Int
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -45,6 +47,10 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     isFacebookExpired = try values.decodeIfPresent(Bool.self, forKey: .facebookExpired) ?? false
     facebook = try values.decodeIfPresent(String.self, forKey: .facebook)
     username = try values.decodeIfPresent(String.self, forKey: .username)
+    accounts = [
+      .instagram: try values.decodeIfPresent(String.self, forKey: .account),
+      .facebook: try values.decodeIfPresent(String.self, forKey: .page),
+    ].compactMapValues(\.self)
     (lastEvent, badSignature) = (try date(.lastEvent), try date(.badSignature))
     (lastCheck, lastReply, connectedAt) = (try date(.lastCheck), try date(.lastReply), try date(.connectedAt))
     // A newer service can have a problem this app has no name for. It is still a problem.

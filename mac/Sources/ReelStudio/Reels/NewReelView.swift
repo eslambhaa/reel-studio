@@ -73,6 +73,10 @@ struct PlatformRows: View {
       SwitchRow(title: platform.title, detail: platform.limit, isOn: $draft.platform(platform))
       if platform != offered.last { Rectangle().fill(.token(.border)).frame(height: 1) }
     }
+    // It often starts as the name of the file, and only YouTube shows it to people.
+    if draft.platforms.contains(.youtube), !draft.reel.title.isEmpty {
+      Note("يوتيوب هيعرض العنوان ده للناس: «\(draft.reel.title)».")
+    }
   }
 }
 

@@ -33,7 +33,7 @@ struct AccountsCard: View {
           facebook
         }
         Rectangle().fill(.token(.border)).frame(height: 1)
-        YouTubeForm(model: model)
+        YouTubeForm(model: model, store: store)
       }
       .disabled(isWorking)
       if isWorking {

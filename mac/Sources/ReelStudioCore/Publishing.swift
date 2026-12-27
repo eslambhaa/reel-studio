@@ -36,8 +36,10 @@ public struct PostOrder: Encodable, Equatable, Sendable {
   public let caption: String
   public let video: String
   public let cover: String?
+  /// The service refuses it when another account is connected there.
+  public let account: String?
 
-  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover }
+  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, account }
 
   public func encode(to encoder: any Encoder) throws {
     var values = encoder.container(keyedBy: Key.self)
@@ -48,6 +50,7 @@ public struct PostOrder: Encodable, Equatable, Sendable {
     try values.encode(caption, forKey: .caption)
     try values.encode(video, forKey: .video)
     try values.encode(cover, forKey: .cover)  // null, not missing: the service wants to be told
+    try values.encode(account, forKey: .account)
   }
 }
 
@@ -101,7 +104,7 @@ extension Post {
     guard let scheduledAt, status == .scheduled else { return nil }
     return PostOrder(
       reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption,
-      video: upload.video, cover: upload.cover)
+      video: upload.video, cover: upload.cover, account: account)
   }
 
   /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.
@@ -229,7 +232,7 @@ extension ReelStore {
     try change(id) { post in
       guard [.failed, .missed].contains(post.status) else { throw StoreError.changed }
       try post.reschedule(to: now.addingTimeInterval(5), at: now)
-      try post.apply(.approve, at: now)
+      try approve(&post, at: now)
     }
   }
 

@@ -158,6 +158,8 @@ public enum SettingKey: String, Sendable {
   case setup
   /// Whose numbers are kept here.
   case numbersAccount
+  /// Which account each platform is connected to, by its number there.
+  case accounts
 }
 
 extension ReelStore {

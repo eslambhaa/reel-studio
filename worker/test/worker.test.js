@@ -448,3 +448,17 @@ test("a message of unknown length is not read", async () => {
   const res = await service.fetch(new Request("https://s/webhook", { method: "POST", body, duplex: "half" }), env, ctx);
   assert.equal(res.status, 411);
 });
+
+test("a name stuck in a message that never ended goes too, also with nothing connected", async () => {
+  const about = JSON.stringify({ reel: "r", username: "fan", text: "t" });
+  const put = (id, at) => env.DB.sqlite.prepare("INSERT INTO claims (comment_id, state, at, about) VALUES (?, 'sending', ?, ?)").run(id, at, about);
+  const left = () => env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE about IS NOT NULL").get().n;
+  await send("GET", "/status");
+  put("now", new Date().toISOString());
+  assert.equal((await send("DELETE", "/person?username=fan")).status, 200);
+  assert.equal(left(), 0);
+  await send("DELETE", "/connection");
+  put("old", new Date(Date.now() - 86400_000).toISOString());
+  await sweep(env, new Date(Date.now() + 86400_000 * 2));
+  assert.equal(left(), 0);
+});

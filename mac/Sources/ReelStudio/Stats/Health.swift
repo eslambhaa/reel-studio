@@ -84,7 +84,7 @@ struct HealthCard: View {
         }
         .frame(minHeight: 48)
       }
-      if words.fix != nil || !model.replies.state.isConnected { Note(words.detail) }
+      if model.replies.state != .loading, words.fix != nil || !model.replies.state.isConnected { Note(words.detail) }
     }
   }
 }

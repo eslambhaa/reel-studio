@@ -5,7 +5,8 @@ import SwiftUI
 /// Connects the user's channel through a Google project of their own. Optional, and apart from the service.
 struct YouTubeForm: View {
   let model: AppModel
-  @State private var isOpen = false
+  let store: ReelStore
+  @State var isOpen = false
   @State private var clientID = ""
   @State private var secret = ""
   @State private var failure: String?
@@ -34,12 +35,29 @@ struct YouTubeForm: View {
         do { try model.publisher.disconnectYouTube() } catch { failure = Failure.youTube(error) }
       }
     } message: {
-      Text("اللي اترفع خلاص هينزل في ميعاده من يوتيوب نفسه. اللي لسه ما اترفعش مش هينزل.")
+      Text("اللي اترفع خلاص هينزل في ميعاده من يوتيوب نفسه، ومش هينفع تلغيه من هنا بعد الفصل. اللي لسه ما اترفعش مش هينزل.")
     }
   }
 
   @ViewBuilder private var form: some View {
-    Note("من Google Cloud: اعمل مشروع، وفعّل YouTube Data API v3، وانشر شاشة الموافقة (In production)، واعمل OAuth client نوعه Desktop app. لو سبتها Testing، الربط هيقف بعد 7 أيام.")
+    let isAgain = model.publisher.channel != nil
+    if isAgain {
+      Note("لو نفس مشروع جوجل، سيب الخانتين فاضيين وادخل بحساب القناة على طول.")
+    } else {
+      Steps([
+        "افتح جوجل كلاود بحساب القناة، واعمل مشروع جديد بأي اسم.",
+        "شغّل خدمة YouTube Data API للمشروع: دوس Enable.",
+        "جهّز شاشة الموافقة: اختار External، واكتب الإيميل بتاعك، وبعدها دوس Publish app. لو سبتها Testing، الربط هيقف كل 7 أيام.",
+        "اعمل المفتاحين: دوس Create client، واختار Desktop app، وانسخ الاتنين هنا.",
+        "دوس «ادخل بحساب جوجل» تحت. هتظهر صفحة بتقول إن التطبيق مش موثّق (Google hasn’t verified this app). ده طبيعي، لأنه تطبيقك انت. دوس Advanced، وبعدها Go to، ووافق على كل الصلاحيات.",
+      ])
+      HStack(spacing: 12) {
+        ForEach(Self.pages, id: \.title) { page in
+          Button(page.title) { if let url = URL(string: page.url) { NSWorkspace.shared.open(url) } }
+        }
+      }
+      .buttonStyle(QuietButton())
+    }
     LabeledField(title: "Client ID", text: $clientID, isLatin: true)
     SecretField(title: "Client secret", text: $secret)
     if let failure { WarningRow(text: failure, isBad: true) }
@@ -50,21 +68,24 @@ struct YouTubeForm: View {
         Button("إلغاء") { signIn?.cancel() }.buttonStyle(QuietButton())
       } else {
         Button("ادخل بحساب جوجل") { start() }.buttonStyle(QuietButton())
-          .disabled(clientID.allSatisfy(\.isWhitespace) || secret.allSatisfy(\.isWhitespace))
-        Button("افتح Google Cloud") {
-          if let url = URL(string: "https://console.cloud.google.com/apis/library/youtube.googleapis.com") { NSWorkspace.shared.open(url) }
-        }
-        .buttonStyle(QuietButton())
+          .disabled(clientID.allSatisfy(\.isWhitespace) != secret.allSatisfy(\.isWhitespace) || (!isAgain && clientID.allSatisfy(\.isWhitespace)))
         Button("إلغاء") { isOpen = false }.buttonStyle(QuietButton())
       }
     }
   }
 
+  private static let pages = [
+    (title: "1. اعمل مشروع", url: "https://console.cloud.google.com/projectcreate"),
+    (title: "2. شغّل الخدمة", url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com"),
+    (title: "3. شاشة الموافقة", url: "https://console.cloud.google.com/auth/overview"),
+    (title: "4. المفتاحين", url: "https://console.cloud.google.com/auth/clients"),
+  ]
+
   private func start() {
     (failure, isWaiting) = (nil, true)
     signIn = Task {
       do {
-        try await model.publisher.connectYouTube(clientID: clientID, clientSecret: secret) { url in
+        try await model.publisher.connectYouTube(clientID: clientID, clientSecret: secret, in: store) { url in
           Task { @MainActor in NSWorkspace.shared.open(url) }
         }
         (clientID, secret, isOpen) = ("", "", false)

@@ -450,3 +450,14 @@ test("before it says a reel is not there, it looks for it", async () => {
   await run(7);  // the container still says it is only ready
   assert.deepEqual([(await post()).state, (await post()).externalId], ["published", "780"]);
 });
+
+test("an order for another account is not taken, and the app is told whose is connected", async () => {
+  const status = await (await send("GET", "/status")).json();
+  assert.deepEqual([status.account, status.page], ["100", "900"]);
+  const refused = await send("PUT", `/posts/${POST}`, order({ account: "999" }));
+  assert.deepEqual([refused.status, (await refused.json()).error], [400, "other account"]);
+  assert.equal(await post(), undefined);
+  assert.equal((await send("PUT", `/posts/${POST}`, order({ account: "x" }))).status, 400);
+  assert.deepEqual(await deliver({ account: "100" }), [200, "waiting"]);
+  assert.deepEqual(await deliver({ platform: "facebook", account: "900" }, "11111111-0000-4000-8000-000000000002"), [200, "waiting"]);
+});

@@ -52,6 +52,8 @@ public struct Post: Identifiable, Equatable, Sendable {
   public internal(set) var delivery = Delivery()
   /// Which approval an order to the service is for. A newer one always has a higher number: the clock can go back.
   public internal(set) var attempt = 0
+  /// Whose account it was approved for: the platform's own number for it. nil: none was connected yet.
+  public internal(set) var account: String?
 
   public init(reelID: UUID, platform: Platform, scheduledAt: Date? = nil) {
     self.init(reelID: reelID, platform: platform, status: .draft, scheduledAt: scheduledAt, approvedAt: nil)
@@ -79,13 +81,14 @@ public struct Post: Identifiable, Equatable, Sendable {
       attempt = nextAttempt(at: now)
     case (.awaitingApproval, .edit), (.scheduled, .edit), (.failed, .edit), (.missed, .edit):
       status = .awaitingApproval
-      (approvedAt, delivery) = (nil, Delivery())
+      (approvedAt, account, delivery) = (nil, nil, Delivery())
     case (.scheduled, .start):
       guard !isTooLate(at: now) else { throw refused }
       status = .publishing
     case (.scheduled, .expire): status = .missed
     case (.publishing, .succeed), (.unknown, .confirmPublished), (.scheduled, .postByHand): status = .published
-    case (.publishing, .failBeforeSend), (.unknown, .confirmNotPublished): status = .failed
+    case (.publishing, .failBeforeSend): status = .failed
+    case (.unknown, .confirmNotPublished): (status, delivery.url) = (.failed, nil)
     case (.publishing, .loseTrack): status = .unknown
     default: throw refused
     }
@@ -112,9 +115,9 @@ public struct Post: Identifiable, Equatable, Sendable {
   var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }
 
   /// Its time came and it has not started. Not "coming", and it must not vanish from the screen either.
-  /// One the service has gets a few minutes: going out takes them.
+  /// One the service has gets a few minutes: going out takes them. YouTube takes longer.
   public func isOverdue(at now: Date) -> Bool {
-    status == .scheduled && scheduledAt.map { $0.addingTimeInterval(isHandedOver ? 15 * 60 : 0) <= now } ?? true
+    status == .scheduled && scheduledAt.map { $0.addingTimeInterval(isHandedOver ? (platform == .youtube ? 75 : 15) * 60 : 0) <= now } ?? true
   }
 
   /// TikTok waits for the user, however long.

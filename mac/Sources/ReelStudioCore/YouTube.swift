@@ -1,17 +1,21 @@
 import CryptoKit
 import Foundation
 import Network
+import os
 
 /// What the user's own Google project gave them, and the key their sign-in left us.
 public struct YouTubeKeys: Codable, Equatable, Sendable {
   public var clientID, clientSecret: String
   public var refreshToken: String
-  public var channel: String
+  /// Its name, and its number at YouTube.
+  public var channel, channelID: String
 
-  public init(clientID: String, clientSecret: String, refreshToken: String = "", channel: String = "") {
+  public init(
+    clientID: String, clientSecret: String, refreshToken: String = "", channel: String = "", channelID: String = ""
+  ) {
     let trim = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
     (self.clientID, self.clientSecret) = (trim(clientID), trim(clientSecret))
-    (self.refreshToken, self.channel) = (refreshToken, channel)
+    (self.refreshToken, self.channel, self.channelID) = (refreshToken, channel, channelID)
   }
 }
 
@@ -23,6 +27,8 @@ public enum YouTubeError: Error, Equatable, Sendable {
   case usedUp
   /// The upload or the video is not there any more.
   case missing
+  /// The video is on another channel than the one connected now: this one, by name. Nothing can be said about it.
+  case otherChannel(String)
   /// With Google's own short word for why.
   case refused(String)
 }
@@ -32,18 +38,27 @@ public struct YouTubeUpload: Codable, Equatable, Sendable {
   /// The approval it is for.
   public let attempt: Int
   public let size: Int
+  /// Whose it is. Only that channel can see it before its time, or take it away.
+  public let channel, channelID: String
   /// Where the bytes go. Asking here says what arrived, even after it is complete.
   public var session: URL?
   /// The last piece was sent, so the video may exist whatever came back.
   public var isLastSent = false
   public var videoID: String?
 
-  public init(attempt: Int, size: Int) { (self.attempt, self.size) = (attempt, size) }
+  /// Without its last piece no video is made.
+  public var mayHaveVideo: Bool { isLastSent || videoID != nil }
+
+  public init(attempt: Int, size: Int, for keys: YouTubeKeys) {
+    (self.attempt, self.size, self.channel, self.channelID) = (attempt, size, keys.channel, keys.channelID)
+  }
 }
 
 public struct YouTube: Sendable {
   public static let piece = 8 * 1024 * 1024  // a multiple of 256 KB, as YouTube asks
-  private let access: String
+  /// Good for an hour, and an upload can take longer.
+  private let access: OSAllocatedUnfairLock<String>
+  private let keys: YouTubeKeys
   private let http: HTTP
 
   // MARK: Signing in
@@ -73,17 +88,35 @@ public struct YouTube: Sendable {
     guard let refresh = token.refresh_token, let access = token.access_token else { throw .refused("no key") }
     var keys = keys
     keys.refreshToken = refresh
-    keys.channel = try await YouTube(access: access, http: http).channel()
+    (keys.channel, keys.channelID) = try await YouTube(access: access, keys: keys, http: http).channel()
     return keys
   }
 
-  private init(access: String, http: @escaping HTTP) { (self.access, self.http) = (access, http) }
+  private init(access: String, keys: YouTubeKeys, http: @escaping HTTP) {
+    (self.access, self.keys, self.http) = (OSAllocatedUnfairLock(initialState: access), keys, http)
+  }
 
-  /// Good for an hour.
   public init(_ keys: YouTubeKeys, http: @escaping HTTP = Web.http) async throws(YouTubeError) {
-    let token = try await Self.token(keys, ["grant_type": "refresh_token", "refresh_token": keys.refreshToken], http)
+    self.init(access: try await Self.newAccess(keys, http), keys: keys, http: http)
+  }
+
+  private static func newAccess(_ keys: YouTubeKeys, _ http: HTTP) async throws(YouTubeError) -> String {
+    let token = try await token(keys, ["grant_type": "refresh_token", "refresh_token": keys.refreshToken], http)
     guard let access = token.access_token else { throw .refused("no key") }
-    self.init(access: access, http: http)
+    return access
+  }
+
+  /// Once more with a new key, when the old one ran out on the way. A refusal of the new one says that the sign-in ended.
+  private func signed(_ request: URLRequest, isUnfinishedFine: Bool = false) async throws(YouTubeError) -> (Data, HTTPURLResponse) {
+    var request = request
+    request.setValue("Bearer \(access.withLock(\.self))", forHTTPHeaderField: "Authorization")
+    do { return try await Self.send(request, http, isUnfinishedFine: isUnfinishedFine) } catch {
+      guard error == .expired, !keys.refreshToken.isEmpty else { throw error }
+    }
+    let new = try await Self.newAccess(keys, http)
+    access.withLock { $0 = new }
+    request.setValue("Bearer \(new)", forHTTPHeaderField: "Authorization")
+    return try await Self.send(request, http, isUnfinishedFine: isUnfinishedFine)
   }
 
   private static func token(_ keys: YouTubeKeys, _ fields: [String: String], _ http: HTTP) async throws(YouTubeError) -> Token {
@@ -101,19 +134,18 @@ public struct YouTube: Sendable {
     return token
   }
 
-  private func channel() async throws(YouTubeError) -> String {
+  private func channel() async throws(YouTubeError) -> (name: String, id: String) {
     struct Page: Decodable {
       struct Item: Decodable {
         struct Snippet: Decodable { let title: String }
+        let id: String
         let snippet: Snippet
       }
       let items: [Item]?
     }
     let (data, _) = try await call("GET", "channels", [("part", "snippet"), ("mine", "true")])
-    guard let title = (try? JSONDecoder().decode(Page.self, from: data))?.items?.first?.snippet.title else {
-      throw .refused("no channel")
-    }
-    return title
+    guard let found = (try? JSONDecoder().decode(Page.self, from: data))?.items?.first else { throw .refused("no channel") }
+    return (found.snippet.title, found.id)
   }
 
   // MARK: Uploading
@@ -123,7 +155,6 @@ public struct YouTube: Sendable {
     struct Status: Codable {
       let privacyStatus: String
       var publishAt: String?
-      var selfDeclaredMadeForKids: Bool?
     }
     var id: String?
     var snippet: Snippet?
@@ -134,8 +165,8 @@ public struct YouTube: Sendable {
   public func start(_ reel: Reel, size: Int, due: Date?) async throws(YouTubeError) -> URL {
     let video = Video(
       snippet: .init(title: reel.title, description: reel.caption, categoryId: "22"),
-      status: .init(
-        privacyStatus: due == nil ? "public" : "private", publishAt: due.map(StoredDate.text), selfDeclaredMadeForKids: false))
+      // Whether it is made for children is the owner's to say, so it is left to what they chose for the channel.
+      status: .init(privacyStatus: due == nil ? "public" : "private", publishAt: due.map(StoredDate.text)))
     let (_, response) = try await call(
       "POST", "videos", [("uploadType", "resumable"), ("part", "snippet,status")], json: video, isUpload: true,
       headers: ["X-Upload-Content-Length": "\(size)", "X-Upload-Content-Type": "video/*"])
@@ -155,7 +186,6 @@ public struct YouTube: Sendable {
     var request = URLRequest(url: session)
     request.httpMethod = "PUT"
     request.timeoutInterval = 300
-    request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
     if let piece, !piece.isEmpty {
       request.httpBody = piece
       request.setValue("bytes \(offset)-\(offset + piece.count - 1)/\(size)", forHTTPHeaderField: "Content-Range")
@@ -163,7 +193,7 @@ public struct YouTube: Sendable {
       request.setValue("bytes */\(size)", forHTTPHeaderField: "Content-Range")
       request.setValue("0", forHTTPHeaderField: "Content-Length")
     }
-    let (data, response) = try await Self.send(request, http, isUnfinishedFine: true)
+    let (data, response) = try await signed(request, isUnfinishedFine: true)
     if response.statusCode == 308 {
       let last = response.value(forHTTPHeaderField: "Range").flatMap { $0.split(separator: "-").last }.flatMap { Int($0) }
       return .arrived(last.map { $0 + 1 } ?? 0)
@@ -207,12 +237,9 @@ public struct YouTube: Sendable {
   ) async throws(YouTubeError) -> (Data, HTTPURLResponse) {
     let url = URL(string: "https://www.googleapis.com/\(isUpload ? "upload/" : "")youtube/v3/\(path)")!
       .appending(queryItems: query.map { URLQueryItem(name: $0, value: $1) })
-    guard
-      var request = try? Web.request(
-        method, url, headers: headers.merging(["Authorization": "Bearer \(access)"]) { $1 }, json: json)
-    else { throw .refused("request") }
+    guard var request = try? Web.request(method, url, headers: headers, json: json) else { throw .refused("request") }
     if let data { request.httpBody = data }
-    return try await Self.send(request, http)
+    return try await signed(request)
   }
 
   private static func send(_ request: URLRequest, _ http: HTTP, isUnfinishedFine: Bool = false) async throws(YouTubeError)
@@ -278,9 +305,12 @@ public final class SignInReturn: Sendable {
       connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
         let line = data.flatMap { String(decoding: $0, as: UTF8.self).split(separator: "\r\n").first }.map(String.init) ?? ""
         let answer = Self.read(line, state: state)
+        let words =
+          answer == .refused
+          ? "الدخول ما كملش. ارجع لـ Reel Studio وجرّب تاني، ووافق على كل الصلاحيات." : "تمام. ارجع لـ Reel Studio واقفل الصفحة دي."
         let page =
           answer == .notOurs
-          ? "" : "<!doctype html><html dir=rtl lang=ar><meta charset=utf-8><title>Reel Studio</title><p>تمام. ارجع لـ Reel Studio واقفل الصفحة دي."
+          ? "" : "<!doctype html><html dir=rtl lang=ar><meta charset=utf-8><title>Reel Studio</title><p>\(words)"
         let head = answer == .notOurs ? "404 Not Found" : "200 OK"
         let reply = "HTTP/1.1 \(head)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)"
         connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
