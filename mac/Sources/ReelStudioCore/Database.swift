@@ -13,6 +13,7 @@ enum SQLValue {
   case null
 
   init(_ text: String?) { self = text.map(SQLValue.text) ?? .null }
+  init(_ number: Int?) { self = number.map { .integer(Int64($0)) } ?? .null }
 }
 
 /// One SQLite connection. Not thread-safe: `ReelStore` keeps it inside an actor.
@@ -97,6 +98,9 @@ final class Database {
   struct Row {
     let statement: OpaquePointer
 
+    func optionalInteger(_ column: Int32) -> Int? {
+      sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, column))
+    }
     func integer(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
     func text(_ column: Int32) -> String? {
       guard let bytes = sqlite3_column_text(statement, column) else { return nil }
