@@ -164,7 +164,7 @@ public struct YouTube: Sendable {
   /// Opens a place for the bytes. No video exists before the last one arrives. `due`: nil for right away.
   public func start(_ reel: Reel, size: Int, due: Date?) async throws(YouTubeError) -> URL {
     let video = Video(
-      snippet: .init(title: reel.title, description: reel.caption, categoryId: "22"),
+      snippet: .init(title: reel.title, description: reel.caption(for: .youtube), categoryId: "22"),
       // Whether it is made for children is the owner's to say, so it is left to what they chose for the channel.
       status: .init(privacyStatus: due == nil ? "public" : "private", publishAt: due.map(StoredDate.text)))
     let (_, response) = try await call(

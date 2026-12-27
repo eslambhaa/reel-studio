@@ -103,7 +103,7 @@ extension Post {
   public func order(for reel: Reel, _ upload: Upload) -> PostOrder? {
     guard let scheduledAt, status == .scheduled else { return nil }
     return PostOrder(
-      reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption,
+      reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption(for: platform),
       video: upload.video, cover: upload.cover, account: account)
   }
 

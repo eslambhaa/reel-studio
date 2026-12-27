@@ -65,10 +65,11 @@ extension ReelDraft {
     if platforms.contains(.youtube), title.isEmpty || title.count > 100 || title.contains(where: "<>".contains) {
       found.insert(.badYouTubeTitle)
     }
-    if platforms.contains(.youtube), reel.caption.contains(where: "<>".contains) { found.insert(.badYouTubeCaption) }
-    if reel.caption.utf16.count > Self.captionLimit { found.insert(.captionTooLong) }
-    if CaptionMarks.count("#", in: reel.caption) > 30 { found.insert(.tooManyHashtags) }
-    if CaptionMarks.count("@", in: reel.caption) > 20 { found.insert(.tooManyMentions) }
+    let captions = platforms.isEmpty ? [reel.caption] : platforms.map(reel.caption(for:))
+    if platforms.contains(.youtube), reel.caption(for: .youtube).contains(where: "<>".contains) { found.insert(.badYouTubeCaption) }
+    if captions.contains(where: { $0.utf16.count > Self.captionLimit }) { found.insert(.captionTooLong) }
+    if captions.contains(where: { CaptionMarks.count("#", in: $0) > 30 }) { found.insert(.tooManyHashtags) }
+    if captions.contains(where: { CaptionMarks.count("@", in: $0) > 20 }) { found.insert(.tooManyMentions) }
     let hasKeyword = !(reel.replyKeyword ?? "").allSatisfy(\.isWhitespace)
     if hasKeyword && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
     if !hasKeyword && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }

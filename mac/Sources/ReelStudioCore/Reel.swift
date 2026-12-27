@@ -9,6 +9,8 @@ public struct Reel: Identifiable, Equatable, Sendable {
   public var videoPath: String
   public var coverPath: String?
   public var caption: String
+  /// Where one platform says something else.
+  public var captions: [Platform: String] = [:]
   public var replyKeyword: String?
   public var replyLink: URL?
   public var followersOnly: Bool
@@ -27,6 +29,12 @@ public struct Reel: Identifiable, Equatable, Sendable {
     self.replyLink = replyLink
     self.followersOnly = followersOnly
     self.createdAt = createdAt.wholeMilliseconds
+  }
+}
+
+extension Reel {
+  public func caption(for platform: Platform) -> String {
+    captions[platform].flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? caption
   }
 }
 
