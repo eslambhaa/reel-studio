@@ -45,6 +45,29 @@ import Testing
     #expect(Screen.setup.title != Screen.home.title && Screen.setup.tab == .accounts)
   }
 
+  /// Meta gives new apps only the kind of key that needs the two numbers, so they are asked for from the start.
+  @Test func theFormSaysWhatIsStillMissing() {
+    var keys = InstagramKeys()
+    #expect(keys.isFacebook && InstagramForm.missing(keys) == nil, "nothing typed, nothing to complain about")
+    keys.token = "EAAabc"
+    keys.appSecret = "s"
+    #expect(!keys.isComplete)
+    #expect(InstagramForm.missing(keys)?.contains("رقم التطبيق") == true && InstagramForm.missing(keys)?.contains("رقم حساب إنستجرام") == true)
+    #expect(InstagramForm.missing(keys)?.contains("السري") == false)
+    (keys.appID, keys.userID) = ("5", "100")
+    #expect(keys.isComplete && InstagramForm.missing(keys) == nil)
+    #expect(InstagramKeys(token: "IGabc", appSecret: "s").isComplete, "a key from an older app knows its own account")
+  }
+
+  /// The three an app at Meta cannot do without, by the names Meta shows. And no line starts with a Latin word: it would be laid out backwards.
+  @Test func theInstagramStepsNameWhatMetaShows() {
+    let all = SetupView.instagramSteps.joined(separator: "\n")
+    for name in ["Business portfolio", "Instagram Tester", "Create configuration", "Verify and save", "Generate token",
+      "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights",
+      "comments", "messages", "messaging_postbacks"] { #expect(all.contains(name), "\(name)") }
+    #expect(SetupView.instagramSteps.allSatisfy { $0.first?.isASCII == false })
+  }
+
   /// Someone new came to connect something. Every platform is there with its button, whatever else is missing.
   @Test func everyPlatformIsAlwaysOnTheAccountsPage() throws {
     let status = try JSONDecoder().decode(ReplyStatus.self, from: Data(#"{"version": 4, "connected": true, "username": "me", "reels": 0}"#.utf8))

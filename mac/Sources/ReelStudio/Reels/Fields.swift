@@ -282,10 +282,12 @@ private struct PillToggle: ToggleStyle {
       HStack(spacing: 12) {
         configuration.label
         Spacer(minLength: 0)
-        Capsule().fill(.token(configuration.isOn ? .infoInk : .muted))
+        // Off is hollow. Filled in another dark colour it was taken for on.
+        Capsule().fill(.token(configuration.isOn ? .infoInk : .card))
+          .strokeBorder(.token(configuration.isOn ? .infoInk : .muted), lineWidth: 2)
           .frame(width: 48, height: 28)
           .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-            Circle().fill(.token(.card)).padding(3)
+            Circle().fill(.token(configuration.isOn ? .card : .muted)).padding(configuration.isOn ? 3 : 6)
           }
           .selectionMotion(configuration.isOn)
       }

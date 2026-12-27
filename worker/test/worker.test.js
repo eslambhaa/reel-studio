@@ -276,9 +276,22 @@ test("renews a token after a week and keeps the old one when that fails", async 
 
 test("a Facebook token is renewed Facebook's way", async () => {
   await ready([reel()], { host: "graph.facebook.com", appId: "555" });
+  ig.answer = (c) => (c.path === "debug_token" ? Response.json({ data: { expires_at: 1_900_000_000 } }) : null);
   await sweep(env, new Date(Date.now() + 8 * 86400_000));
   const call = calls.find((c) => /access_token/.test(c.path));
   assert.deepEqual([call.host, call.path, call.query.get("grant_type"), call.query.get("client_id")], ["graph.facebook.com", "oauth/access_token", "fb_exchange_token", "555"]);
+});
+
+test("a token that never ends is never exchanged for one that does", async () => {
+  await ready([reel()], { host: "graph.facebook.com", appId: "555" });
+  const asked = (path) => calls.filter((c) => c.path === path).length, later = (days) => new Date(Date.now() + days * 86400_000);
+  ig.answer = (c) => (c.path === "debug_token" ? Response.json({ data: { expires_at: 0 } }) : null);
+  await sweep(env, later(8));
+  await sweep(env, later(9.5));
+  assert.deepEqual([asked("debug_token"), asked("oauth/access_token")], [1, 0]);
+  ig.answer = () => null;  // nobody can say how long it lasts
+  await sweep(env, later(16));
+  assert.equal(asked("oauth/access_token"), 0);
 });
 
 test("lists the account's posts for choosing an old one", async () => {
@@ -536,6 +549,20 @@ test("one file and one request to follow for a person, however fast they write o
   ig.follows = true;
   await Promise.all([event(wrote("إضاءة", "p1")), event(wrote("إضاءة", "p2")), event(tap())]);
   assert.equal(messages().filter((c) => JSON.stringify(c.body).includes(LINK)).length, 1);
+});
+
+test("the button answers again: only a double press is one press", async () => {
+  await ready();
+  const later = (seconds) => env.DB.prepare("UPDATE claims SET at = ?").bind(new Date(Date.now() - seconds * 1000).toISOString()).run();
+  ig.follows = true;
+  await event(tap()); await event(tap());
+  assert.deepEqual(await results(), ["file_sent"]);
+  await later(20);
+  ig.follows = false;
+  await event(tap());
+  ig.follows = true;
+  await event(tap());
+  assert.deepEqual(await results(), ["file_sent", "asked_to_follow", "file_sent"]);
 });
 
 test("one public answer for a person on a post", async () => {

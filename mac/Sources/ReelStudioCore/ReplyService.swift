@@ -67,8 +67,9 @@ public struct InstagramKeys: Sendable {
     (self.token, self.appSecret, self.appID, self.userID) = (token, appSecret, appID, userID)
   }
 
-  /// Meta has two kinds of keys, each with its own address. This kind needs the two numbers too.
-  public var isFacebook: Bool { trimmed(token).hasPrefix("EA") }
+  /// Meta has two kinds of keys, each with its own address. This kind needs the two numbers too, and it is the only one
+  /// an app made since late 2026 can get.
+  public var isFacebook: Bool { !trimmed(token).hasPrefix("IG") }
 
   public var isComplete: Bool {
     let needed = [token, appSecret] + (isFacebook ? [appID, userID] : [])

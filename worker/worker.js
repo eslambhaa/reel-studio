@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 5;
+const VERSION = 6;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -236,8 +236,8 @@ async function deliver(env, account, rules, event) {
   return reel ? give(env, account, rules, reel, String(event.sender?.id || "")) : null;
 }
 
-/// The file, or the request to follow first. The file once an hour for a person. `wrote`: they did not press, so the
-/// request comes once an hour too: another account's automatic answer would go on forever.
+/// The file, or the request to follow first. Whoever presses always gets an answer; only a double press is one press.
+/// `wrote`: they did not press, so both come once an hour: another account's automatic answer would go on forever.
 async function give(env, account, rules, reel, userId, wrote = false) {
   if (!/^\d{1,40}$/.test(userId)) return null;
   let follows = !reel.followersOnly, username = "";
@@ -246,8 +246,8 @@ async function give(env, account, rules, reel, userId, wrote = false) {
     const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
     [follows, username] = [follows || person.is_user_follow_business === true, person.username || ""];
   } catch { /* counted as not following: asked again, and the link stays safe */ }
-  const db = await database(env), now = new Date(), key = `${follows ? "f" : "g"}:${userId}:${reel.id}`;
-  if ((follows || wrote) && !(await turn(db, key, now, new Date(+now - HOUR).toISOString(), username))) return null;
+  const db = await database(env), now = new Date(), again = new Date(+now - (wrote ? HOUR : 10_000)).toISOString(), key = `${follows ? "f" : "g"}:${userId}:${reel.id}`;
+  if ((follows || wrote) && !(await turn(db, key, now, again, username))) return null;
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
     await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel));
@@ -379,10 +379,14 @@ async function renewed(env, account, sealed, now) {
   if (age(account.renewedAt) < 7 * DAY || (account.triedAt && age(account.triedAt) < DAY)) return account;
   const next = { ...account, triedAt: now.toISOString() };
   try {
-    const { access_token: token } = account.host === HOSTS[0]
-      ? await graph(account, "GET", "refresh_access_token", { versioned: false, auth: false, query: { grant_type: "ig_refresh_token", access_token: account.token } })
-      : await graph(account, "GET", "oauth/access_token", { auth: false, query: { grant_type: "fb_exchange_token", client_id: account.appId, client_secret: account.appSecret, fb_exchange_token: account.token } });
-    if (token) Object.assign(next, { token, renewedAt: now.toISOString() });
+    // A system user's key can last forever, and an exchange could give one that ends.
+    if (account.host === HOSTS[1] && (await graph(account, "GET", "debug_token", { query: { input_token: account.token } })).data.expires_at === 0) next.renewedAt = now.toISOString();
+    else {
+      const { access_token: token } = account.host === HOSTS[0]
+        ? await graph(account, "GET", "refresh_access_token", { versioned: false, auth: false, query: { grant_type: "ig_refresh_token", access_token: account.token } })
+        : await graph(account, "GET", "oauth/access_token", { auth: false, query: { grant_type: "fb_exchange_token", client_id: account.appId, client_secret: account.appSecret, fb_exchange_token: account.token } });
+      if (token) Object.assign(next, { token, renewedAt: now.toISOString() });
+    }
   } catch { /* tomorrow again */ }
   await saveSealed(env, "connection", next, sealed);
   return next;
