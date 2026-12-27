@@ -1,0 +1,207 @@
+import AppKit
+import ReelStudioCore
+import SwiftUI
+
+extension SetupStep {
+  var title: String {
+    switch self {
+    case .account: "جهّز حساب إنستجرام"
+    case .service: "شغّل خدمتك المجانية"
+    case .instagram: "اربط إنستجرام"
+    case .test: "جرّب بكومنت حقيقي"
+    }
+  }
+
+  var why: String {
+    switch self {
+    case .account: "إنستجرام بيسمح بالنشر والردود للحسابات الاحترافية بس. التحويل مجاني، وبيترجع في أي وقت."
+    case .service: "دي اللي بترد وبتنشر والجهاز مقفول. على حسابك انت في Cloudflare، ومن غير فلوس."
+    case .instagram: "بتعمل تطبيق صغير باسمك عند Meta، وتدّي مفتاحه لخدمتك. دي أطول خطوة، خد وقتك."
+    case .test: "مفيش حاجة تأكد إن كل ده شغال غير كومنت من حساب تاني يوصله الملف."
+    }
+  }
+}
+
+/// The way from nothing to a file that reaches someone. One step at a time, and the app checks each itself.
+struct SetupView: View {
+  let model: AppModel
+  let library: Library
+
+  var body: some View {
+    let current = model.setup.current
+    PageHeader(
+      Screen.setup.title,
+      current == nil ? "كله جاهز." : "خطوة \(model.setup.number) من \(SetupStep.allCases.count). لو قفلت، هتكمّل من هنا.")
+    ForEach(SetupStep.allCases, id: \.self) { step in
+      if step == current {
+        Card(step.title, .edit) {
+          Note(step.why)
+          video(step)
+          content(step)
+        }
+      } else {
+        summary(step)
+      }
+    }
+    if current == nil {
+      Button("ضيف أول ريل") { Task { await model.show(.newReel) } }.buttonStyle(PrimaryButton())
+    }
+    HelpCard(model: model)
+      .task {
+        // The test is watched closely while someone waits for it.
+        while !Task.isCancelled {
+          await model.replies.refresh(in: library.store)
+          await model.noteSetup()
+          try? await Task.sleep(for: .seconds(model.setup.current == .test ? 10 : 60))
+        }
+      }
+  }
+
+  private func summary(_ step: SetupStep) -> some View {
+    let isDone = model.setup.done.contains(step)
+    return HStack(spacing: 12) {
+      IconView(isDone ? .check : .lock).foregroundStyle(.token(isDone ? .goodInk : .muted))
+      Text(step.title).font(.plex(15)).foregroundStyle(.token(isDone ? .fg : .muted))
+      Spacer()
+      if isDone {
+        Badge(text: "خلصت", icon: .check, ground: .good, ink: .goodInk)
+      } else {
+        Text("بعد اللي قبلها").font(.plex(13)).foregroundStyle(.token(.muted))
+      }
+    }
+    .padding(.horizontal, 20).frame(minHeight: 56).card()
+    .accessibilityElement(children: .combine)
+  }
+
+  @ViewBuilder private func video(_ step: SetupStep) -> some View {
+    if let url = model.feed?.videos[step] {
+      Button {
+        NSWorkspace.shared.open(url)
+      } label: {
+        HStack(spacing: 8) {
+          IconView(.play, size: 20)
+          Text("شوف الخطوة في فيديو")
+        }
+      }
+      .buttonStyle(QuietButton())
+    }
+  }
+
+  @ViewBuilder private func content(_ step: SetupStep) -> some View {
+    switch step {
+    case .account:
+      Steps([
+        "افتح إنستجرام على الموبايل، ومن الإعدادات ادخل على نوع الحساب والأدوات.", "حوّله لحساب احترافي: Creator أو Business.",
+        "اتأكد إن الحساب عام، مش خاص.",
+      ])
+      Button("حسابي احترافي وعام") { Task { await model.confirmAccount() } }.buttonStyle(PrimaryButton())
+    case .service:
+      Steps(["اعمل حساب مجاني على Cloudflare، أو ادخل على حسابك.", "دوس «اعمل المفتاح»، وانسخ المفتاح اللي هيظهر.", "الصقه هنا وشغّل الخدمة."])
+      Button("اعمل حساب Cloudflare") { NSWorkspace.shared.open(SetupLinks.cloudflareAccount) }.buttonStyle(QuietButton())
+      ServiceForm(model: model, store: library.store)
+    case .instagram: InstagramForm(model: model, store: library.store)
+    case .test: test
+    }
+  }
+
+  @ViewBuilder private var test: some View {
+    let hasWord = model.replies.rules.contains { $0.isOn && !$0.mediaIDs.isEmpty }
+    let last = model.replies.log.first?.result
+    if !hasWord {
+      Steps(["اختار ريل موجود على حسابك، واكتبله كلمة ورابط."])
+      Button("ضيف كلمة لريل") { Task { await model.show(.replies) } }.buttonStyle(PrimaryButton())
+    } else {
+      Steps([
+        "من حساب تاني، اكتب الكلمة في كومنت على الريل.", "هتوصله رسالة فيها زرار. دوس عليه.",
+        "لو الملف للمتابعين بس، تابع الحساب ودوس تاني.",
+      ])
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text(Self.waiting(last)).font(.plex(15))
+      }
+      .accessibilityElement(children: .combine)
+      RepliesStatus(model: model)
+    }
+  }
+
+  static func waiting(_ last: ReplyResult?) -> String {
+    switch last {
+    case nil: "مستنيين الكومنت. ممكن ياخد لحد 10 دقايق."
+    case .sent: "الكومنت وصل والرسالة اتبعتت. فاضل يدوس الزرار."
+    case .askedToFollow: "داس الزرار، وطلبنا منه يتابع. يتابع ويدوس تاني."
+    case .failed: "الكومنت وصل، والرسالة ما اتأكدش إرسالها. جرّب كومنت جديد من حساب تاني."
+    case .fileSent: "الملف وصل."
+    }
+  }
+}
+
+private struct Steps: View {
+  let steps: [String]
+  init(_ steps: [String]) { self.steps = steps }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+          if steps.count > 1 { Text("\(index + 1)").font(.plex(13, .semibold)).foregroundStyle(.token(.muted)) }
+          Text(step).font(.plex(15)).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+      }
+    }
+    .padding(.vertical, 4)
+  }
+}
+
+/// On the first page until the setup is over.
+struct SetupCard: View {
+  let model: AppModel
+
+  var body: some View {
+    if let step = model.setup.current, model.hasReadSetup {
+      HStack(spacing: 12) {
+        IconView(.settings)
+        VStack(alignment: .leading, spacing: 0) {
+          Text("كمّل التجهيز: \(step.title)").font(.plex(15, .semibold))
+          Text("خطوة \(model.setup.number) من \(SetupStep.allCases.count). من غيره مفيش ريل هينزل ولا رد هيوصل.")
+            .font(.plex(13)).foregroundStyle(.token(.muted))
+        }
+        .accessibilityElement(children: .combine)
+        Spacer(minLength: 0)
+        Button("كمّل") { Task { await model.show(.setup) } }.buttonStyle(PrimaryButton())
+      }
+      .foregroundStyle(.token(.fg))
+      .padding(.horizontal, 20).padding(.vertical, 14).card()
+    }
+  }
+}
+
+/// Help is a text the user reads first and sends wherever they like. The app sends nothing itself.
+struct HelpCard: View {
+  let model: AppModel
+  @State private var report: String?
+  @State private var isCopied = false
+
+  var body: some View {
+    Card("وقفت في حاجة؟", .help) {
+      Note("اعمل تقرير بحالة التطبيق وابعته للي بيساعدك. مفيهوش مفاتيح، ولا أسماء، ولا كلامك.")
+      if let report {
+        Text(verbatim: report).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+          .environment(\.layoutDirection, .leftToRight)
+          .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+          .background(.token(.fill), in: .rect(cornerRadius: 14))
+        HStack(spacing: 12) {
+          Button(isCopied ? "اتنسخ" : "انسخ التقرير") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(report, forType: .string)
+            isCopied = true
+          }
+          Button("اقفله") { self.report = nil }
+        }
+        .buttonStyle(QuietButton())
+      } else {
+        Button("اعمل تقرير") { (report, isCopied) = (model.report(), false) }.buttonStyle(QuietButton())
+      }
+    }
+  }
+}

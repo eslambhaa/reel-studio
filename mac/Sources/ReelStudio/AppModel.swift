@@ -5,13 +5,14 @@ import ReelStudioCore
 enum Screen: Hashable {
   case home, reels, newReel
   case reel(UUID)
-  case replies, stats, settings
+  case replies, stats, settings, setup
 
   static let tabs: [Screen] = [.home, .reels, .replies, .stats, .settings]
 
   var tab: Screen {
     switch self {
     case .newReel, .reel: .reels
+    case .setup: .home
     default: self
     }
   }
@@ -65,6 +66,59 @@ final class AppModel {
   ) {
     (self.replies, self.open) = (replies, open)
     self.publisher = publisher ?? Publisher(replies: replies)
+  }
+
+  // MARK: Setup
+
+  private(set) var setup = SetupProgress()
+  private(set) var hasReadSetup = false
+  private(set) var feed: Feed?
+
+  /// Where the newest version and the videos are written. Without it the app does not mention either.
+  nonisolated static var feedAddress: URL? {
+    (Bundle.main.object(forInfoDictionaryKey: "ReelStudioFeed") as? String).flatMap(URL.init(string:))
+  }
+
+  func readFeed() async {
+    guard let address = Self.feedAddress, let new = await Feed.read(address) else { return }
+    feed = new
+  }
+
+  func confirmAccount() async { await see(.account) }
+
+  /// Looks at what works, and remembers it.
+  func noteSetup() async {
+    guard let store = library?.store else { return }
+    if !hasReadSetup, let saved = try? await store.setting(.setup, as: SetupProgress?.self) {
+      setup = saved ?? SetupProgress()
+    }
+    hasReadSetup = true
+    switch replies.state {
+    case .loading, .notInstalled, .unknown, .stopped(.notOurs), .stopped(.keys): break
+    case .working, .unconfirmed, .stopped(.instagram), .stopped(.silent): await see(.instagram)
+    default: await see(.service)
+    }
+    if replies.log.contains(where: { $0.result == .fileSent }) { await see(.test) }
+  }
+
+  private func see(_ step: SetupStep) async {
+    var new = setup
+    new.see(step)
+    guard new != setup else { return }
+    setup = new
+    try? await library?.store.set(new, for: .setup)
+  }
+
+  func report() -> String {
+    let info = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    let system = ProcessInfo.processInfo.operatingSystemVersion
+    return ProblemReport(
+      version: info ?? "dev", system: "\(system.majorVersion).\(system.minorVersion)", setup: setup,
+      states: [
+        ("Service", replies.state.name), ("Waiting reels", "\(publisher.problems.count)"),
+        ("Facebook", publisher.facebook.map { "\($0)" } ?? "not asked"),
+      ], entries: entries, replies: replies.log, now: .now
+    ).text
   }
 
   // MARK: Numbers
@@ -123,11 +177,13 @@ final class AppModel {
     every(.seconds(60)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
       if let store = model.library?.store { await model.replies.refresh(in: store) }
+      await model.noteSetup()
     }
     every(.seconds(1800)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
       await model.pullNumbers()
     }
+    every(.seconds(6 * 3600)) { await $0.readFeed() }
   }
 
   /// Without waiting: it can take many minutes.

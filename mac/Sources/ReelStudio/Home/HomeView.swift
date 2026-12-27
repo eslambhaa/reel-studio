@@ -11,6 +11,7 @@ struct HomeView: View {
       Spacer()
       if !model.entries.isEmpty { NewReelButton(model: model) }
     }
+    SetupCard(model: model)
     if model.entries.isEmpty {
       EmptyHomeView(model: model)
     } else {

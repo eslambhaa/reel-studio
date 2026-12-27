@@ -1,0 +1,154 @@
+import AppKit
+import ReelStudioCore
+import SwiftUI
+
+enum SetupLinks {
+  /// Opens Cloudflare's page with the three permissions already chosen:
+  /// developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template
+  static let cloudflareKey: URL = {
+    let permissions = ["workers_scripts", "workers_kv_storage", "d1"].map { #"{"key":"\#($0)","type":"edit"}"# }
+    var url = URLComponents(string: "https://dash.cloudflare.com/profile/api-tokens")!
+    url.queryItems = [
+      URLQueryItem(name: "permissionGroupKeys", value: "[\(permissions.joined(separator: ","))]"),
+      URLQueryItem(name: "accountId", value: "*"), URLQueryItem(name: "zoneId", value: "all"),
+      URLQueryItem(name: "name", value: "Reel Studio"),
+    ]
+    return url.url!
+  }()
+  static let cloudflareAccount = URL(string: "https://dash.cloudflare.com/sign-up")!
+  static let meta = URL(string: "https://developers.facebook.com/apps/")!
+}
+
+/// Puts the service on the user's Cloudflare account.
+struct ServiceForm: View {
+  let model: AppModel
+  let store: ReelStore
+  var onCancel: (() -> Void)?
+  var onDone: () -> Void = {}
+  @State private var key = ""
+  @State private var failure: String?
+  @State private var isWorking = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      SecretField(title: "مفتاح Cloudflare", text: $key)
+      Note("الصفحة بتفتح والصلاحيات التلاتة مختارة. كمّل للملخص، واعمل المفتاح، وانسخه هنا. بنستخدمه مرة واحدة ومش بنحفظه.")
+      if let failure { WarningRow(text: failure, isBad: true) }
+      HStack(spacing: 12) {
+        Button("شغّل الخدمة") { install() }.buttonStyle(PrimaryButton()).disabled(key.allSatisfy(\.isWhitespace))
+        Button("اعمل المفتاح") { NSWorkspace.shared.open(SetupLinks.cloudflareKey) }.buttonStyle(QuietButton())
+        if let onCancel { Button("إلغاء", action: onCancel).buttonStyle(QuietButton()) }
+      }
+      if isWorking { Working() }
+    }
+    .disabled(isWorking)
+  }
+
+  private func install() {
+    Task {
+      (failure, isWorking) = (nil, true)
+      do {
+        try await model.replies.install(key: key, in: store)
+        key = ""
+        await model.noteSetup()
+        onDone()
+      } catch { failure = Failure.setup(error) }
+      isWorking = false
+    }
+  }
+}
+
+/// Connects the user's Instagram through an app of their own at Meta.
+struct InstagramForm: View {
+  let model: AppModel
+  let store: ReelStore
+  var onCancel: (() -> Void)?
+  var onDone: () -> Void = {}
+  @State private var keys = InstagramKeys()
+  @State private var failure: String?
+  @State private var isWorking = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if let forMeta = model.replies.forMeta {
+        Note("Meta هتطلب منك التلات حاجات دول في صفحة تطبيقك:")
+        CopyRow(title: "عنوان الإشعارات", value: forMeta.webhook)
+        CopyRow(title: "كلمة التأكيد", value: forMeta.word, isSecret: true)
+        CopyRow(title: "عنوان سياسة الخصوصية", value: forMeta.privacy)
+        Note("وهات منها دول:")
+      }
+      SecretField(title: "مفتاح إنستجرام", text: $keys.token)
+      SecretField(title: "المفتاح السري للتطبيق", text: $keys.appSecret)
+      if keys.isFacebook {
+        LabeledField(title: "رقم التطبيق", text: $keys.appID, isLatin: true)
+        LabeledField(title: "رقم حساب إنستجرام", text: $keys.userID, isLatin: true)
+      }
+      Note("المفاتيح بتتقفل بتشفير على حسابك انت. مش بتوصل لحد تاني.")
+      if let failure { WarningRow(text: failure, isBad: true) }
+      HStack(spacing: 12) {
+        Button("اربط إنستجرام") { connect() }.buttonStyle(PrimaryButton()).disabled(!keys.isComplete)
+        Button("افتح صفحة Meta") { NSWorkspace.shared.open(SetupLinks.meta) }.buttonStyle(QuietButton())
+        if let onCancel { Button("إلغاء", action: onCancel).buttonStyle(QuietButton()) }
+      }
+      if isWorking { Working() }
+    }
+    .disabled(isWorking)
+  }
+
+  private func connect() {
+    Task {
+      (failure, isWorking) = (nil, true)
+      do {
+        try await model.replies.connect(keys, in: store)
+        keys = InstagramKeys()
+        await model.noteSetup()
+        onDone()
+      } catch { failure = Failure.setup(error) }
+      isWorking = false
+    }
+  }
+}
+
+struct Note: View {
+  let text: String
+  init(_ text: String) { self.text = text }
+  var body: some View {
+    Text(text).font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+private struct Working: View {
+  var body: some View {
+    HStack(spacing: 8) {
+      ProgressView().controlSize(.small)
+      Text("بنجهّز. ممكن ياخد دقيقة.").font(.plex(13)).foregroundStyle(.token(.muted))
+    }
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct CopyRow: View {
+  let title: String
+  let value: String
+  var isSecret = false
+  @State private var isCopied = false
+
+  var body: some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 0) {
+        Text(title).font(.plex(15))
+        Text(verbatim: isSecret ? String(repeating: "•", count: 12) : value)
+          .font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(1).truncationMode(.middle)
+      }
+      .accessibilityElement(children: .combine)
+      Spacer()
+      Button(isCopied ? "اتنسخ" : "انسخ") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        isCopied = true
+      }
+      .buttonStyle(QuietButton()).accessibilityLabel("انسخ \(title)")
+    }
+    .frame(minHeight: 48)
+  }
+}
