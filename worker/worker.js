@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 1;
+const VERSION = 2;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -15,6 +15,7 @@ const POSTS = 3;  // moved on in one run
 const LEAD = 30 * MINUTE;  // Instagram takes minutes to get a video ready, and throws away what is a day old
 const LATEST = 120 * MINUTE;  // later than this a post is missed: the user decides again
 const LOST = 5 * MINUTE;  // after this, a run that went quiet is not coming back
+const SLOW = 10 * MINUTE;  // for Facebook to fetch a video, before it is asked from the beginning
 
 // ---- Storage
 
@@ -23,7 +24,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS claims (comment_id TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL, about TEXT)",
   "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT)",
+  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0)",
 ];
 const prepared = new WeakMap();
 async function database(env) {
@@ -97,6 +98,8 @@ class GraphError extends Error {
   /// Turned away before anything was done: safe to try again.
   get notSent() { return this.expired || [4, 17, 32, 613].includes(this.code) || (this.code >= 80000 && this.code < 80100); }
   /// The app lacks a permission, or Meta has not approved it yet. The user can put that right.
+  /// Meta's own bad minutes. They pass.
+  get temporary() { return [-1, 1, 2].includes(this.code) || (this.notSent && !this.expired); }
   get forbidden() { return [3, 10].includes(this.code) || (this.code >= 200 && this.code < 300); }
 }
 
@@ -319,59 +322,74 @@ async function renewed(env, account, sealed, now) {
 }
 
 // ---- Publishing. The last request, the one that makes a post public, is sent once and never again.
+//
+// waiting -> preparing -> ready -> publishing -> published. Facebook says yes before a post is public, so there it is
+// "confirming" in between. When nobody can say whether a post is out it is "unknown", and only a look at the platform
+// settles it. It is never settled by guessing: a wrong "no" makes the user publish a second time.
 
 const page = (account) => ({ ...account, host: HOSTS[1] });
 const fileUrl = (env, id, kind) => `${env.ADDRESS}/v/${id}.${kind}`;
+const connected = async (env) => {
+  const [instagram, facebook] = await Promise.all((await settings(env, "connection", "facebook")).map((sealed) => unseal(env, sealed)));
+  return { instagram, facebook: facebook && page(facebook) };
+};
 
-/// What each platform calls the same four steps. `prepare` gives a name to go on with; `check` says ready, bad or null.
+/// `prepare` returns a name to go on with, and maybe something to do once that name is written down. `check` says ready,
+/// published, bad, or null for "not yet". `knows`: can "ready" be trusted to mean that it is not public?
 const platforms = {
   instagram: {
+    knows: true,
     async prepare(env, account, post) {
       const made = await graph(account, "POST", `${account.userId}/media`, { body: {
         media_type: "REELS", video_url: fileUrl(env, post.video, "mp4"), ...(post.cover ? { cover_url: fileUrl(env, post.cover, "jpg") } : {}),
         caption: post.caption, share_to_feed: true,
       } });
-      return made.id;
+      return { id: made.id };
     },
     async check(account, post) {
       const { status_code: is } = await graph(account, "GET", post.container, { query: { fields: "status_code" } });
       return { FINISHED: "ready", PUBLISHED: "published", ERROR: "bad", EXPIRED: "bad" }[is] || null;
     },
     async publish(account, post) {
-      return (await graph(account, "POST", `${account.userId}/media_publish`, { body: { creation_id: post.container } })).id;
+      return { id: (await graph(account, "POST", `${account.userId}/media_publish`, { body: { creation_id: post.container } })).id, isPublic: true };
     },
     async url(account, id) { return (await graph(account, "GET", id, { query: { fields: "permalink" } })).permalink; },
-    /// After a lost answer: the newest post with the same words.
-    async find(account, post) {
+    /// After a lost answer: the newest post with the same words that no other order has.
+    async find(env, account, post) {
       const { data = [] } = await graph(account, "GET", `${account.userId}/media`, { query: { fields: "id,caption,timestamp,permalink", limit: "10" } });
-      return data.find((m) => (m.caption || "").trim() === post.caption.trim() && new Date(m.timestamp) >= post.due - MINUTE)?.id;
+      const { results } = await (await database(env)).prepare("SELECT external_id FROM posts WHERE external_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(data.map((m) => String(m.id)))).all();
+      const taken = new Set(results.map((r) => r.external_id));
+      return data.find((m) => !taken.has(String(m.id)) && (m.caption || "").trim() === post.caption.trim() && new Date(m.timestamp) >= post.due - MINUTE)?.id;
     },
   },
   facebook: {
+    knows: false,
     async prepare(env, account, post) {
       const { video_id: id, upload_url: to } = await graph(account, "POST", `${account.pageId}/video_reels`, { body: { upload_phase: "start" } });
       if (!/^\d{1,40}$/.test(id) || !String(to).startsWith("https://rupload.facebook.com/")) throw new GraphError(200, -1);
-      let data;
-      try {
-        const res = await fetch(to, { method: "POST", headers: { Authorization: `OAuth ${account.token}`, file_url: fileUrl(env, post.video, "mp4") }, signal: AbortSignal.timeout(60_000) });
-        data = await res.json();
-      } catch { throw new GraphError(); }
-      if (!data.success) throw new GraphError(400, data.error?.code ?? -1);
-      return id;
+      return { id, async next() {
+        let data;
+        try {
+          const res = await fetch(to, { method: "POST", headers: { Authorization: `OAuth ${account.token}`, file_url: fileUrl(env, post.video, "mp4") }, signal: AbortSignal.timeout(60_000) });
+          data = await res.json();
+        } catch { throw new GraphError(); }
+        if (!data.success) throw new GraphError(400, data.error?.code ?? -1);
+      } };
     },
     async check(account, post) {
-      const { status } = await graph(account, "GET", post.container, { query: { fields: "status" } });
-      if (status?.publishing_phase?.status === "complete") return "published";
-      if (status?.video_status === "error") return "bad";
-      return status?.uploading_phase?.status === "complete" ? "ready" : null;
+      const { status = {} } = await graph(account, "GET", post.container, { query: { fields: "status" } });
+      const [uploading, processing, publishing] = ["uploading_phase", "processing_phase", "publishing_phase"].map((k) => status[k]?.status);
+      if (/^complete/.test(publishing)) return "published";
+      if ([uploading, processing, publishing].includes("error") || ["error", "upload_failed", "expired"].includes(status.video_status)) return "bad";
+      return /^complete/.test(uploading) ? "ready" : null;
     },
     async publish(account, post) {
       const done = await graph(account, "POST", `${account.pageId}/video_reels`, { body: { upload_phase: "finish", video_id: post.container, video_state: "PUBLISHED", description: post.caption } });
       if (!done.success) throw new GraphError(200, -1);
-      return post.container;
+      return { id: post.container, isPublic: false };
     },
     async url(_account, id) { return `https://www.facebook.com/reel/${id}`; },
-    async find(_account, post) { return post.container; },
+    async find(_env, _account, post) { return post.container; },
     /// The reel is out by now, so a cover that fails is only a missing cover.
     async after(env, account, post) {
       const file = post.cover && await env.VIDEOS.get(`${post.cover}:meta`, "json");
@@ -399,64 +417,84 @@ async function move(env, post, state, now, more = {}) {
 /// Returns how many posts it worked on.
 export async function publish(env, now = new Date()) {
   const db = await database(env);
+  // What is due goes first. The rest take turns, so a few that are stuck cannot keep the others from their time.
   const { results: posts } = await db.prepare(
-    `SELECT * FROM posts WHERE (state IN ('waiting', 'preparing', 'ready') AND due <= ?) OR (state IN ('publishing', 'unknown') AND touched > ?)
-     ORDER BY state != 'ready' OR due > ?, state = 'unknown', due LIMIT ${POSTS}`,
+    `SELECT * FROM posts WHERE (state IN ('waiting', 'preparing', 'ready') AND due <= ?) OR state IN ('publishing', 'confirming') OR (state = 'unknown' AND touched > ?)
+     ORDER BY state != 'ready' OR due > ?, looked, due LIMIT ${POSTS}`,
   ).bind(+now + LEAD, new Date(+now - DAY).toISOString(), +now).all();
   if (!posts.length) return 0;
-  const [instagram, facebook] = await Promise.all((await settings(env, "connection", "facebook")).map((sealed) => unseal(env, sealed)));
-  const accounts = { instagram, facebook: facebook && page(facebook) };
+  await db.prepare("UPDATE posts SET looked = ? WHERE id IN (SELECT value FROM json_each(?))").bind(+now, JSON.stringify(posts.map((p) => p.id))).run();
+  const accounts = await connected(env);
   for (const post of posts) {
     try { await step(env, accounts[post.platform], platforms[post.platform], post, now); } catch (error) { console.log(`post: ${error.message}`); }
   }
   return posts.length;
 }
 
+const early = (post) => ["waiting", "preparing", "ready"].includes(post.state);
+
 async function step(env, account, platform, post, now) {
-  const quiet = now - new Date(post.touched) > LOST;
-  if (post.state === "publishing") { if (quiet) await move(env, post, "unknown", new Date(post.touched)); return; }
-  if (post.state !== "unknown" && now - post.due > LATEST) return move(env, post, "missed", now);
-  if (!account) { if (post.state !== "unknown") await move(env, post, "failed", now, { error: "not connected" }); return; }
+  const quiet = now - new Date(post.touched);
+  if (post.state === "publishing") { if (quiet > LOST) await move(env, post, "unknown", new Date(post.touched)); return; }
+  if (early(post) && now - post.due > LATEST) return move(env, post, "missed", now);
+  if (!account) { if (early(post)) await move(env, post, "failed", now, { error: "not connected" }); return; }
   try {
     if (post.state === "waiting") {
-      await move(env, post, "preparing", now, { container: String(await platform.prepare(env, account, post)) });
-    } else if (post.state === "preparing") {
+      const { id, next } = await platform.prepare(env, account, post);
+      // The name first: if the rest is slow, it is looked at next time and not started again.
+      if (await move(env, post, "preparing", now, { container: String(id) })) await next?.();
+    } else if (post.state !== "ready") {
       const is = await platform.check(account, post);
-      if (is === "ready") await move(env, post, "ready", now);
-      else if (is === "bad") await again(env, post, now, "video");
-    } else if (post.state === "unknown") {
-      const is = await platform.check(account, post);
-      if (is === "published") await out(env, account, platform, post, now, await platform.find(account, post).catch(() => null));
-      else if (is === "ready" && quiet) await move(env, post, "failed", now, { error: "not published" });
+      if (post.state === "preparing") {
+        if (is === "ready") await move(env, post, "ready", now);
+        else if (is === "bad") await again(env, post, now, "video");
+        else if (!platform.knows && quiet > SLOW) await again(env, post, now, "video");
+      } else if (is === "published") {
+        await out(env, account, platform, post, now, await platform.find(env, account, post).catch(() => null));
+      } else if (is === "bad") {
+        await move(env, post, "failed", now, { error: "video" });
+      } else if (post.state === "confirming") {
+        if (quiet > DAY) await move(env, post, "unknown", now);
+      } else if (is === "ready" && platform.knows && quiet > LOST) {
+        await move(env, post, "failed", now, { error: post.error || "not published" });
+      }
     }
   } catch (error) {
     if (!(error instanceof GraphError)) throw error;
-    // Nothing is public yet, so a silence is simply tried again. An "unknown" is only ever looked at.
-    if (post.state === "unknown" || !error.code) return;
-    if (error.expired) await move(env, post, "failed", now, { error: "expired" });
+    // Nothing is public yet, so a silence or a bad minute is simply tried again, until the time has passed.
+    if (!early(post) || !error.code || error.temporary) return;
+    if (error.expired) await expired(env, post, now);
     else await again(env, post, now, String(error.code));
   }
   if (post.state !== "ready" || now < post.due) return;
 
   if (!(await move(env, post, "publishing", now))) return;
-  let id;
+  let done;
   try {
-    id = await platform.publish(account, post);
-    if (!id) throw new GraphError(200);
+    done = await platform.publish(account, post);
+    if (!done.id) throw new GraphError(200);
   } catch (error) {
-    // Only a clear no is a no.
-    const refused = error.code && error.status < 500;
-    return move(env, post, refused ? "failed" : "unknown", now, refused ? { error: error.expired ? "expired" : String(error.code) } : {});
+    // Meta has been seen to refuse a post and publish it. Only "you may not" is a no by itself; for the rest the
+    // platform is asked what it has.
+    if (error.expired) return expired(env, post, now);
+    const isNo = error.status < 500 && (error.forbidden || (!platform.knows && [9, 24, 25, 100, 352].includes(error.code)));
+    return move(env, post, isNo ? "failed" : "unknown", now, { error: error.code ? String(error.code) : null });
   }
-  await out(env, account, platform, post, now, id);
+  if (done.isPublic) await out(env, account, platform, post, now, done.id);
+  else await move(env, post, "confirming", now, { error: null });
 }
 
 const again = (env, post, now, error) =>
   post.tries >= 2 ? move(env, post, "failed", now, { error }) : move(env, post, "waiting", now, { tries: post.tries + 1, container: null });
 
+async function expired(env, post, now) {
+  await move(env, post, "failed", now, { error: "expired" });
+  if (post.platform === "facebook") await setSetting(env, "facebookExpired", true);
+}
+
 /// It is public. Written down before anything else that could fail.
 async function out(env, account, platform, post, now, id) {
-  await move(env, post, "published", now, { external_id: id && String(id), published_at: now.toISOString() });
+  await move(env, post, "published", now, { external_id: id ? String(id) : null, published_at: now.toISOString(), error: null });
   if (id) {
     const url = await platform.url(account, String(id)).catch(() => null);
     if (url) await (await database(env)).prepare("UPDATE posts SET url = ? WHERE id = ?").bind(url, post.id).run();
@@ -468,11 +506,16 @@ async function out(env, account, platform, post, now, id) {
 
 /// The reel's word works from its first comment, before the app hears that it is out.
 async function answerOn(env, reel, mediaId) {
-  const [rules] = await settings(env, "rules");
-  const rule = rules?.reels.find((r) => r.id === reel);
-  if (!rule || rule.mediaIds.includes(mediaId)) return;
-  rule.mediaIds.push(mediaId);
-  await setSetting(env, "rules", { ...rules, at: crypto.randomUUID() });
+  const db = await database(env);
+  for (let i = 0; i < 3; i++) {
+    const old = await db.prepare("SELECT value FROM settings WHERE key = 'rules'").first("value");
+    const rules = old && JSON.parse(old), rule = rules?.reels.find((r) => r.id === reel);
+    if (!rule || rule.mediaIds.includes(mediaId)) return;
+    rule.mediaIds.push(mediaId);
+    // Only over what was read: the app may have sent new rules in between.
+    const { meta } = await db.prepare("UPDATE settings SET value = ? WHERE key = 'rules' AND value = ?").bind(JSON.stringify({ ...rules, at: crypto.randomUUID() }), old).run();
+    if (meta.changes === 1) return;
+  }
 }
 
 /// Once no other post needs them. A failed one may be sent again, so its files stay until they run out by themselves.
@@ -481,10 +524,12 @@ async function dropFiles(env, post) {
   const needed = await (await database(env)).prepare("SELECT 1 FROM posts WHERE video = ? AND state NOT IN ('published', 'cancelled') LIMIT 1").bind(post.video).first();
   if (!needed) await Promise.all([post.video, post.cover].map((id) => id && dropFile(env, id)));
 }
-async function dropFile(env, id) {
+/// `pieces`: for one that was never finished, which nothing here knows the size of.
+async function dropFile(env, id, pieces = 0) {
   const file = await env.VIDEOS.get(`${id}:meta`, "json");
   await env.VIDEOS.delete(`${id}:meta`);
-  if (file) await Promise.all(Array.from({ length: Math.ceil(file.size / file.piece) }, (_, n) => env.VIDEOS.delete(`${id}:${n}`)));
+  const count = Math.max(pieces, file ? Math.ceil(file.size / file.piece) : 0);
+  await Promise.all(Array.from({ length: count }, (_, n) => env.VIDEOS.delete(`${id}:${n}`)));
 }
 
 /// Meta fetches the video from here. The address is a secret of 128 bits, and the file is gone once the post is out.
@@ -555,20 +600,33 @@ const named = [
   [/^PUT \/files\/([0-9a-f]{32})\/(\d{1,3}|meta)$/, async (env, req, [id, part]) => {
     const until = Number(req.headers.get("x-until")) - Date.now() / 1000;
     const expirationTtl = Math.round(Math.min(Math.max(until || 3 * 86400, 3600), 40 * 86400));
-    await env.VIDEOS.put(`${id}:${part}`, req.body, { expirationTtl });
+    try { await env.VIDEOS.put(`${id}:${part}`, req.body, { expirationTtl }); } catch (error) {
+      console.log(`file: ${error.message}`);
+      return json({ ok: false, error: "full" }, 507);  // the free space, or the day's writes, are used up
+    }
     return json({ ok: true });
   }],
-  [/^DELETE \/files\/([0-9a-f]{32})$/, async (env, _req, [id]) => { await dropFile(env, id); return json({ ok: true }); }],
+  [/^DELETE \/files\/([0-9a-f]{32})$/, async (env, req, [id]) => {
+    const pieces = Math.trunc(Number(new URL(req.url).searchParams.get("pieces"))) || 0;
+    await dropFile(env, id, Math.min(Math.max(pieces, 0), 200));
+    return json({ ok: true });
+  }],
   [/^PUT \/posts\/([0-9A-Fa-f-]{36})$/, async (env, req, [id]) => {
     const p = await req.json().catch(() => null);
     if (!goodPost(p)) return refuse("post");
     const db = await database(env), due = Date.parse(p.due);
+    const before = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
+    if (!before || (p.attempt > before.attempt && !["publishing", "confirming", "published", "unknown"].includes(before.state))) {
+      // Another platform may have finished with them, or this may be a new service.
+      const files = await Promise.all([p.video, p.cover].map((f) => !f || env.VIDEOS.get(`${f}:meta`, "json")));
+      if (!files.every(Boolean)) return refuse("no file");
+    }
     // A newer order takes the place of an older one, but never of one that has started.
     await db.prepare(
       `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET reel = excluded.reel, platform = excluded.platform, attempt = excluded.attempt, due = excluded.due, state = 'waiting',
-         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL
-       WHERE excluded.attempt > posts.attempt AND posts.state NOT IN ('publishing', 'published', 'unknown')`,
+         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0
+       WHERE excluded.attempt > posts.attempt AND posts.state NOT IN ('publishing', 'confirming', 'published', 'unknown')`,
     ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video, p.cover).run();
     const now = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
     const taken = now.attempt === p.attempt && now.state !== "cancelled";
@@ -578,12 +636,22 @@ const named = [
     const attempt = Math.trunc(Number(new URL(req.url).searchParams.get("attempt")));
     if (!(attempt > 0)) return refuse("attempt");
     const db = await database(env);
+    const sure = new URL(req.url).searchParams.get("sure") === "1";
+    if (sure) {
+      // The user looked, and the platform is asked once more: what comes next may be a second post.
+      const post = await db.prepare("SELECT * FROM posts WHERE id = ? AND state = 'unknown'").bind(id).first();
+      const account = post && (await connected(env))[post.platform];
+      if (account && await platforms[post.platform].check(account, post).catch(() => null) === "published") {
+        const platform = platforms[post.platform];
+        await out(env, account, platform, post, new Date(), await platform.find(env, account, post).catch(() => null));
+      }
+    }
     // Written even when the order never came: it may still be on its way.
     await db.prepare(
       `INSERT INTO posts (id, reel, platform, attempt, due, state, touched) VALUES (?, '', '', ?, 0, 'cancelled', ?)
-       ON CONFLICT (id) DO UPDATE SET state = 'cancelled', attempt = MAX(posts.attempt, excluded.attempt), touched = excluded.touched
-       WHERE posts.state IN ('waiting', 'preparing', 'ready', 'failed', 'missed', 'cancelled') OR (posts.state = 'unknown' AND ?)`,
-    ).bind(id, attempt, new Date().toISOString(), new URL(req.url).searchParams.get("sure") === "1" ? 1 : 0).run();
+       ON CONFLICT (id) DO UPDATE SET state = 'cancelled', attempt = excluded.attempt, touched = excluded.touched
+       WHERE excluded.attempt >= posts.attempt AND (posts.state IN ('waiting', 'preparing', 'ready', 'failed', 'missed', 'cancelled') OR (posts.state = 'unknown' AND ?))`,
+    ).bind(id, attempt, new Date().toISOString(), sure ? 1 : 0).run();
     const now = await db.prepare("SELECT state, attempt, video, cover FROM posts WHERE id = ?").bind(id).first();
     if (now.state !== "cancelled") return json({ ok: false, state: now.state, attempt: now.attempt }, 409);
     await dropFiles(env, now);
@@ -593,8 +661,12 @@ const named = [
 
 const routes = {
   async "GET /posts"(env) {
-    const { results } = await (await database(env)).prepare("SELECT id, attempt, state, external_id, url, error, published_at FROM posts WHERE state != 'cancelled' ORDER BY touched DESC LIMIT 500").all();
-    return json({ ok: true, posts: results.map((p) => ({ id: p.id, attempt: p.attempt, state: p.state, externalId: p.external_id, url: p.url, error: p.error, publishedAt: p.published_at })) });
+    const db = await database(env);
+    // Its name changes when the database is a new one, and then "not in the list" says nothing about what went out.
+    await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('store', ?)").bind(JSON.stringify(crypto.randomUUID())).run();
+    const [store] = await settings(env, "store");
+    const { results } = await db.prepare("SELECT id, attempt, state, external_id, url, error, published_at FROM posts ORDER BY touched DESC LIMIT 500").all();
+    return json({ ok: true, store, posts: results.map((p) => ({ id: p.id, attempt: p.attempt, state: p.state === "confirming" ? "publishing" : p.state, externalId: p.external_id, url: p.url, error: p.error, publishedAt: p.published_at })) });
   },
   async "PUT /facebook"(env, body) {
     if (!text(body?.token, 2000) || !/^\d{1,40}$/.test(body.pageId)) return refuse("incomplete");
@@ -602,12 +674,16 @@ const routes = {
       // The page's own key, made from the user's. It is the only one kept.
       const { name = "", access_token: token } = await graph({ host: HOSTS[1], token: body.token }, "GET", body.pageId, { query: { fields: "name,access_token" } });
       if (!token) return refuse("refused");
+      // A key made from one that lasts an hour ends with it, days before the first reel is due.
+      const { data } = await graph({ host: HOSTS[1], token: body.token }, "GET", "debug_token", { query: { input_token: token } }).catch(() => ({}));
+      if (data?.expires_at > 0 && data.expires_at * 1000 < Date.now() + 7 * DAY) return refuse("short");
       await saveSealed(env, "facebook", { token, pageId: body.pageId, name });
+      await setSetting(env, "facebookExpired", false);
       return json({ ok: true, name });
     } catch (error) { return refuse(error.expired ? "expired" : error.code ? "refused" : "unreachable"); }
   },
   async "DELETE /facebook"(env) {
-    await (await database(env)).prepare("DELETE FROM settings WHERE key = 'facebook'").run();
+    await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('facebook', 'facebookExpired')").run();
     return json({ ok: true });
   },
   async "PUT /rules"(env, body) {
@@ -640,7 +716,12 @@ const routes = {
     // connection, and the status says so.
     const live = await graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
       .then((r) => r.success === true, () => false);
+    const before = await unseal(env, (await settings(env, "connection"))[0]);
     await saveSealed(env, "connection", account);
+    if (before && before.userId !== account.userId) {
+      // They were approved for the other account.
+      await (await database(env)).prepare("UPDATE posts SET state = 'failed', error = 'other account', touched = ? WHERE platform = 'instagram' AND state IN ('waiting', 'preparing', 'ready')").bind(at).run();
+    }
     await setSetting(env, "heard", { live, lastEvent: null, badSignature: null });
     const db = await database(env);
     await db.batch([db.prepare("DELETE FROM settings WHERE key = 'check'"), db.prepare("UPDATE claims SET at = '' WHERE state = 'refused'")]);
@@ -651,11 +732,11 @@ const routes = {
     return json({ ok: true });
   },
   async "GET /status"(env) {
-    const [sealed, rules, check, heard, sealedPage] = await settings(env, "connection", "rules", "check", "heard", "facebook");
+    const [sealed, rules, check, heard, sealedPage, facebookExpired] = await settings(env, "connection", "rules", "check", "heard", "facebook", "facebookExpired");
     const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
     const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
     return json({
-      ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, facebook: facebook?.name ?? null, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
+      ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
     });
   },
