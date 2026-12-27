@@ -33,7 +33,8 @@ extension Collection<Post> {
   var badge: Badge {
     let leading = PostStatus.leading(map(\.status))
     let same = filter { $0.status == leading }
-    return (same.first { $0.delivery.deliveredAt == nil } ?? same.first)?.badge ?? leading.badge
+    let waiting = same.first { $0.platform.isPublishedByService && $0.delivery.deliveredAt == nil }
+    return (waiting ?? same.first { $0.platform.isPublishedByService } ?? same.first)?.badge ?? leading.badge
   }
 }
 

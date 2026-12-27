@@ -146,6 +146,7 @@ struct StatsView: View {
           }
         }
       }
+      .chartXScale(range: .plotDimension(startPadding: 12, endPadding: 36))  // room for the last day's name
       .chartYAxis {
         AxisMarks(values: .automatic(desiredCount: 4)) { value in
           AxisGridLine().foregroundStyle(.token(.border))
