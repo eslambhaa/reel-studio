@@ -156,6 +156,9 @@ private func rule(
       #expect(try await store.lastReplyNumber() == 3)
       #expect(try await store.replyLog(limit: 2).map(\.id) == [3, 2])
       #expect(try await store.replyLog(limit: 9).last == rows[0])
+      try await store.forgetOldPeople(at: now.addingTimeInterval(91 * 86400))
+      let old = try await store.replyLog(limit: 9)
+      #expect(old.count == 3 && old.allSatisfy { $0.username.isEmpty && $0.comment.isEmpty && $0.result == .sent })
       try await store.forgetReplyLog()
       #expect(try await store.lastReplyNumber() == 0)
     }

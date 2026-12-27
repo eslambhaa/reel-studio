@@ -72,8 +72,7 @@ final class Publisher {
         return mark(waiting, .noService)
       }
       let (name, orders) = try await service.orders()
-      let isSame = try await store.isSameStore(name)
-      try await store.absorb(orders, at: now)
+      try await store.absorb(orders, from: name, at: now)
       let status = try await service.status()
       connected = Set([status.isConnected ? .instagram : nil, status.facebook == nil ? nil : .facebook].compactMap(\.self))
       facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
@@ -81,7 +80,7 @@ final class Publisher {
       for entry in waiting {
         // As it is after what was just heard.
         guard let entry = try await stored(entry.id, in: store) else { continue }
-        try await handOver(entry, listed: listed, isSame: isSame, to: service, library, now: now)
+        try await handOver(entry, listed: listed, to: service, library, now: now)
         if Task.isCancelled { return }
       }
     } catch { mark(waiting, Self.problem(error)) }
@@ -92,7 +91,7 @@ final class Publisher {
   }
 
   private func handOver(
-    _ entry: ReelEntry, listed: Set<UUID>, isSame: Bool, to service: ReplyService, _ library: Library, now: Date
+    _ entry: ReelEntry, listed: Set<UUID>, to service: ReplyService, _ library: Library, now: Date
   ) async throws {
     let store = library.store
     guard !recalling.contains(entry.id) else { return }
@@ -102,10 +101,7 @@ final class Publisher {
     var left: [Post] = []
     for post in entry.posts where post.status == .scheduled && post.platform.isPublishedByService {
       if listed.contains(post.id) && post.delivery.deliveredAt != nil { continue }
-      if post.isHandedOver, !listed.contains(post.id), !isSame, post.scheduledAt.map({ $0 <= now }) ?? true {
-        // The service lost what it knew, and by then this may have gone out.
-        try await store.absorb([.lost(post)], at: now)
-      } else if post.isTooLate(at: now) {
+      if post.isTooLate(at: now) {
         // The service answers from the same store, and never had it. So it never went out, and it is too late for it to.
         if post.isHandedOver { try await store.absorb([.missed(post)], at: now) }
       } else {
