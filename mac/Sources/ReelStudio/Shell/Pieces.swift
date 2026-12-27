@@ -128,12 +128,14 @@ struct PageHeader: View {
   }
 }
 
+/// One button for everything new. What it is comes after.
 struct NewReelButton: View {
   let model: AppModel
+  @State private var isChoosing = false
 
   var body: some View {
     Button {
-      Task { await model.show(.newReel) }
+      isChoosing = true
     } label: {
       HStack(spacing: 8) {
         IconView(.add, size: 20)
@@ -141,6 +143,33 @@ struct NewReelButton: View {
       }
     }
     .buttonStyle(PrimaryButton())
+    .popover(isPresented: $isChoosing, arrowEdge: .bottom) {
+      VStack(spacing: 4) {
+        choice(.play, "ريل واحد", "فيديو بكابشن وكلمة رد", .newReel)
+        choice(.calendar, "كذا ريل", "فيديوهات تتوزّع على الأيام", .batch)
+        choice(.image, "كاروسيل", "من صورتين لـ 10 صور", .carousel)
+      }
+      .padding(10).frame(width: 300).background(.token(.card))
+      .environment(\.layoutDirection, .rightToLeft)
+    }
+  }
+
+  private func choice(_ icon: Icon, _ title: String, _ detail: String, _ screen: Screen) -> some View {
+    Button {
+      isChoosing = false
+      Task { await model.show(screen) }
+    } label: {
+      HStack(spacing: 12) {
+        IconView(icon).frame(width: 40, height: 40).background(.token(.fill), in: .rect(cornerRadius: 12))
+        VStack(alignment: .leading, spacing: 0) {
+          Text(title).font(.plex(15, .semibold))
+          Text(detail).font(.plex(13)).foregroundStyle(.token(.muted))
+        }
+        Spacer(minLength: 0)
+      }
+      .foregroundStyle(.token(.fg)).padding(8).contentShape(.rect)
+    }
+    .buttonStyle(.bare(14)).accessibilityElement(children: .combine)
   }
 }
 

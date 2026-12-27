@@ -182,6 +182,8 @@ public enum SettingKey: String, Sendable {
   case setup
   /// Whose numbers are kept here.
   case numbersAccount
+  /// The channel whose numbers are kept here, and when they were last asked for.
+  case numbersChannel, numbersChannelAt
   /// When followers are online.
   case online
   /// Which account each platform is connected to, by its number there.

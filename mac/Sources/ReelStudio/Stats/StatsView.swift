@@ -69,21 +69,25 @@ struct StatsView: View {
   @State private var platform: Platform?
   @State private var metric = StatsMetric.views
 
+  /// Followers, files, and the way to them are Instagram's.
+  private var isOther: Bool { ![nil, .instagram].contains(platform) }
+
   var body: some View {
     let stats = Stats(model.numbers, files: model.filesSent, period: period, platform: platform, now: model.now)
-    let journey = Journey(platform == .facebook ? [] : model.recentReplies, period: period, now: model.now)
+    let journey = Journey(isOther ? [] : model.recentReplies, period: period, now: model.now)
     HStack(spacing: 12) {
       PageHeader(Screen.stats.title, "لحد امبارح. الأرقام بتتسجل كل يوم من خدمتك، حتى والجهاز مقفول.")
       Spacer()
-      if model.numbers.media.contains(where: { $0.platform == .facebook }) {
-        Choices(options: [nil, .instagram, .facebook], choice: $platform) { $0?.title ?? "الكل" }
+      let measured = Platform.allCases.filter { platform in model.numbers.media.contains { $0.platform == platform } }
+      if measured.count > 1 {
+        Choices(options: [nil] + measured.map(Optional.some), choice: $platform) { $0?.title ?? "الكل" }
       }
       Choices(options: Stats.Period.allCases, choice: $period, title: \.title)
     }
     HStack(spacing: 12) { ForEach(StatsMetric.allCases, id: \.self) { tile($0, stats) } }
       .fixedSize(horizontal: false, vertical: true)
     chart(metric.series(stats))
-    if platform == .facebook {
+    if isOther {
       bestCard(stats, journey)
     } else {
       cards(stats, journey)
@@ -163,8 +167,8 @@ struct StatsView: View {
 
   static func nothing(_ metric: StatsMetric, _ problem: AppModel.NumbersProblem?, _ platform: Platform? = nil) -> String {
     switch (metric, problem) {
-    case (.files, _) where platform == .facebook, (.followers, _) where platform == .facebook: "الرقم ده من إنستجرام بس."
-    case (_, .permission?) where platform == .facebook: "لسه مفيش أرقام من فيسبوك. أول ما الخدمة تقيس يومين كاملين ورا بعض، الرسم هيظهر هنا."
+    case (.files, _) where ![nil, .instagram].contains(platform), (.followers, _) where ![nil, .instagram].contains(platform): "الرقم ده من إنستجرام بس."
+    case (_, .permission?) where ![nil, .instagram].contains(platform): "لسه مفيش أرقام من \(platform!.title). أول ما الخدمة تقيس يومين كاملين ورا بعض، الرسم هيظهر هنا."
     case (.files, _): "أول ما ملف يوصل لحد، الرسم هيبدأ من يومها."
     case (_, .oldService?): "خدمتك أقدم من الصفحة دي. شغّلها تاني من صفحة الحسابات عشان تبدأ تقيس."
     case (.views, .permission?): "إنستجرام مش سامح للتطبيق يشوف المشاهدات. ضيف صلاحية الأرقام (insights) لتطبيقك عند Meta، واربط من جديد."

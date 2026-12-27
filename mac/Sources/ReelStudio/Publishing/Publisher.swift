@@ -410,6 +410,14 @@ final class Publisher {
     try await store.know([.youtube: done.channelID])
   }
 
+  /// Views and the rest, from the channel itself.
+  func pullYouTubeNumbers(to store: ReelStore, now: Date = .now) async {
+    guard let keys = try? youTubeKeys(), (try? await store.isTimeForYouTube(keys.channelID, at: now)) == true,
+      let youtube = try? await YouTube(keys, http: http), let numbers = try? await youtube.numbers(at: now)
+    else { return }  // again in half an hour
+    try? await store.absorbYouTube(numbers, of: keys.channelID, at: now)
+  }
+
   func disconnectYouTube() throws {
     try secrets.remove(.youtube)
     channel = nil

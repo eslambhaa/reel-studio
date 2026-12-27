@@ -21,17 +21,23 @@ struct ReelsView: View {
   @State private var approving: [ReelEntry]?
   @State private var notApproved: [String] = []
   @State private var filter = ReelFilter.all
-  @Namespace private var selection
 
   var body: some View {
     HStack {
       PageHeader(Screen.reels.title)
       Spacer()
-      Button("كاروسيل صور") { Task { await model.show(.carousel) } }.buttonStyle(QuietButton())
-      Button("كذا ريل مرة واحدة") { Task { await model.show(.batch) } }.buttonStyle(QuietButton())
       NewReelButton(model: model)
     }
-    Choices(options: Way.allCases, choice: $model.reelsWay, title: \.title)
+    HStack {
+      Choices(options: Way.allCases, choice: $model.reelsWay, title: \.title)
+      Spacer()
+      if model.reelsWay == .list && !model.entries.isEmpty {
+        Menu(filter == .all ? "عرض الكل" : "عرض: \(filter.title)") {
+          ForEach(ReelFilter.allCases, id: \.self) { choice in Button(choice.title) { filter = choice } }
+        }
+        .menuStyle(.borderlessButton).fixedSize().font(.plex(15)).padding(.horizontal, 4)
+      }
+    }
     switch model.reelsWay {
     case .list: list
     case .profile: ProfileGrid(model: model)
@@ -67,7 +73,6 @@ struct ReelsView: View {
     if model.entries.isEmpty {
       Text("ريلزك هتظهر هنا.").font(.plex(15)).foregroundStyle(.token(.muted)).padding(.horizontal, 4)
     } else {
-      filters
       let shown = model.entries.filter { filter.includes($0, now: model.now) }
       if shown.isEmpty {
         Text(filter == .problems ? "مفيش أخطاء." : "مفيش ريلز ناقصة.")
@@ -94,30 +99,6 @@ struct ReelsView: View {
         }
       }
     }
-  }
-
-  private var filters: some View {
-    HStack(spacing: 0) {
-      ForEach(ReelFilter.allCases, id: \.self) { choice in
-        let selected = choice == filter
-        Button {
-          filter = choice
-        } label: {
-          ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }
-            .padding(.horizontal, 18).frame(minHeight: 44)
-            .matchedGeometryEffect(id: choice, in: selection)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.bare(999))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-      }
-    }
-    .background {
-      Capsule().fill(.token(.card)).matchedGeometryEffect(id: filter, in: selection, isSource: false)
-    }
-    .selectionMotion(filter)
-    .padding(4)
-    .background(.token(.fill), in: .capsule)
   }
 }
 

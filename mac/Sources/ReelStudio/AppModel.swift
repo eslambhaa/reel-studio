@@ -174,7 +174,10 @@ final class AppModel {
 
   /// Copies what the service has written down since the last time.
   func pullNumbers() async {
-    guard let store = library?.store, let service = try? await replies.service(store) else { return }
+    guard let store = library?.store else { return }
+    await publisher.pullYouTubeNumbers(to: store)
+    await loadNumbers()
+    guard let service = try? await replies.service(store) else { return }
     do {
       var since = try await store.lastNumberDay()
       for _ in 0..<20 {

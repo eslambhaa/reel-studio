@@ -259,7 +259,8 @@ extension ReelStore {
     guard known != account else { return false }
     try database.transaction {
       if known != nil {
-        for table in ["account_days", "account_media", "media_numbers"] { try database.execute("DELETE FROM \(table)") }
+        try database.execute("DELETE FROM account_days")
+        try forgetNumbers(where: "platform != 'youtube'")
       }
       try set([[Int]]?.none, for: .online)
       try set(account, for: .numbersAccount)
@@ -267,9 +268,29 @@ extension ReelStore {
     return known != nil
   }
 
+  private func forgetNumbers(where which: String) throws {
+    try database.execute("DELETE FROM media_numbers WHERE media IN (SELECT id FROM account_media WHERE \(which))")
+    try database.execute("DELETE FROM account_media WHERE \(which)")
+  }
+
+  /// YouTube is asked from this Mac, four times a day at most. Another channel's numbers take the place of the last one's.
+  public func isTimeForYouTube(_ channel: String, at now: Date) throws -> Bool {
+    let (known, last) = (try setting(.numbersChannel, as: String.self), try setting(.numbersChannelAt, as: Date.self))
+    return known != channel || last.map { abs(now.timeIntervalSince($0)) >= 6 * 3600 } ?? true
+  }
+
+  public func absorbYouTube(_ numbers: AccountNumbers, of channel: String, at now: Date) throws {
+    try database.transaction {
+      if try setting(.numbersChannel, as: String.self) != channel { try forgetNumbers(where: "platform = 'youtube'") }
+      try set(channel, for: .numbersChannel)
+      try set(now, for: .numbersChannelAt)
+    }
+    try absorb(numbers)
+  }
+
   /// The day to ask the service from: the last one it gave, which may not have been over.
   public func lastNumberDay() throws -> String {
-    try database.query("SELECT MAX(day) FROM media_numbers") { $0.text(0) }.first.flatMap(\.self) ?? "2026-01-01"
+    try database.query("SELECT MAX(day) FROM media_numbers WHERE media NOT IN (SELECT id FROM account_media WHERE platform = 'youtube')") { $0.text(0) }.first.flatMap(\.self) ?? "2026-01-01"
   }
 
   /// Enough for the longest period, the one before it, and the day before that.
