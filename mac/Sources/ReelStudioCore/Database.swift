@@ -46,7 +46,7 @@ final class Database {
     _ = try query(sql, values) { _ in }
   }
 
-  func query<T>(_ sql: String, _ values: [SQLValue] = [], _ read: (Row) throws -> T) throws -> [T] {
+  func query<T>(_ sql: String, _ values: [SQLValue] = [], read: (Row) throws -> T) throws -> [T] {
     var statement: OpaquePointer?
     let code = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
     guard code == SQLITE_OK, let statement else { throw Self.error(code, handle) }

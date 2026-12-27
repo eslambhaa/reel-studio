@@ -226,7 +226,7 @@ extension ReelStore {
       )
       let store = try ReelStore(directory: directory)
       #expect(try await store.reels().map(\.title) == ["قديم"])
-      #expect(try old.query("PRAGMA user_version") { $0.integer(0) } == [2])
+      #expect(try old.query("PRAGMA user_version") { $0.integer(0) } == [Int64(Schema.migrations.count)])
     }
   }
 }

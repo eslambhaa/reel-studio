@@ -18,6 +18,7 @@ extension ReelProblem {
     case .tooManyMentions: "الكابشن فيه أكتر من 20 منشن."
     case .keywordWithoutLink: "فيه كلمة رد من غير رابط الملف."
     case .linkWithoutKeyword: "فيه رابط ملف من غير كلمة الرد."
+    case .keywordTooLong: "كلمة الرد أطول من 50 حرف. اختار كلمة قصيرة."
     case .noPlatform: "اختار منصة واحدة على الأقل."
     case .noTime: "اختار الميعاد."
     case .timePassed: "الميعاد ده عدّى. اختار ميعاد جديد."

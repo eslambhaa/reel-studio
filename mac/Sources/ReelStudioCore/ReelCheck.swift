@@ -18,13 +18,13 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case notVertical
   case badYouTubeTitle
   case captionTooLong, tooManyHashtags, tooManyMentions
-  case keywordWithoutLink, linkWithoutKeyword
+  case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
   case noPlatform, noTime, timePassed
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
       .notVertical, .badYouTubeTitle, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
-      .linkWithoutKeyword,
+      .linkWithoutKeyword, .keywordTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
 
@@ -71,6 +71,7 @@ extension ReelDraft {
     let hasKeyword = !(reel.replyKeyword ?? "").allSatisfy(\.isWhitespace)
     if hasKeyword && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
     if !hasKeyword && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }
+    if hasKeyword && !ReplyRule.isGood(keyword: reel.replyKeyword ?? "") { found.insert(.keywordTooLong) }
     if platforms.isEmpty { found.insert(.noPlatform) }
     if let scheduledAt { if scheduledAt <= now { found.insert(.timePassed) } } else { found.insert(.noTime) }
     return ReelProblem.allCases.filter(found.contains)
@@ -90,12 +91,16 @@ enum CaptionMarks {
 }
 
 public enum ReplyLink {
-  /// People paste links without https://. Only web links are accepted: this one is sent to strangers.
+  static let longest = 1000
+
+  /// People paste links without https://, or with the old http://. Only web links are accepted: this one is sent to
+  /// strangers. The service has the same rules: shared/cases/replies.json.
   public static func parse(_ text: String) -> URL? {
-    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.lowercased().hasPrefix("http://") { text = "https://" + text.dropFirst(7) }
     guard !text.contains(where: \.isWhitespace),  // words after the link would become part of it
       let url = URL(string: text.contains("://") ? text : "https://\(text)"),
-      ["https", "http"].contains(url.scheme?.lowercased()), url.user() == nil,
+      url.scheme?.lowercased() == "https", url.absoluteString.count <= longest, url.user() == nil,
       let host = url.host(), host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("%")
     else { return nil }
     return url
