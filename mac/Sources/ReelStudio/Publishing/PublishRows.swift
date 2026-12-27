@@ -71,7 +71,7 @@ struct PublishRows: View {
           Text(post.platform.title).font(.plex(15))
           Spacer()
           post.badge
-          if let url = post.delivery.url {
+          if let url = post.delivery.url, url.scheme == "https" {
             Button("شوفه") { NSWorkspace.shared.open(url) }.buttonStyle(QuietButton())
               .accessibilityLabel("شوف الريل على \(post.platform.title)")
           }

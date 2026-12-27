@@ -51,7 +51,7 @@ extension Replies.State {
     case .stopped(.permission):
       return stopped("إنستجرام رافض الصلاحية. افتح تطبيقك عند Meta، وفعّل صلاحيات الكومنتات والرسايل، وبعدها اربط تاني. الكومنتات محفوظة يوم كامل.", .connect)
     case .stopped(.wrongSecret):
-      return stopped("المفتاح السري للتطبيق مش مطابق، فالإشعارات بتترفض. انسخه تاني من Meta واربط من جديد.", .connect)
+      return stopped("فيه إشعارات بتترفض، وغالبًا المفتاح السري للتطبيق اتنسخ غلط. انسخه تاني من Meta واربط من جديد.", .connect)
     case .stopped(.broken): return stopped("الخدمة بترد بخطأ. لو فضلت كده كام دقيقة، شغّلها تاني.", .install)
     case .stopped(.keys): return stopped("مش قادرين نقرا مفاتيح الخدمة من الجهاز. شغّل الخدمة واربط إنستجرام من جديد.", .install)
     case .stopped(.instagram):
