@@ -24,6 +24,8 @@ struct HomeView: View {
           }
         }
       }
+      // Silent stops are how a customer loses people, so it is on the first page.
+      if !model.replies.rules.isEmpty { RepliesStatus(model: model) }
       Card("الـ 7 أيام الجاية", .calendar) { Week(model: model, days: summary.week(now: now)) }
     }
   }

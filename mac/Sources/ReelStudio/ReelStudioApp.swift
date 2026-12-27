@@ -21,6 +21,13 @@ struct ReelStudioApp: App {
             try? await Task.sleep(for: .seconds(60), clock: .continuous)
           }
         }
+        .task(id: model.library == nil) {
+          // Apart from the lists: a slow line must not hold them.
+          while !Task.isCancelled, let store = model.library?.store {
+            await model.replies.refresh(in: store)
+            try? await Task.sleep(for: .seconds(60), clock: .continuous)
+          }
+        }
     }
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1280, height: 860)
@@ -31,6 +38,7 @@ struct ReelStudioApp: App {
       CommandGroup(after: .sidebar) {
         Button(Screen.home.title) { delegate.go(to: .home) }.keyboardShortcut("1")
         Button(Screen.reels.title) { delegate.go(to: .reels) }.keyboardShortcut("2")
+        Button(Screen.replies.title) { delegate.go(to: .replies) }.keyboardShortcut("3")
       }
       CommandGroup(replacing: .appSettings) {
         Button("\(Screen.settings.title)…") { delegate.go(to: .settings) }.keyboardShortcut(",")

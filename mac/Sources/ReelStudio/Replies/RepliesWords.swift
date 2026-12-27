@@ -1,0 +1,147 @@
+import Foundation
+import ReelStudioCore
+
+extension Replies.State {
+  enum Fix {
+    case install, connect
+
+    var title: String { self == .install ? "شغّل الخدمة" : "اربط إنستجرام" }
+  }
+
+  struct Words {
+    let title: String
+    let detail: String
+    var fix: Fix?
+    var badge: Badge
+  }
+
+  func words(now: Date) -> Words {
+    func off(_ title: String, _ detail: String, _ fix: Fix?) -> Words {
+      Words(title: title, detail: detail, fix: fix, badge: Badge(text: "مش شغالة", icon: .alert, ground: .warn, ink: .warnInk))
+    }
+    func stopped(_ detail: String, _ fix: Fix?) -> Words {
+      Words(
+        title: "الردود وقفت", detail: detail, fix: fix,
+        badge: Badge(text: "واقفة", icon: .close, ground: .bad, ink: .badInk))
+    }
+    switch self {
+    case .loading:
+      return Words(
+        title: "بنشوف حالة الردود", detail: "ثواني.", badge: Badge(text: "لحظة", icon: .clock, ground: .fill, ink: .muted))
+    case .notInstalled:
+      return off("الردود لسه مش شغالة", "محتاجة خدمة صغيرة على حسابك المجاني في Cloudflare، عشان ترد والجهاز مقفول.", .install)
+    case .notConnected:
+      return off("الردود مستنية إنستجرام", "الخدمة جاهزة، وفاضل تربطها بحسابك.", .connect)
+    case .working(let status):
+      let account = status.username.map { " على @\($0)" } ?? ""
+      guard let check = status.lastCheck else {
+        return Words(
+          title: "الردود بتبدأ", detail: "أول فحص للكومنتات\(account) خلال 5 دقايق.",
+          badge: Badge(text: "بتبدأ", icon: .clock, ground: .info, ink: .infoInk))
+      }
+      return Words(
+        title: "الردود شغالة", detail: "آخر فحص للكومنتات\(account): \(ArabicDate.text(check, now: now)).",
+        badge: Badge(text: "شغالة", icon: .check, ground: .good, ink: .goodInk))
+    case .stopped(.expired): return stopped("إنستجرام مابقاش يقبل الربط. اربطه تاني والردود هترجع.", .connect)
+    case .stopped(.instagram):
+      return stopped("الخدمة مش قادرة توصل لإنستجرام. بتحاول لوحدها كل 5 دقايق. لو طوّلت، اربط الحساب تاني.", .connect)
+    case .stopped(.silent):
+      return stopped("الخدمة مافحصتش الكومنتات من أكتر من نص ساعة. شغّلها تاني، ومش هتخسر حاجة.", .install)
+    case .stopped(.notUpdated):
+      return stopped("آخر تعديل في الكلمات ما وصلش للخدمة، فممكن ترد بالقديم. بنحاول تاني كل دقيقة.", nil)
+    case .stopped(.notOurs):
+      return stopped("الخدمة اتغيرت أو اتمسحت من حسابك. شغّلها تاني من هنا.", .install)
+    case .unknown:
+      return Words(
+        title: "مش عارفين حالة الردود", detail: "الجهاز مش قادر يوصل للخدمة. الردود مش محتاجة الجهاز، فغالبًا شغالة. اتأكد من النت.",
+        badge: Badge(text: "مش مؤكد", icon: .help, ground: .warn, ink: .warnInk))
+    }
+  }
+}
+
+extension ReplyResult {
+  var badge: Badge {
+    switch self {
+    case .sent: Badge(text: "الرسالة اتبعتت", icon: .check, ground: .info, ink: .infoInk)
+    case .askedToFollow: Badge(text: "طلبنا يتابع", icon: .clock, ground: .warn, ink: .warnInk)
+    case .fileSent: Badge(text: "الملف وصل", icon: .check, ground: .good, ink: .goodInk)
+    case .failed: Badge(text: "ما اتأكدش الإرسال", icon: .alert, ground: .bad, ink: .badInk)
+    }
+  }
+}
+
+extension ReplyTexts.Part {
+  var title: String {
+    switch self {
+    case .publicReplies: "الرد تحت الكومنت"
+    case .opening: "أول رسالة"
+    case .openingButton: "زرار أول رسالة"
+    case .gate: "رسالة اللي مش متابع"
+    case .gateButton: "زرار اللي مش متابع"
+    case .final: "رسالة الملف"
+    case .finalButton: "زرار الملف"
+    }
+  }
+}
+
+extension ReplyTexts.Problem {
+  var text: String {
+    switch self {
+    case .empty(let part): "\(part.title): فاضي."
+    case .tooLong(let part): "\(part.title): أطول من \(part.longest) حرف."
+    case .tooManyPublicReplies: "الردود تحت الكومنت لحد \(ReplyTexts.mostPublicReplies)."
+    }
+  }
+}
+
+extension Failure {
+  /// Setting up the service and connecting Instagram.
+  static func setup(_ error: any Error) -> String {
+    switch error {
+    case InstallError.badKey: "المفتاح ده مش مظبوط. انسخه تاني من Cloudflare كامل."
+    case InstallError.missingPermission: "المفتاح ناقصه صلاحية. لازم يكون فيه تعديل لـ Workers Scripts وD1."
+    case InstallError.noAccount: "المفتاح مش مربوط بحساب. اعمل واحد جديد واختار حسابك فيه."
+    case InstallError.severalAccounts: "المفتاح بيفتح أكتر من حساب. اعمل واحد لحساب واحد بس."
+    case InstallError.notReady: "الخدمة اتركبت، ولسه العنوان بيشتغل. استنى دقيقة ودوس تاني."
+    case InstallError.refused: "Cloudflare رفض الخطوة دي. جرّب تاني بعد دقيقة."
+    case InstallError.offline, ServiceError.offline: "مش قادرين نوصل. اتأكد من النت وجرّب تاني."
+    case ServiceError.wrongKey, ServiceError.notOurs: "الخدمة اتغيرت أو اتمسحت من حسابك. شغّلها تاني الأول."
+    case ServiceError.refused("expired"): "إنستجرام رفض المفتاح. اعمل واحد جديد وانسخه كامل."
+    case ServiceError.refused("unreachable"): "إنستجرام مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
+    case ServiceError.refused: "إنستجرام رفض البيانات دي. راجع كل خانة وجرّب تاني."
+    default: "مانفعش نحفظ المفاتيح على الجهاز. جرّب تاني."
+    }
+  }
+}
+
+/// A word being added or changed.
+struct RuleForm {
+  private var old: ReplyRule?
+  var post: (id: String, title: String)?
+  var keyword = ""
+  var link = ""
+  var followersOnly = true
+
+  init() {}
+
+  init(_ rule: ReplyRule) {
+    old = rule
+    (keyword, link, followersOnly) = (rule.keyword, rule.link.absoluteString, rule.followersOnly)
+  }
+
+  var title: String { old?.title ?? "رد لريل قديم" }
+  var isNew: Bool { old == nil }
+  var linkIsBad: Bool { !link.allSatisfy(\.isWhitespace) && ReplyLink.parse(link) == nil }
+
+  /// nil until it can be saved.
+  var rule: ReplyRule? {
+    guard ReplyRule.isGood(keyword: keyword), let link = ReplyLink.parse(link) else { return nil }
+    if var rule = old {
+      (rule.keyword, rule.link, rule.followersOnly) = (keyword, link, followersOnly)
+      return rule
+    }
+    return post.map {
+      ReplyRule(title: $0.title, keyword: keyword, link: link, followersOnly: followersOnly, mediaIDs: [$0.id])
+    }
+  }
+}

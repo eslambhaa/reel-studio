@@ -5,10 +5,10 @@ import ReelStudioCore
 enum Screen: Hashable {
   case home, reels, newReel
   case reel(UUID)
-  case settings
+  case replies, settings
 
-  /// The rail shows only what works. Replies and analytics join when they do.
-  static let tabs: [Screen] = [.home, .reels, .settings]
+  /// The rail shows only what works. Analytics join when they do.
+  static let tabs: [Screen] = [.home, .reels, .replies, .settings]
 
   var tab: Screen {
     switch self {
@@ -40,6 +40,7 @@ final class AppModel {
   private(set) var now = Date.now
   /// Kept while the user looks at other pages, until it is saved.
   private(set) var newReel = NewReel()
+  let replies: Replies
   /// Set by a page with something to save. false: the save failed, so stay.
   @ObservationIgnored var leave: (() async -> Bool)?
 
@@ -59,7 +60,9 @@ final class AppModel {
   @ObservationIgnored private let open: @Sendable () async throws -> Library
   @ObservationIgnored private var opening: Task<Library, any Error>?
 
-  init(open: @escaping @Sendable () async throws -> Library) { self.open = open }
+  init(replies: Replies = Replies(), open: @escaping @Sendable () async throws -> Library) {
+    (self.replies, self.open) = (replies, open)
+  }
 
   func load(at now: Date = .now) async {
     defer { isLoaded = true }

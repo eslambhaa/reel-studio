@@ -70,7 +70,7 @@ import Testing
 
   /// Replies and analytics appear when they work, not before.
   @Test func onlyWorkingScreensAreShown() {
-    #expect(Screen.tabs == [.home, .reels, .settings])
+    #expect(Screen.tabs == [.home, .reels, .replies, .settings])
     #expect(Screen.newReel.tab == .reels && Screen.reel(UUID()).tab == .reels)
   }
 

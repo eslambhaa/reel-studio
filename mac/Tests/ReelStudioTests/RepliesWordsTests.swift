@@ -1,0 +1,74 @@
+import Foundation
+import ReelStudioCore
+import Testing
+
+@testable import ReelStudio
+
+@MainActor @Suite struct RepliesWordsTests {
+  private func status(_ json: String = "") throws -> ReplyStatus {
+    try JSONDecoder().decode(
+      ReplyStatus.self,
+      from: Data(#"{"version": 1, "connected": true, "username": "creator", "reels": 2\#(json)}"#.utf8))
+  }
+
+  /// A problem always comes with the way out.
+  @Test func everyStateSaysWhatItIsAndWhatToDo() throws {
+    let states: [Replies.State] =
+      [.notInstalled, .notConnected, .unknown, .working(try status())] + Replies.Stop.allCases.map { .stopped($0) }
+    var seen: Set<String> = []
+    for state in states {
+      let words = state.words(now: .now)
+      #expect(!words.title.isEmpty && !words.detail.isEmpty && seen.insert(words.title + words.detail).inserted)
+      for term in ["token", "webhook", "API", "Worker", "توكن"] {
+        #expect(!(words.title + words.detail).localizedCaseInsensitiveContains(term), "\(state)")
+      }
+    }
+    #expect(Replies.State.notInstalled.words(now: .now).fix == .install)
+    #expect(Replies.State.notConnected.words(now: .now).fix == .connect)
+    #expect(Replies.State.stopped(.expired).words(now: .now).fix == .connect)
+    #expect(Replies.State.stopped(.notOurs).words(now: .now).fix == .install)
+    #expect(Replies.State.working(try status()).words(now: .now).fix == nil)
+  }
+
+  /// "Working" is only said after Instagram has answered.
+  @Test func aNewServiceSaysItIsStarting() throws {
+    let starting = Replies.State.working(try status()).words(now: .now)
+    let checked = Replies.State.working(try status(#", "lastCheck": "2026-12-27T12:00:00.000Z""#)).words(now: .now)
+    #expect(starting.title != checked.title)
+    #expect(checked.detail.contains("creator"))
+  }
+
+  @Test func everyFailureHasWords() {
+    let install: [InstallError] = [
+      .badKey, .missingPermission, .noAccount, .severalAccounts, .offline, .refused, .notReady,
+    ]
+    let connect: [ServiceError] = [
+      .offline, .wrongKey, .notOurs, .refused("expired"), .refused("refused"), .refused("unreachable"),
+      .refused("new reason"),
+    ]
+    let words = (install as [any Error] + connect).map(Failure.setup)
+    #expect(words.allSatisfy { !$0.isEmpty })
+    #expect(Set(install.map { Failure.setup($0) }).count == install.count)
+  }
+
+  @Test func everyResultAndTextPartHasAName() {
+    for part in ReplyTexts.Part.allCases { #expect(!part.title.isEmpty) }
+    let results: [ReplyResult] = [.sent, .failed, .askedToFollow, .fileSent]
+    #expect(Set(results.map(\.badge.text)).count == results.count)
+  }
+
+  @Test func aFormNeedsAPostAWordAndALink() {
+    var form = RuleForm()
+    #expect(form.rule == nil)
+    form.post = ("179", "أول ريل")
+    form.keyword = " إضاءة "
+    form.link = "example.com/a"
+    #expect(form.rule?.mediaIDs == ["179"] && form.rule?.title == "أول ريل")
+    #expect(form.rule?.link.absoluteString == "https://example.com/a")
+    form.keyword = String(repeating: "س", count: 51)
+    #expect(form.rule == nil)
+    form = RuleForm(form.rule ?? ReplyRule(title: "ر", keyword: "ك", link: URL(string: "https://a.com")!, mediaIDs: []))
+    form.link = "مش رابط"
+    #expect(form.rule == nil)
+  }
+}

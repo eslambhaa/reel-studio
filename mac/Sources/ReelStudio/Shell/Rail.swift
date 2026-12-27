@@ -5,6 +5,7 @@ extension Screen {
   var title: String {
     switch tab {
     case .settings: "الإعدادات"
+    case .replies: "الردود"
     case .reels: "الريلز"
     default: "الرئيسية"
     }
@@ -13,6 +14,7 @@ extension Screen {
   var icon: Icon {
     switch tab {
     case .settings: .settings
+    case .replies: .reply
     case .reels: .play
     default: .home
     }
@@ -27,6 +29,7 @@ struct Rail: View {
     VStack(spacing: 6) {
       item(.home)
       item(.reels)
+      item(.replies)
       Spacer()
       item(.settings)
     }
