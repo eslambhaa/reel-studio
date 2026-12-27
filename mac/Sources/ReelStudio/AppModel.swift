@@ -134,6 +134,9 @@ final class AppModel {
 
   private(set) var numbers = AccountNumbers()
   private(set) var filesSent: [Date] = []
+  /// Why there are no views, when waiting will not bring them.
+  enum NumbersProblem { case permission, oldService }
+  private(set) var numbersProblem: NumbersProblem?
 
   /// Everything that went out or stopped, newest first.
   var history: [(reel: Reel, post: Post, date: Date?)] {
@@ -156,12 +159,20 @@ final class AppModel {
     do {
       var since = try await store.lastNumberDay()
       for _ in 0..<20 {
-        let page = try await service.numbers(since: since)
+        var page = try await service.numbers(since: since)
+        if try await store.startNumbers(for: page.account) {
+          since = try await store.lastNumberDay()
+          page = try await service.numbers(since: since)
+        }
         try await store.absorb(page)
+        numbersProblem = page.refused == true ? .permission : nil
         guard page.more, let last = page.numbers.last?.day, last > since else { break }
         since = last
       }
-    } catch { return }  // again in half an hour
+    } catch {
+      if error as? ServiceError == .missing { numbersProblem = .oldService }
+      return  // again in half an hour
+    }
     await loadNumbers()
   }
 

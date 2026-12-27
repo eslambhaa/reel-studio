@@ -156,6 +156,8 @@ public enum SettingKey: String, Sendable {
   case serviceStore
   /// How far the setup got.
   case setup
+  /// Whose numbers are kept here.
+  case numbersAccount
 }
 
 extension ReelStore {

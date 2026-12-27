@@ -65,7 +65,9 @@ test("a number that is not given is missing, not zero", async () => {
   ig.media = [post(1), post(2, { like_count: undefined })];
   ig.answer = (c) => (c.path.endsWith("/insights") ? refusal(10, 403) : null);
   await measure(env, at(27));
-  assert.deepEqual((await numbers()).numbers.map((n) => [n.views, n.likes, n.comments]), [[null, 3, 1], [null, null, 1]]);
+  const all = await numbers();
+  assert.deepEqual(all.numbers.map((n) => [n.views, n.likes, n.comments]), [[null, 3, 1], [null, null, 1]]);
+  assert.equal(all.refused, true, "and why is said");
 });
 
 test("older apps of Meta without views still give the rest", async () => {
@@ -77,14 +79,14 @@ test("older apps of Meta without views still give the rest", async () => {
 
 test("many posts are measured in turns inside the limits", async () => {
   ig.media = Array.from({ length: 50 }, (_, i) => post(i));
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     calls.length = 0;
     await measure(env, new Date(+at(27) + i * 60_000));
     assert.ok(calls.length <= 40, `${calls.length}`);
   }
   assert.equal((await numbers()).numbers.length, 50);
   calls.length = 0;
-  await measure(env, new Date(+at(27) + 4 * 60_000));
+  await measure(env, new Date(+at(27) + 5 * 60_000));
   assert.equal(calls.length, 0, "done for now");
 });
 
@@ -116,4 +118,35 @@ test("comes in pages, and needs the key", async () => {
   assert.deepEqual([...new Set(first.numbers.map((n) => n.day))], ["2026-11-01", "2026-11-02"], "whole days only");
   assert.equal((await numbers("2026-11-03")).more, false);
   assert.equal((await service.fetch(new Request("https://s/numbers"), env, {})).status, 403);
+});
+
+test("one odd post does not take the views of the others", async () => {
+  ig.media = [post(1), post(2)]; ig.views = { [M(1)]: 9, [M(2)]: 8 };
+  ig.answer = (c) => (c.path === `${M(1)}/insights` && c.query.get("metric").includes("views") ? refusal(100) : null);
+  await measure(env, at(27));
+  assert.deepEqual((await numbers()).numbers.map((n) => n.views), [null, 8]);
+});
+
+test("another account starts its own numbers", async () => {
+  ig.media = [post(1)]; ig.views = { [M(1)]: 100 };
+  await measure(env, at(26));
+  assert.equal((await numbers()).account, "100");
+  await send("DELETE", "/connection");
+  ig.answer = (c) => (c.path === "me" ? Response.json({ user_id: "200", username: "other" }) : c.path === "200" ? Response.json({ followers_count: 3 }) : c.path === "200/media" ? Response.json({ data: [post(5)] }) : null);
+  await send("PUT", "/connection", { host: "graph.instagram.com", token: "T2", appSecret: "s" });
+  await measure(env, at(27));
+  const all = await numbers();
+  assert.deepEqual([all.account, all.days.map((d) => d.followers), all.media.map((m) => m.id)], ["200", [3], [M(5)]]);
+});
+
+test("Facebook alone is measured too, and a post nobody is sure about does not stop it", async () => {
+  await send("DELETE", "/connection");
+  await send("PUT", "/facebook", { token: "U", pageId: "900" });
+  env.DB.sqlite.exec(`INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, external_id, url, published_at, container) VALUES
+    ('p', 'r', 'facebook', 1, 0, 'published', '2026-12-26T00:00:00.000Z', 'ف', '888', 'https://www.facebook.com/reel/888', '2026-12-26T00:00:00.000Z', null),
+    ('q', 'r', 'facebook', 1, 0, 'unknown', '${new Date().toISOString()}', 'ف', null, null, null, '999')`);
+  const waiting = [];
+  await service.scheduled({}, env, { waitUntil: (p) => waiting.push(p) });
+  await Promise.all(waiting);
+  assert.deepEqual((await numbers()).numbers.map((n) => n.views), [40]);
 });

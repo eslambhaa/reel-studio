@@ -5,7 +5,7 @@ import Testing
 @testable import ReelStudio
 
 @MainActor @Suite struct StatsWordsTests {
-  private let now = Date(timeIntervalSince1970: 1_798_459_200)
+  private let now = Date(timeIntervalSince1970: 1_798_545_600)
   private func numbers(_ values: [Int?], start: String = "2026-12-15") -> AccountNumbers {
     let first = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
     let day0 = try! first.parse(start)
@@ -21,6 +21,8 @@ import Testing
     #expect(none.views.comparison == "مش متاح")
     let short = Stats(numbers([1, 2, 3], start: "2026-12-26"), files: [], period: .week, now: now)
     #expect(short.views.comparison.contains("لسه") && !short.views.comparison.contains("%"))
+    let flat = Stats(numbers(Array(repeating: 5, count: 16), start: "2026-12-13"), files: [], period: .week, now: now)
+    #expect(flat.views.comparison == "الفترة اللي قبلها: 0")
     let whole = Stats(numbers([0, 10, 20, 30, 40, 50, 60, 70, 90, 110, 130, 150, 170, 190, 210], start: "2026-12-14"), files: [], period: .week, now: now)
     #expect(whole.views.comparison == "زيادة 100%")
   }
@@ -29,6 +31,13 @@ import Testing
     let stats = Stats(numbers([0, 1, nil, 3, 4], start: "2026-12-24"), files: [], period: .week, now: now)
     #expect(stats.views.stretches.map(\.count) == [1, 2])
     #expect(stats.best.first?.title == "أول سطر")
+  }
+
+  /// Under the chart, in Cairo or anywhere, a day has the name the service gave it.
+  @Test func theDaysUnderTheChartAreTheServicesDays() {
+    let views = Stats(numbers([0, 1, 2], start: "2026-12-26"), files: [], period: .month, now: now).views
+    #expect(views.ticks.last.map(ArabicDate.short) == "28 ديسمبر" && (5...8).contains(views.ticks.count))
+    #expect(views.ticks.allSatisfy { NumberDay.calendar.startOfDay(for: $0) == $0 })
   }
 
   /// Something wrong always has a way out, and nothing after it is called fine.

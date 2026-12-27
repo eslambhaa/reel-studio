@@ -38,7 +38,8 @@ extension Stats.Series {
   /// "زيادة 12%", or why there is nothing to compare with.
   var comparison: String {
     guard total != nil else { return "مش متاح" }
-    guard let change else { return "لسه مفيش فترة قبلها نقارن بيها" }
+    guard let totalBefore else { return "لسه مفيش فترتين كاملين نقارنهم" }
+    guard let change else { return "الفترة اللي قبلها: \(totalBefore.shown)" }
     let percent = Int((change * 100).rounded())
     return percent == 0 ? "زي الفترة اللي قبلها" : percent > 0 ? "زيادة \(percent)%" : "أقل \(-percent)%"
   }
@@ -59,7 +60,7 @@ struct StatsView: View {
   var body: some View {
     let stats = Stats(model.numbers, files: model.filesSent, period: period, now: model.now)
     HStack {
-      PageHeader(Screen.stats.title, "الأرقام بتتسجل كل يوم من خدمتك، حتى والجهاز مقفول.")
+      PageHeader(Screen.stats.title, "لحد امبارح. الأرقام بتتسجل كل يوم من خدمتك، حتى والجهاز مقفول.")
       Spacer()
       periods
     }
@@ -67,7 +68,7 @@ struct StatsView: View {
       HStack(spacing: 12) { ForEach(StatsMetric.allCases, id: \.self) { tile($0, stats) } }
       chart(metric.series(stats))
     }
-    Card("أحسن الريلز في الفترة دي", .play) { best(stats) }
+    Card(stats.best.first?.gained == nil && !stats.best.isEmpty ? "أكتر ريلز عليها تفاعل" : "أحسن الريلز في الفترة دي", .play) { best(stats) }
     Card("سجل النشر", .upload) { PublishHistory(model: model) }
       .task { await model.loadNumbers() }
   }
@@ -118,8 +119,9 @@ struct StatsView: View {
 
   @ViewBuilder private func chart(_ series: Stats.Series) -> some View {
     if series.total == nil {
-      Text("لسه مفيش أرقام. أول ما الخدمة تقيس يومين ورا بعض، الرسم هيظهر هنا.")
-        .font(.plex(15)).foregroundStyle(.token(.muted)).padding(.vertical, 24)
+      Text(Self.nothing(metric, model.numbersProblem))
+        .font(.plex(15)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 24)
     } else {
       let shown = series.points.first { $0.date == hovered }
       HStack(spacing: 16) {
@@ -134,11 +136,11 @@ struct StatsView: View {
         ForEach(Array(series.stretches.enumerated()), id: \.offset) { index, stretch in
           ForEach(stretch) { nowMark($0, line: index, isAlone: stretch.count == 1) }
         }
-        if let hovered { RuleMark(x: .value("اليوم", hovered, unit: .day)).foregroundStyle(.token(.border)) }
+        if let hovered { RuleMark(x: .value("اليوم", hovered, unit: .day, calendar: NumberDay.calendar)).foregroundStyle(.token(.border)) }
       }
       .chartXSelection(value: Binding(get: { hovered }, set: { hovered = $0.flatMap { series.nearest(to: $0) } }))
       .chartXAxis {
-        AxisMarks(values: .automatic(desiredCount: 6)) { value in
+        AxisMarks(values: series.ticks) { value in
           AxisValueLabel {
             if let date = value.as(Date.self) {
               Text(ArabicDate.short(date)).font(.plex(13)).foregroundStyle(.token(.muted))
@@ -163,18 +165,27 @@ struct StatsView: View {
 
   @ChartContentBuilder private func beforeMark(_ point: Stats.Series.Point) -> some ChartContent {
     if let before = point.before {
-      LineMark(x: .value("اليوم", point.date, unit: .day), y: .value("العدد", before), series: .value("خط", "before"))
+      LineMark(x: .value("اليوم", point.date, unit: .day, calendar: NumberDay.calendar), y: .value("العدد", before), series: .value("خط", "before"))
         .foregroundStyle(.token(.muted)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
     }
   }
 
   @ChartContentBuilder private func nowMark(_ point: Stats.Series.Point, line: Int, isAlone: Bool) -> some ChartContent {
     let value = point.value ?? 0
-    LineMark(x: .value("اليوم", point.date, unit: .day), y: .value("العدد", value), series: .value("خط", "now\(line)"))
+    LineMark(x: .value("اليوم", point.date, unit: .day, calendar: NumberDay.calendar), y: .value("العدد", value), series: .value("خط", "now\(line)"))
       .foregroundStyle(.token(.infoInk)).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
     if isAlone || point.date == hovered {
-      PointMark(x: .value("اليوم", point.date, unit: .day), y: .value("العدد", value))
+      PointMark(x: .value("اليوم", point.date, unit: .day, calendar: NumberDay.calendar), y: .value("العدد", value))
         .foregroundStyle(.token(.infoInk)).symbolSize(60)
+    }
+  }
+
+  static func nothing(_ metric: StatsMetric, _ problem: AppModel.NumbersProblem?) -> String {
+    switch (metric, problem) {
+    case (.files, _): "أول ما ملف يوصل لحد، الرسم هيبدأ من يومها."
+    case (_, .oldService?): "خدمتك أقدم من الصفحة دي. شغّلها تاني من الإعدادات عشان تبدأ تقيس."
+    case (.views, .permission?): "إنستجرام مش سامح للتطبيق يشوف المشاهدات. ضيف صلاحية الأرقام (insights) لتطبيقك عند Meta، واربط من جديد."
+    default: "لسه مفيش أرقام. أول ما الخدمة تقيس يومين كاملين ورا بعض، الرسم هيظهر هنا."
     }
   }
 
@@ -229,7 +240,7 @@ extension Stats.Best {
   }
   var detail: String {
     [
-      media.platform.title, "+\(gained.shown) مشاهدة", "الإجمالي \(views.shown)", likes.map { "\($0.shown) لايك" },
+      media.platform.title, gained.map { "+\($0.shown) مشاهدة" }, views.map { "الإجمالي \($0.shown)" }, likes.map { "\($0.shown) لايك" },
       comments.map { "\($0.shown) كومنت" },
     ].compactMap(\.self).joined(separator: "، ")
   }
@@ -241,6 +252,12 @@ extension Stats.Series {
     points.reduce(into: [[]]) { all, point in
       if point.value == nil { all.append([]) } else { all[all.count - 1].append(point) }
     }.filter { !$0.isEmpty }
+  }
+
+  /// Six days or so to name under the chart.
+  var ticks: [Date] {
+    let step = max(1, points.count / 6)
+    return stride(from: points.count - 1, through: 0, by: -step).map { points[$0].date }.reversed()
   }
 
   func nearest(to date: Date) -> Date? {

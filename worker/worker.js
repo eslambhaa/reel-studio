@@ -15,7 +15,7 @@ const POSTS = 3;  // moved on in one run
 const LEAD = 30 * MINUTE;  // Instagram takes minutes to get a video ready, and throws away what is a day old
 const LATEST = 120 * MINUTE;  // later than this a post is missed: the user decides again
 const MEASURE_EVERY = 6 * HOUR;
-const MEASURED = 30;  // posts measured in one run, a request each
+const MEASURED = 20;  // posts measured in one run, one or two requests each: it may share the run with posts going out
 const LOST = 5 * MINUTE;  // after this, a run that went quiet is not coming back
 const SLOW = 10 * MINUTE;  // for Facebook to fetch a video, before it is asked from the beginning
 
@@ -220,13 +220,13 @@ async function webhook(env, body, account, rules) {
 }
 
 /// Meta does not always tell us about a comment, so this looks for the ones nobody answered. It cannot see who pressed
-/// a button: that comes by webhook only. null: it is not time yet.
+/// a button: that comes by webhook only. null: it asked nothing, so the run is free for something else.
 export async function sweep(env, now = new Date(), sends = SENDS) {
   const [sealed, rules, saved, cleaned] = await settings(env, "connection", "rules", "check", "cleaned");
   // Every day, connected or not: the privacy page promises it.
   if (cleaned !== now.toISOString().slice(0, 10)) await clean(env, now);
   let account = await unseal(env, sealed);
-  if (!account || !sealed) return [];
+  if (!account || !sealed) return null;
   const state = saved || { tried: null, lastCheck: null, problem: null, more: false, rules: null, counts: {}, read: {}, deep: {} };
   // A few seconds early is on time: the clock does not tick exactly.
   if (!state.more && state.tried && now - new Date(state.tried) < CHECK_EVERY - 10_000) return null;
@@ -594,7 +594,13 @@ export async function measure(env, now = new Date()) {
   const [sealed, sealedPage, saved] = await settings(env, "connection", "facebook", "measure");
   const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
   if (!account && !facebook) return;
-  const state = saved || { next: null, left: [], withoutViews: false };
+  const state = saved || { next: null, left: [], refused: false, account: null };
+  if (account && state.account && state.account !== account.userId) {
+    // These are somebody else's numbers now, and a mix of the two would be nobody's.
+    await (await database(env)).batch(["DELETE FROM numbers WHERE media IN (SELECT id FROM media WHERE platform = 'instagram')", "DELETE FROM media WHERE platform = 'instagram'", "DELETE FROM days"].map((sql) => env.DB.prepare(sql)));
+    [state.left, state.next] = [[], null];
+  }
+  if (account) state.account = account.userId;
   if (!state.left.length && state.next && now < new Date(state.next)) return;
   const db = await database(env), day = now.toISOString().slice(0, 10);
   const write = (media, n) => {
@@ -613,7 +619,7 @@ export async function measure(env, now = new Date()) {
           graph(account, "GET", `${account.userId}/media`, { query: { fields: "id,caption,permalink,timestamp,like_count,comments_count", limit: "50" } }),
         ]);
         await db.batch([
-          db.prepare("INSERT OR REPLACE INTO days (day, followers) VALUES (?, ?)").bind(day, whole(followers)),
+          db.prepare("INSERT INTO days (day, followers) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET followers = COALESCE(excluded.followers, followers)").bind(day, whole(followers)),
           ...data.flatMap((m) => [about(String(m.id), "instagram", m.caption, m.permalink, new Date(m.timestamp).toISOString()), write(String(m.id), { likes: whole(m.like_count), comments: whole(m.comments_count) })]),
         ]);
         todo.push(...data.map((m) => ["instagram", String(m.id)]));
@@ -623,7 +629,7 @@ export async function measure(env, now = new Date()) {
         if (results.length) await db.batch(results.map((p) => about(p.external_id, "facebook", p.caption, p.url, p.published_at)));
         todo.push(...results.map((p) => ["facebook", p.external_id]));
       }
-      [state.left, state.withoutViews, state.next] = [todo, false, new Date(+now + MEASURE_EVERY).toISOString()];
+      [state.left, state.refused, state.next] = [todo, false, new Date(+now + MEASURE_EVERY).toISOString()];
     }
     const turn = state.left.splice(0, MEASURED), found = [];
     for (let i = 0; i < turn.length; i += 5) {
@@ -642,15 +648,14 @@ export async function measure(env, now = new Date()) {
 
 /// null when Instagram gives nothing for this post, for example without the permission for numbers.
 async function insights(account, id, state) {
-  const sets = ["views,reach,saved,shares", "reach,saved,shares"].slice(state.withoutViews ? 1 : 0);
-  for (const metric of sets) {
+  for (const metric of ["views,reach,saved,shares", "reach,saved,shares"]) {
     try {
       const { data = [] } = await graph(account, "GET", `${id}/insights`, { query: { metric } });
       const n = Object.fromEntries(data.map((m) => [m.name, whole(m.values?.[0]?.value ?? m.total_value?.value)]));
       return { views: n.views ?? null, reach: n.reach ?? null, saves: n.saved ?? null, shares: n.shares ?? null };
     } catch (error) {
-      if (!error.code || error.notSent) return null;
-      if (error.code === 100) state.withoutViews = true; else return null;
+      if (error.forbidden) state.refused = true;  // said in the app: waiting will not help
+      if (error.code !== 100) return null;
     }
   }
   return null;
@@ -765,7 +770,8 @@ const routes = {
     if (more) { const cut = numbers.at(-1).day; numbers = numbers.filter((n) => n.day !== cut); }
     const { results: days } = await db.prepare("SELECT day, followers FROM days WHERE day >= ? ORDER BY day LIMIT 400").bind(since).all();
     const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 500").all();
-    return json({ ok: true, more, days, media, numbers });
+    const [state] = await settings(env, "measure");
+    return json({ ok: true, more, account: state?.account ?? null, refused: !!state?.refused, days, media, numbers });
   },
   async "GET /posts"(env) {
     const db = await database(env);
@@ -910,7 +916,7 @@ export default {
       const busy = await publish(env).catch((error) => { console.log(`posts: ${error.message}`); return 1; });
       const looked = await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => { console.log(`check: ${error.message}`); return []; });
       // Numbers can wait for a minute with nothing else in it.
-      if (!busy && !looked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
+      if (!looked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
     })());
   },
   async fetch(req, env, ctx) {
