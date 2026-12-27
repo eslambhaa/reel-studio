@@ -47,7 +47,7 @@ private final class FakeService: Sendable {
       switch (call.method, call.path) {
       case ("GET", "/status"):
         let page = state.facebook ? #""صفحتي""# : "null"
-        return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "account": "\#(state.account)", "facebook": \#(page), "page": \#(state.facebook ? "\"900\"" : "null"), "reels": 0}"#)
+        return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "account": \#(state.account.isEmpty ? "null" : "\"\(state.account)\""), "facebook": \#(page), "page": \#(state.facebook ? "\"900\"" : "null"), "reels": 0}"#)
       case ("GET", "/posts"): return .json(#"{"ok": true, "store": "\#(state.store)", "posts": [\#(state.orders.values.joined(separator: ","))]}"#)
       case ("PUT", let path) where path.hasPrefix("/posts/"):
         if state.hasNoFile { return .json(#"{"ok": false, "error": "no file"}"#, 400) }
@@ -423,6 +423,20 @@ private final class FakeService: Sendable {
       try await stage.replies.install(key: "k", in: stage.library.store)
       let post = try await stage.one(.instagram)
       #expect(post.status == .unknown)
+    }
+  }
+
+  /// Facebook is on at first and needs a page, so this is most people's first reel.
+  @Test func aPlatformThatWasNeverConnectedIsSaidAndNotOrdered() async throws {
+    for missing in [Platform.facebook, .instagram] {
+      try await withStage(installed: false) { stage in
+        stage.service.state.withLock { if missing == .facebook { $0.facebook = false } else { $0.account = "" } }
+        try await stage.replies.install(key: "k", in: stage.library.store)
+        await stage.step()
+        let (out, other) = (try await stage.one(missing), try await stage.one(missing == .facebook ? .instagram : .facebook))
+        #expect(!out.isHandedOver && stage.publisher.problems[stage.entry.id] == .notConnected(missing))
+        #expect(other.delivery.deliveredAt != nil)
+      }
     }
   }
 }

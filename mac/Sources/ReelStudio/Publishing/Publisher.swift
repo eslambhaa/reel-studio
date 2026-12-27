@@ -148,9 +148,11 @@ final class Publisher {
         left.append(post)
       }
     }
-    if let other = left.first(where: { $0.account != connected[$0.platform] }) {
+    // Two missing numbers are not the same account.
+    func isForWhoIsConnected(_ post: Post) -> Bool { connected[post.platform].map { $0 == post.account } ?? false }
+    if let other = left.first(where: { !isForWhoIsConnected($0) }) {
       problems[entry.id] = connected[other.platform] == nil ? .notConnected(other.platform) : .otherAccount(other.platform)
-      left.removeAll { $0.account != connected[$0.platform] }
+      left.removeAll { !isForWhoIsConnected($0) }
     }
     guard let due = left.compactMap(\.scheduledAt).max() else { return }
     guard due.timeIntervalSince(now) < Self.earliest else {
@@ -582,9 +584,8 @@ final class Publisher {
         try await isOut(post, id, in: store, at: .now)
         throw StoreError.changed
       }
-    } catch let error as YouTubeError {
-      // Without its number YouTube cannot be asked, and what the user saw is all there is.
-      guard upload.videoID == nil, error != .offline else { throw error }
+    } catch YouTubeError.missing where upload.videoID == nil {
+      // The right channel was asked and cannot say any more, so what the user saw is all there is.
       try await store.save(YouTubeUpload?.none, of: post.id)
     }
   }

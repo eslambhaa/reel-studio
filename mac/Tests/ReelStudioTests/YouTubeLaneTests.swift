@@ -282,6 +282,26 @@ private final class FakeYouTube: Sendable {
     }
   }
 
+  /// They may have looked at the wrong channel. The right one can still say.
+  @Test func notThereIsNotBelievedWhileTheRightChannelCanBeAsked() async throws {
+    try await withStage { stage in
+      stage.say { $0.losesLast = true }
+      await stage.step()
+      stage.say { ($0.losesLast, $0.forgetsSession) = (false, true) }
+      await stage.step()
+      let lost = try await stage.post()
+      #expect(lost.status == .unknown)
+      stage.say { $0.forgetsSession = false }
+      try stage.connect("B")
+      await #expect(throws: YouTubeError.otherChannel("قناة A")) {
+        try await stage.publisher.settle(lost, wasPublished: false, in: stage.library)
+      }
+      try stage.connect("A")
+      try await stage.publisher.settle(lost, wasPublished: false, in: stage.library)
+      #expect(stage.state.videos.isEmpty, "it was there after all, and private")
+    }
+  }
+
   @Test func whatWasNotThereIsNotLeftOnTheChannel() async throws {
     let due = Date.now.addingTimeInterval(120)
     try await withStage(due: due) { stage in
