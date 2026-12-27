@@ -61,7 +61,7 @@ struct SettingsView: View {
       HelpCard(model: model)
       Card("الريل الجديد", .play) {
         Text("المختار من الأول في كل ريل جديد.").font(.plex(13)).foregroundStyle(.token(.muted))
-        ForEach(Platform.offered, id: \.self) { PlatformDefault(platform: $0) }
+        ForEach(Platform.offered(youTube: model.publisher.channel != nil), id: \.self) { PlatformDefault(platform: $0) }
         SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: $followersOnly)
       }
       Card("بياناتك", .folder) {

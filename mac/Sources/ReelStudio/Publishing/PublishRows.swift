@@ -65,6 +65,7 @@ struct PublishRows: View {
         Button("افتح الإعدادات") { Task { await model.show(.settings) } }.buttonStyle(QuietButton())
       }
     }
+    if let problem = model.publisher.youTubeProblems[entry.id] { WarningRow(text: problem.text) }
     ForEach(entry.posts.sorted { $0.platform.title < $1.platform.title }) { post in
       VStack(alignment: .leading, spacing: 8) {
         HStack {
@@ -108,7 +109,7 @@ struct PublishRows: View {
     switch post.status {
     case .failed, .missed:
       HStack(spacing: 12) {
-        if post.platform.isPublishedByService { Button("انشره دلوقتي على \(post.platform.title)") { asking = .retry(post) } }
+        if post.platform.isAutomatic { Button("انشره دلوقتي على \(post.platform.title)") { asking = .retry(post) } }
         if isPartlyOut { Button("مش عايزه على \(post.platform.title)") { asking = .stop(post) } }
       }
       .buttonStyle(QuietButton())
@@ -116,14 +117,17 @@ struct PublishRows: View {
       Text("الرد من \(post.platform.title) ضاع في النص. بنتأكد لوحدنا نزل ولا لأ. استنى ربع ساعة.")
         .font(.plex(13)).foregroundStyle(.token(.muted))
     case .unknown:
-      Text("مش قادرين نتأكد لوحدنا. افتح \(post.platform.title) وشوف الريل نزل ولا لأ، عشان ما ينزلش مرتين.")
-        .font(.plex(13)).foregroundStyle(.token(.muted))
+      Text(
+        post.delivery.failure == "private"
+          ? "الفيديو اترفع، ويوتيوب سايبه خاص. دوس «شوفه» وخليه عام من YouTube Studio، وبعدها ارجع هنا."
+          : "مش قادرين نتأكد لوحدنا. افتح \(post.platform.title) وشوف الريل نزل ولا لأ، عشان ما ينزلش مرتين.")
+        .font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 12) {
         Button("نزل") { act { try await model.publisher.settle(post, wasPublished: true, in: library) } }
         Button("مانزلش") { asking = .notThere(post) }
       }
       .buttonStyle(QuietButton())
-    case .scheduled where post.platform.isPublishedByService && isPartlyOut:
+    case .scheduled where post.platform.isAutomatic && isPartlyOut:
       Button("ماتنزّلوش على \(post.platform.title)") { asking = .stop(post) }.buttonStyle(QuietButton())
     case .scheduled where post.platform == .tiktok: tiktok(post)
     default: EmptyView()

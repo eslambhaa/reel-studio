@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 public enum SecretName: String, CaseIterable, Sendable {
-  case instagram, facebook, cloudflare, ai, replySync, license
+  case instagram, facebook, cloudflare, ai, replySync, license, youtube
 }
 
 /// Carries only the Keychain's status code, never the key.

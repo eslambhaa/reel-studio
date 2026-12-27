@@ -16,6 +16,12 @@ public struct RemotePost: Decodable, Equatable, Sendable {
   public init(id: UUID, attempt: Int, state: State) { (self.id, self.attempt, self.state) = (id, attempt, state) }
 
   public static func taken(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .waiting) }
+  /// Something that is only known by its number at the platform.
+  public static func at(_ post: Post, _ state: State, id: String? = nil, url: String? = nil, error: String? = nil) -> RemotePost {
+    var remote = RemotePost(id: post.id, attempt: post.attempt, state: state)
+    (remote.externalId, remote.url, remote.error) = (id, url, error)
+    return remote
+  }
   public static func missed(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .missed) }
   /// Nobody can say any more whether it went out.
   public static func lost(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .unknown) }
@@ -86,6 +92,8 @@ public struct Upload: Codable, Equatable, Sendable {
 extension Platform {
   /// Instagram and Facebook go out from the customer's service.
   public var isPublishedByService: Bool { self == .instagram || self == .facebook }
+  /// Goes out by itself at its time. TikTok does not.
+  public var isAutomatic: Bool { self != .tiktok }
 }
 
 extension Post {
@@ -173,7 +181,8 @@ extension ReelStore {
   /// Posts that were handed over, whose time has come, and that nobody can say anything about any more.
   private func lose(at now: Date, where isLost: (Post) -> Bool) throws -> Bool {
     var isNew = false
-    for var post in try posts() where post.isHandedOver && post.scheduledAt.map({ $0 <= now }) ?? true && isLost(post) {
+    for var post in try posts()
+    where post.isHandedOver && post.platform.isPublishedByService && post.scheduledAt.map({ $0 <= now }) ?? true && isLost(post) {
       guard post.absorb(.lost(post), at: now) else { continue }
       try write(post)
       isNew = true
@@ -185,7 +194,7 @@ extension ReelStore {
   public func loseService(at now: Date) throws {
     try database.transaction {
       _ = try lose(at: now) { _ in true }
-      for var post in try posts() where post.isHandedOver {
+      for var post in try posts() where post.isHandedOver && post.platform.isPublishedByService {
         post.renewApproval(at: now)
         try write(post)
       }

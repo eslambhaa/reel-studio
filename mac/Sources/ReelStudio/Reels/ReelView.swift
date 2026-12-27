@@ -76,7 +76,7 @@ struct ReelView: View {
               PublishRows(model: model, entry: editor.entry, library: editor.library)
             } else {
               ForEach(editor.entry.posts.compactMap(\.failureText), id: \.self) { WarningRow(text: $0, isBad: true) }
-              PlatformRows(draft: $editor.draft)
+              PlatformRows(draft: $editor.draft, hasYouTube: model.publisher.channel != nil)
             }
           }
         }
@@ -98,7 +98,7 @@ struct ReelView: View {
           TimePicker(date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime)
         }
         Button("انشر دلوقتي") { isPublishing = true }.buttonStyle(QuietButton())
-          .disabled(!editor.canPublishNow(at: model.now) || !editor.draft.platforms.contains(where: \.isPublishedByService))
+          .disabled(!editor.canPublishNow(at: model.now) || !editor.draft.platforms.contains(where: \.isAutomatic))
         Button("وافق وجدول") { act { await editor.approve(at: .now) } }
           .buttonStyle(PrimaryButton())
           .disabled(!editor.canApprove(at: model.now))
@@ -115,7 +115,7 @@ struct ReelView: View {
     .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
     .confirmationDialog("تنشر «\(editor.entry.reel.title)» دلوقتي؟", isPresented: $isPublishing) {
-      Button("انشر على \(editor.draft.platforms.filter(\.isPublishedByService).names)") { act { await editor.approve(at: .now, immediately: true) } }
+      Button("انشر على \(editor.draft.platforms.filter(\.isAutomatic).names)") { act { await editor.approve(at: .now, immediately: true) } }
       Button("إلغاء", role: .cancel) {}
     } message: {
       Text("هينزل للناس خلال كام دقيقة، ومش هينفع يترجع من هنا.")

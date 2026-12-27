@@ -31,12 +31,12 @@ extension Platform {
     switch self {
     case .instagram: "لحد 15 دقيقة"
     case .facebook: "لحد 90 ثانية"
-    case .youtube: "لحد 3 دقايق. لسه بنتأكد إن يوتيوب هيسمح بالنشر."
+    case .youtube: "لحد 3 دقايق، وبينزل Short"
     case .tiktok: "التطبيق هيجهّز الفيديو والكابشن، وانت تنزّله بنفسك."
     }
   }
 
-  /// YouTube waits for a test, and TikTok is posted by hand, so nobody gets them without choosing them.
+  /// YouTube needs a channel, and TikTok is posted by hand, so nobody gets them without choosing them.
   var isOnAtFirst: Bool { self == .instagram || self == .facebook }
 }
 

@@ -118,10 +118,10 @@ private final class FakeService: Sendable {
   let replies = Replies(secrets: secrets, http: fake.http, script: { Data("s".utf8) }, pause: {})
   if installed { try await replies.install(key: "k", in: library.store) }
   let conversions = OSAllocatedUnfairLock(initialState: 0)
-  let publisher = Publisher(replies: replies) { _, output, _ in
+  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http, convert: { _, output, _ in
     conversions.withLock { $0 += 1 }
     try Data(count: size).write(to: output)
-  }
+  })
   try await body(Stage(publisher: publisher, replies: replies, library: library, service: service, conversions: conversions, entry: entry))
 }
 

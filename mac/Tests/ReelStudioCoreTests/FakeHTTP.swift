@@ -14,6 +14,7 @@ actor FakeHTTP {
   }
   enum Answer: Sendable {
     case json(String, Int = 200)
+    case answer(String, Int, [String: String])
     case offline
   }
   private(set) var calls: [Call] = []
@@ -33,6 +34,8 @@ actor FakeHTTP {
     calls.append(call)
     switch answer(call, calls.count { $0.name == call.name }) {
     case .offline: throw URLError(.notConnectedToInternet)
+    case .answer(let text, let status, let headers):
+      return (Data(text.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!)
     case .json(let text, let status):
       return (Data(text.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }

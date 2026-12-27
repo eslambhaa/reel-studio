@@ -26,7 +26,7 @@ struct HomeView: View {
           }
         }
       }
-      ForEach(Array(Set(model.publisher.problems.values)).sorted { $0.text < $1.text }, id: \.self) { problem in
+      ForEach(Array(Set(model.publisher.problems.values).union(model.publisher.youTubeProblems.values)).sorted { $0.text < $1.text }, id: \.self) { problem in
         WarningRow(text: problem.text)
       }
       // Silent stops are how a customer loses people, so it is on the first page.
