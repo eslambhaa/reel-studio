@@ -4,18 +4,25 @@ public struct VideoInfo: Equatable, Codable, Sendable {
   public let seconds: Double
   public let width: Int
   public let height: Int
+  public let bytes: Int
+  /// Picture, sound and speed are of the kinds Instagram and Facebook take.
+  public let hasGoodFormat: Bool
+  /// Something was cut off, and is still inside the file. A platform that reads the file its own way would show it.
+  public let hasHiddenCut: Bool
 
-  public init(seconds: Double, width: Int, height: Int) {
+  public init(seconds: Double, width: Int, height: Int, bytes: Int = 0, hasGoodFormat: Bool = true, hasHiddenCut: Bool = false) {
     (self.seconds, self.width, self.height) = (seconds, width, height)
+    (self.bytes, self.hasGoodFormat, self.hasHiddenCut) = (bytes, hasGoodFormat, hasHiddenCut)
   }
 }
 
 /// What stands between a draft and approval. Cases for Windows too: shared/cases/reel-check.json.
-/// File size, frame rate and codecs are left to the video conversion that comes with publishing.
+/// The user's video is never changed, so whatever a platform would refuse is said here, before it is approved.
 public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case noVideo, tooShort
   case tooLong(Platform)
   case notVertical
+  case tooWide, tooLarge, badFormat, hiddenCut
   case badYouTubeTitle, badYouTubeCaption
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
@@ -23,7 +30,7 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
-      .notVertical, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
+      .notVertical, .tooWide, .tooLarge, .badFormat, .hiddenCut, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
       .linkWithoutKeyword, .keywordTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
@@ -51,6 +58,8 @@ extension Platform {
 
 extension ReelDraft {
   public static let captionLimit = 2200
+  /// Instagram's, across: 2K goes out and 4K does not.
+  static let widest = 1920
 
   public func problems(video: VideoInfo?, now: Date) -> [ReelProblem] {
     var found: Set<ReelProblem> = []
@@ -60,6 +69,12 @@ extension ReelDraft {
       if video.seconds < 3 { found.insert(.tooShort) }
       for platform in platforms where video.seconds > platform.longestSeconds { found.insert(.tooLong(platform)) }
       if video.width >= video.height { found.insert(.notVertical) }
+      if platforms.contains(.instagram), video.width > Self.widest { found.insert(.tooWide) }
+      if platforms.contains(where: \.isPublishedByService) {
+        if video.bytes > Upload.largest { found.insert(.tooLarge) }
+        if !video.hasGoodFormat { found.insert(.badFormat) }
+        if video.hasHiddenCut { found.insert(.hiddenCut) }
+      }
     } else {
       found.insert(.noVideo)
     }

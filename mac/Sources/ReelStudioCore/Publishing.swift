@@ -60,6 +60,8 @@ public struct PostOrder: Encodable, Equatable, Sendable {
 /// A reel's files on their way to the service. Kept, so closing the app halfway loses nothing.
 public struct Upload: Codable, Equatable, Sendable {
   public static let piece = 2 * 1024 * 1024
+  /// Meta takes 300 MB. Less, for the free space the service has.
+  public static let largest = 250_000_000
 
   /// The names of the files at the service. Long and random: whoever has one can watch the video.
   public let video: String
@@ -71,7 +73,7 @@ public struct Upload: Codable, Equatable, Sendable {
   public let coverPath: String?
   /// The service throws them away after this.
   public let until: Date
-  /// The converted video's size. 0: not converted yet.
+  /// The video's size. 0: not looked at yet.
   public var size = 0
   /// Pieces that arrived.
   public var done = 0

@@ -65,7 +65,6 @@ extension Post {
 extension Publisher.Step {
   var text: String {
     switch self {
-    case .converting(let done): "بنجهّز الفيديو، \(Int(done * 100))%. سيب التطبيق مفتوح."
     case .toYouTube(let done): "بيترفع على يوتيوب، \(Int(done * 100))%. سيب التطبيق مفتوح."
     case .uploading(let done): "بيترفع على خدمتك، \(Int(done * 100))%. سيب التطبيق مفتوح."
     }

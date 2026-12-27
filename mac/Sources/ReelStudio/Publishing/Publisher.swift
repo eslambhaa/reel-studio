@@ -7,7 +7,6 @@ import ReelStudioCore
 @MainActor @Observable
 final class Publisher {
   enum Step: Equatable {
-    case converting(Double)
     case uploading(Double)
     case toYouTube(Double)
   }
@@ -53,25 +52,19 @@ final class Publisher {
   private(set) var facebook: Page?
   enum Page: Equatable { case none, on, expired }
 
-  typealias Convert = @Sendable (URL, URL, @escaping @Sendable (Double) -> Void) async throws -> Void
-
   static let earliest: TimeInterval = 30 * 86400
   static let carouselVersion = 5
   @ObservationIgnored private let replies: Replies
   @ObservationIgnored private let secrets: SecretStore
   @ObservationIgnored private let http: HTTP
-  @ObservationIgnored private let convert: Convert
   @ObservationIgnored private var work: [Lane: Task<Void, Never>] = [:]
   /// The reel being handed over now.
   @ObservationIgnored private var current: [Lane: UUID] = [:]
   /// Being taken back: nothing of these is sent.
   @ObservationIgnored private var recalling: Set<UUID> = []
 
-  init(
-    replies: Replies, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http,
-    convert: @escaping Convert = { try await VideoConverter.convert($0, to: $1, progress: $2) }
-  ) {
-    (self.replies, self.secrets, self.http, self.convert) = (replies, secrets, http, convert)
+  init(replies: Replies, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http) {
+    (self.replies, self.secrets, self.http) = (replies, secrets, http)
     channel = (try? youTubeKeys())?.channel
   }
 
@@ -229,18 +222,10 @@ final class Publisher {
       try await store.save(upload, of: reel.id)
       return upload
     }
-    let file = media.outgoing(reel.id)
-    if upload.size == 0 || !FileManager.default.fileExists(atPath: file.path) {
-      guard let original = media.url(reel.videoPath) else { throw MediaError.failed }
-      let id = reel.id
-      steps[id] = .converting(0)
-      try await convert(original, file) { done in
-        Task { @MainActor in
-          if case .converting = self.steps[id] { self.steps[id] = .converting(done) }
-        }
-      }
+    // As it is. The app's own copy never changes, so it can go on from any piece.
+    guard let file = media.url(reel.videoPath) else { throw MediaError.failed }
+    if upload.size == 0 {
       upload.size = try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int ?? 0
-      upload.done = 0
       try await store.save(upload, of: reel.id)
     }
     if let name = upload.cover, let path = reel.coverPath, let cover = media.url(path) {
@@ -260,7 +245,6 @@ final class Publisher {
     try await service.finish(upload.video, size: upload.size, type: "video/mp4", until: upload.until)
     upload.isWhole = true
     try await store.save(upload, of: reel.id)
-    try? FileManager.default.removeItem(at: file)
     return upload
   }
 
@@ -313,7 +297,6 @@ final class Publisher {
       try await store.markRecalled(recalled)
     }
     try await dropFiles(of: entry.id, in: store)
-    try? FileManager.default.removeItem(at: library.media.outgoing(entry.id))
     (problems[entry.id], youTubeProblems[entry.id]) = (nil, nil)
   }
 

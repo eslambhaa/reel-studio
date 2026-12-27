@@ -121,7 +121,7 @@ private final class FakeYouTube: Sendable {
   let youTube = FakeYouTube(size: size)
   let fake = FakeHTTP { call, _ in youTube.answer(call) }
   let replies = Replies(secrets: secrets, http: fake.http, script: { nil }, pause: {})
-  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http) { _, _, _ in }
+  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http)
   let stage = Stage(publisher: publisher, library: library, youTube: youTube, entries: entries, secrets: secrets)
   if connected { try stage.connect("A") }
   try await body(stage)

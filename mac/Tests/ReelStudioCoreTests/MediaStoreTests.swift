@@ -1,4 +1,5 @@
 #if DEBUG  // SampleVideo is not in release builds
+  import AVFoundation
   import CoreGraphics
   import Foundation
   import ImageIO
@@ -47,6 +48,21 @@
         let info = try await MediaStore.info(of: video(in: outside, seconds: 1, width: 160, height: 90, rotated: true))
         #expect(info.width == 90 && info.height == 160)
         #expect(abs(info.seconds - 1) < 0.2)
+      }
+    }
+
+    /// Cut without making the video again: what was cut stays in the file, and only a note says not to play it.
+    @Test func whatMetaWouldRefuseIsSeenInTheFile() async throws {
+      try await withMedia { _, outside in
+        let whole = try await video(in: outside, seconds: 3)
+        let info = try await MediaStore.info(of: whole)
+        #expect(info.hasGoodFormat && !info.hasHiddenCut)
+        #expect(try Data(contentsOf: whole).count == info.bytes)
+        let cut = outside.appending(path: "cut.mp4")
+        let export = try #require(AVAssetExportSession(asset: AVURLAsset(url: whole), presetName: AVAssetExportPresetPassthrough))
+        export.timeRange = CMTimeRange(start: CMTime(value: 3, timescale: 2), duration: CMTime(value: 1, timescale: 1))
+        try await export.export(to: cut, as: .mp4)
+        #expect(try await MediaStore.info(of: cut).hasHiddenCut)
       }
     }
 
