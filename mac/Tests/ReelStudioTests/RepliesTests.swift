@@ -1,12 +1,14 @@
 import Foundation
 import ReelStudioCore
 import Testing
+import os
 
 @testable import ReelStudio
 
 /// The customer's service, as far as the app can tell.
 private func service(
   connected: Bool = true, problem: String = "null", lastCheck: Date = .now,
+  event: String = #""2026-12-27T12:00:00.000Z""#, badSignature: String = "null",
   _ change: @escaping @Sendable (FakeHTTP.Call, Int) -> FakeHTTP.Answer? = { _, _ in nil }
 ) -> FakeHTTP {
   let time = lastCheck.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
@@ -15,7 +17,7 @@ private func service(
     switch call.name {
     case "GET /status":
       return .json(
-        #"{"ok": true, "version": 1, "connected": \#(connected), "username": "creator", "lastCheck": "\#(time)", "lastReply": null, "problem": \#(problem), "reels": 1}"#
+        #"{"ok": true, "version": 1, "connected": \#(connected), "username": "creator", "lastCheck": "\#(time)", "lastEvent": \#(event), "badSignature": \#(badSignature), "lastReply": null, "problem": \#(problem), "reels": 1}"#
       )
     case "PUT /connection": return .json(#"{"ok": true, "username": "creator", "live": true}"#)
     case let name where name.hasPrefix("GET /log"): return .json(#"{"ok": true, "rows": []}"#)
@@ -23,13 +25,13 @@ private func service(
     case let name where name.hasPrefix("GET /client/v4/accounts/acc/d1"):
       return .json(#"{"result": [{"uuid": "db", "name": "reel-studio"}]}"#)
     case "GET /client/v4/accounts/acc/workers/subdomain": return .json(#"{"result": {"subdomain": "mine"}}"#)
-    default: return .json(#"{"ok": true, "reels": 1, "result": {}}"#)
+    default: return .json(#"{"ok": true, "reels": 1, "bad": [], "result": {}}"#)
     }
   }
 }
 
 @MainActor private func withReplies(
-  _ fake: FakeHTTP, installed: Bool = true, _ body: (Replies, ReelStore, SecretStore) async throws -> Void
+  _ fake: FakeHTTP, installed: Bool = true, http: HTTP? = nil, script: String = "script", _ body: (Replies, ReelStore, SecretStore) async throws -> Void
 ) async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
   let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.\(UUID())")
@@ -40,7 +42,7 @@ private func service(
   let store = try ReelStore(directory: directory)
   let rule = ReplyRule(title: "قديم", keyword: "إضاءة", link: URL(string: "https://example.com/a")!, mediaIDs: ["179"])
   try await store.save(rule)
-  let replies = Replies(secrets: secrets, http: fake.http, script: { Data("script".utf8) }, pause: {})
+  let replies = Replies(secrets: secrets, http: http ?? fake.http, script: { Data(script.utf8) }, pause: {})
   if installed { try await replies.install(key: "cf-key", in: store) }
   try await body(replies, store, secrets)
 }
@@ -95,11 +97,13 @@ extension FakeHTTP {
       await replies.refresh(in: store)
       await replies.refresh(in: store)
       #expect(await fake.count("PUT /rules") == 1)
-      #expect(replies.state.isWorking)
+      #expect(replies.state.isConnected)
       try await replies.turn(false, replies.rules[0], in: store)
+      await replies.settle()
       #expect(replies.rules.map(\.isOn) == [false])
       #expect(await fake.count("PUT /rules") == 2)
       try await replies.remove(replies.rules[0], in: store)
+      await replies.settle()
       #expect(await fake.calls.last { $0.name == "PUT /rules" }?.body.contains(#""reels":[]"#) == true)
     }
   }
@@ -111,14 +115,14 @@ extension FakeHTTP {
       await replies.refresh(in: store)
       #expect(replies.state == .stopped(.notUpdated))
       await replies.refresh(in: store)
-      #expect(replies.state.isWorking)
+      #expect(replies.state.isConnected)
     }
   }
 
   @Test func aServiceThatLostItsWordsGetsThemAgain() async throws {
     let fake = service { call, count in
       call.name == "GET /status" && count == 4
-        ? .json(#"{"ok": true, "version": 1, "connected": true, "username": "c", "reels": 0}"#) : nil
+        ? .json(#"{"ok": true, "version": 1, "connected": true, "username": "c", "lastEvent": "2026-12-27T12:00:00.000Z", "reels": 0}"#) : nil
     }
     try await withReplies(fake) { replies, store, _ in
       for _ in 0..<3 { await replies.refresh(in: store) }
@@ -128,7 +132,7 @@ extension FakeHTTP {
 
   @Test func saysWhyItStopped() async throws {
     for (problem, lastCheck, why): (String, Date, Replies.Stop) in [
-      (#""expired""#, .now, .expired), (#""unreachable""#, .now, .instagram),
+      (#""expired""#, .now, .expired), (#""unreachable""#, .now, .instagram), (#""permission""#, .now, .permission),
       ("null", .now.addingTimeInterval(-45 * 60), .silent),
     ] {
       try await withReplies(service(problem: problem, lastCheck: lastCheck)) { replies, _, _ in
@@ -142,7 +146,11 @@ extension FakeHTTP {
     let fake = service { call, count in call.name == "GET /status" && count > 2 ? .offline : nil }
     try await withReplies(fake) { replies, store, _ in
       await replies.refresh(in: store)
-      #expect(replies.state == .unknown)
+      #expect(replies.state == .unknown(isBehind: false))
+      // The switch is off here, and the service has not heard.
+      try await replies.turn(false, replies.rules[0], in: store)
+      await replies.settle()
+      #expect(replies.state == .unknown(isBehind: true))
     }
   }
 
@@ -174,9 +182,10 @@ extension FakeHTTP {
     try await withReplies(fake) { replies, store, _ in
       var texts = replies.texts
       texts.final = ""
-      #expect(await replies.save(texts, in: store) == false)
+      await #expect(throws: StoreError.self) { try await replies.save(texts, in: store) }
       texts.final = "الملف أهو"
-      #expect(await replies.save(texts, in: store))
+      try await replies.save(texts, in: store)
+      await replies.settle()
       #expect(replies.texts.final == "الملف أهو")
       #expect(await fake.calls.last { $0.name == "PUT /rules" }?.body.contains("الملف أهو") == true)
     }
@@ -188,6 +197,112 @@ extension FakeHTTP {
       #expect(given.webhook == "https://reel-studio.mine.workers.dev/webhook")
       #expect(given.privacy == "https://reel-studio.mine.workers.dev/privacy")
       #expect(given.word.count == 64)
+    }
+  }
+
+  /// The button in the message reaches the service only through Instagram's own signals.
+  @Test func notCalledWorkingUntilInstagramHasSpoken() async throws {
+    try await withReplies(service(event: "null")) { replies, _, _ in #expect(replies.state == .unconfirmed) }
+    let bad = service(event: "null", badSignature: #""2026-12-27T12:00:00.000Z""#)
+    try await withReplies(bad) { replies, _, _ in #expect(replies.state == .stopped(.wrongSecret)) }
+  }
+
+  @Test func aRefusedRuleIsMarkedAndTheRestWork() async throws {
+    let refused = OSAllocatedUnfairLock(initialState: "")
+    let fake = service { call, _ in
+      if call.name == "PUT /rules" { return .json(#"{"ok": true, "reels": 0, "bad": ["\#(refused.withLock(\.self))"]}"#) }
+      return call.name == "GET /status"
+        ? .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "reels": 0}"#) : nil
+    }
+    try await withReplies(fake, installed: false) { replies, store, _ in
+      let id = try #require(try await store.replyRules().first?.id)
+      refused.withLock { $0 = id.uuidString }
+      try await replies.install(key: "k", in: store)
+      await replies.refresh(in: store)
+      #expect(replies.refused == [id] && replies.state.isConnected)
+      #expect(await fake.count("PUT /rules") == 1, "asked once, not every minute")
+    }
+  }
+
+  @Test func aServiceThatRefusesTheListStillSendsItsLog() async throws {
+    let fake = service { call, _ in call.name == "PUT /rules" ? .json(#"{"ok": false, "error": "texts"}"#, 400) : nil }
+    try await withReplies(fake) { replies, _, _ in
+      #expect(replies.state == .stopped(.notUpdated))
+      #expect(await fake.count("GET /log?after=0") > 0)
+    }
+  }
+
+  /// Sending "no words" because the file could not be read would stop every reply.
+  @Test func anUnreadableFileSendsNothing() async throws {
+    let fake = service()
+    try await withReplies(fake) { replies, store, _ in
+      let before = await fake.count("PUT /rules")
+      try await store.breakForTests("DROP TABLE old_posts")
+      await replies.refresh(in: store)
+      #expect(await fake.count("PUT /rules") == before)
+      #expect(replies.rules.count == 1)
+    }
+  }
+
+  @Test func savingAFormTwiceIsOneRule() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      var form = RuleForm()
+      (form.post, form.keyword, form.link) = (("180", "ر"), "خطة", "example.com/b")
+      for _ in 0..<2 { try await replies.save(try #require(form.rule), in: store) }
+      #expect(replies.rules.count == 2)  // this one, and the one that was there
+    }
+  }
+
+  @Test func savingDoesNotWaitForTheInternet() async throws {
+    let gate = AsyncStream<Void>.makeStream()
+    let isSlow = OSAllocatedUnfairLock(initialState: false)
+    let fake = service()
+    let slow: HTTP = { request in
+      if isSlow.withLock(\.self) { for await _ in gate.stream { break } }
+      return try await fake.http(request)
+    }
+    try await withReplies(fake, http: slow) { replies, store, _ in
+      isSlow.withLock { $0 = true }
+      var texts = replies.texts
+      texts.final = "الملف أهو"
+      replies.typed = texts
+      try await replies.save(texts, in: store)
+      #expect(replies.texts.final == "الملف أهو" && replies.typed == nil)
+      isSlow.withLock { $0 = false }
+      gate.continuation.finish()
+      await replies.settle()
+    }
+  }
+
+  @Test func brokenKeysAreSaidAndReplaced() async throws {
+    try await withReplies(service()) { replies, store, secrets in
+      try secrets.set("not keys", for: .replySync)
+      await replies.refresh(in: store)
+      #expect(replies.state == .stopped(.keys))
+      try await replies.install(key: "k", in: store)
+      #expect(replies.state.isConnected)
+    }
+  }
+
+  @Test func aNewerServiceInTheAppIsOffered() async throws {
+    #expect(Replies.version(of: Data("// x\nconst VERSION = 12;\n".utf8)) == 12)
+    let real = try Data(
+      contentsOf: resourcesDirectory.appending(path: "../../../../worker/worker.js").standardizedFileURL)
+    #expect(Replies.version(of: real) != nil)
+    try await withReplies(service(), script: "const VERSION = 2;") { replies, _, _ in #expect(replies.hasNewerService) }
+    try await withReplies(service(), script: "const VERSION = 1;") { replies, _, _ in #expect(!replies.hasNewerService) }
+  }
+
+  @Test func aPersonIsForgottenEverywhere() async throws {
+    let fake = service()
+    try await withReplies(fake) { replies, store, _ in
+      try await store.add([
+        ReplyLogEntry(id: 1, ruleID: UUID(), username: "fan", comment: "x", result: .sent, at: .now),
+        ReplyLogEntry(id: 2, ruleID: UUID(), username: "other", comment: "x", result: .sent, at: .now),
+      ])
+      try await replies.forget("fan", in: store)
+      #expect(replies.log.map(\.username) == ["other"])
+      #expect(await fake.count("DELETE /person?username=fan") == 1)
     }
   }
 }

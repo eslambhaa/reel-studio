@@ -98,10 +98,14 @@ public struct RulesPayload: Codable, Equatable, Sendable {
   public let texts: ReplyTexts
   public let reels: [Line]
 
-  /// Leaves out what the service would refuse: one bad line stops the whole list.
+  /// The most the service takes.
+  public static let most = 1000
+
+  /// Leaves out what the service would refuse, and past the most it takes, the ones turned off and then the oldest.
   public init(texts: ReplyTexts, rules: [ReplyRule]) {
     self.texts = texts
-    reels = rules.compactMap { rule in
+    let first = rules.enumerated().sorted { ($0.element.isOn ? 0 : 1, $0.offset) < ($1.element.isOn ? 0 : 1, $1.offset) }
+    reels = first.map(\.element).compactMap { rule in
       guard ReplyRule.isGood(keyword: rule.keyword), let link = ReplyLink.parse(rule.link.absoluteString) else {
         return nil
       }
@@ -109,8 +113,16 @@ public struct RulesPayload: Codable, Equatable, Sendable {
         id: rule.id, on: rule.isOn, keyword: rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
         link: link.absoluteString, followersOnly: rule.followersOnly, since: StoredDate.text(rule.since),
         mediaIds: rule.mediaIDs)
-    }
+    }.prefix(Self.most).map(\.self)
   }
+}
+
+/// What the service last took.
+public struct SentRules: Codable, Equatable, Sendable {
+  public let rules: RulesPayload
+  public let refused: Set<UUID>
+
+  public init(rules: RulesPayload, refused: Set<UUID>) { (self.rules, self.refused) = (rules, refused) }
 }
 
 public enum ReplyResult: String, Codable, Sendable {
@@ -243,6 +255,11 @@ extension ReelStore {
     }.compactMap(\.self)
   }
 
+  /// Someone asked to be forgotten.
+  public func forgetPerson(_ username: String) throws {
+    try database.run("DELETE FROM reply_log WHERE username = ?", [.text(username)])
+  }
+
   /// For a new service, which counts from one again.
   public func forgetReplyLog() throws { try database.execute("DELETE FROM reply_log") }
 
@@ -261,3 +278,10 @@ extension ReelStore {
       [.text(key.rawValue), .text(String(decoding: try JSONEncoder().encode(value), as: UTF8.self))])
   }
 }
+
+#if DEBUG
+  extension ReelStore {
+    /// Tests only: the file as a damaged disk would leave it.
+    public func breakForTests(_ sql: String) throws { try database.execute(sql) }
+  }
+#endif

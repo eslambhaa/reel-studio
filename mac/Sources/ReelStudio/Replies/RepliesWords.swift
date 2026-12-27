@@ -42,7 +42,18 @@ extension Replies.State {
       return Words(
         title: "الردود شغالة", detail: "آخر فحص للكومنتات\(account): \(ArabicDate.text(check, now: now)).",
         badge: Badge(text: "شغالة", icon: .check, ground: .good, ink: .goodInk))
+    case .unconfirmed:
+      return Words(
+        title: "الردود لسه مش مؤكدة",
+        detail: "الخدمة بتشوف الكومنتات، بس إنستجرام لسه ما بعتلهاش أي إشعار. من غيره اللي يدوس الزرار مش هيوصله الملف. اكتب كومنت من حساب تاني، ولو فضلت كده راجع خطوة الإشعارات عند Meta.",
+        fix: .connect, badge: Badge(text: "مش مؤكدة", icon: .help, ground: .warn, ink: .warnInk))
     case .stopped(.expired): return stopped("إنستجرام مابقاش يقبل الربط. اربطه تاني والردود هترجع.", .connect)
+    case .stopped(.permission):
+      return stopped("إنستجرام رافض الصلاحية. افتح تطبيقك عند Meta، وفعّل صلاحيات الكومنتات والرسايل، وبعدها اربط تاني. الكومنتات محفوظة يوم كامل.", .connect)
+    case .stopped(.wrongSecret):
+      return stopped("المفتاح السري للتطبيق مش مطابق، فالإشعارات بتترفض. انسخه تاني من Meta واربط من جديد.", .connect)
+    case .stopped(.broken): return stopped("الخدمة بترد بخطأ. لو فضلت كده كام دقيقة، شغّلها تاني.", .install)
+    case .stopped(.keys): return stopped("مش قادرين نقرا مفاتيح الخدمة من الجهاز. شغّل الخدمة واربط إنستجرام من جديد.", .install)
     case .stopped(.instagram):
       return stopped("الخدمة مش قادرة توصل لإنستجرام. بتحاول لوحدها كل 5 دقايق. لو طوّلت، اربط الحساب تاني.", .connect)
     case .stopped(.silent):
@@ -51,6 +62,10 @@ extension Replies.State {
       return stopped("آخر تعديل في الكلمات ما وصلش للخدمة، فممكن ترد بالقديم. بنحاول تاني كل دقيقة.", nil)
     case .stopped(.notOurs):
       return stopped("الخدمة اتغيرت أو اتمسحت من حسابك. شغّلها تاني من هنا.", .install)
+    case .unknown(isBehind: true):
+      return Words(
+        title: "آخر تعديل ما وصلش", detail: "مفيش اتصال بالخدمة، فهي لسه بترد بالكلمات القديمة. التعديل هيوصلها أول ما النت يرجع والتطبيق مفتوح.",
+        badge: Badge(text: "مستني النت", icon: .alert, ground: .warn, ink: .warnInk))
     case .unknown:
       return Words(
         title: "مش عارفين حالة الردود", detail: "الجهاز مش قادر يوصل للخدمة. الردود مش محتاجة الجهاز، فغالبًا شغالة. اتأكد من النت.",
@@ -105,6 +120,7 @@ extension Failure {
     case InstallError.notReady: "الخدمة اتركبت، ولسه العنوان بيشتغل. استنى دقيقة ودوس تاني."
     case InstallError.refused: "Cloudflare رفض الخطوة دي. جرّب تاني بعد دقيقة."
     case InstallError.offline, ServiceError.offline: "مش قادرين نوصل. اتأكد من النت وجرّب تاني."
+    case ServiceError.broken: "الخدمة بترد بخطأ. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني."
     case ServiceError.wrongKey, ServiceError.notOurs: "الخدمة اتغيرت أو اتمسحت من حسابك. شغّلها تاني الأول."
     case ServiceError.refused("expired"): "إنستجرام رفض المفتاح. اعمل واحد جديد وانسخه كامل."
     case ServiceError.refused("unreachable"): "إنستجرام مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
@@ -116,16 +132,18 @@ extension Failure {
 
 /// A word being added or changed.
 struct RuleForm {
+  /// The same however many times it is saved.
+  let id: UUID
   private var old: ReplyRule?
   var post: (id: String, title: String)?
   var keyword = ""
   var link = ""
   var followersOnly = true
 
-  init() {}
+  init() { id = UUID() }
 
   init(_ rule: ReplyRule) {
-    old = rule
+    (id, old) = (rule.id, rule)
     (keyword, link, followersOnly) = (rule.keyword, rule.link.absoluteString, rule.followersOnly)
   }
 
@@ -141,7 +159,7 @@ struct RuleForm {
       return rule
     }
     return post.map {
-      ReplyRule(title: $0.title, keyword: keyword, link: link, followersOnly: followersOnly, mediaIDs: [$0.id])
+      ReplyRule(id: id, title: $0.title, keyword: keyword, link: link, followersOnly: followersOnly, mediaIDs: [$0.id])
     }
   }
 }

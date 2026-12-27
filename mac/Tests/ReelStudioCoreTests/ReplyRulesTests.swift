@@ -174,3 +174,12 @@ private func rule(
     }
   }
 }
+
+extension ReplyRulesTests {
+  @Test func tooManyRulesKeepTheOnesThatAreOn() {
+    let off = (0..<3).map { _ in rule(isOn: false) }
+    let on = (0..<RulesPayload.most).map { _ in rule() }
+    let sent = RulesPayload(texts: ReplyTexts(), rules: off + on).reels
+    #expect(sent.map(\.id) == on.map(\.id))
+  }
+}
