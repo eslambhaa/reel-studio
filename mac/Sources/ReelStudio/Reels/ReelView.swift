@@ -59,6 +59,7 @@ struct ReelView: View {
             Text("\(editor.draft.reel.caption.utf16.count) من \(ReelDraft.captionLimit) حرف")
               .font(.plex(13)).foregroundStyle(.token(.muted))
             if !editor.isLocked { CaptionSuggestion(draft: $editor.draft) }
+            OtherCaptions(draft: $editor.draft)
           }
           Card("الرد على الكومنتات", .reply) {
             LabeledField(
@@ -95,7 +96,8 @@ struct ReelView: View {
         }
         .buttonStyle(QuietButton())
         .popover(isPresented: $isPickingTime) {
-          TimePicker(date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime)
+          TimePicker(
+            date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime, best: model.bestTime.next(after: model.now))
         }
         Button("انشر دلوقتي") { isPublishing = true }.buttonStyle(QuietButton())
           .disabled(!editor.canPublishNow(at: model.now) || !editor.draft.platforms.contains(where: \.isAutomatic))

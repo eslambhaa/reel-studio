@@ -140,7 +140,7 @@ struct PublishRows: View {
       Button("احفظ الفيديو") { saveVideo() }
       Button("انسخ الكابشن") {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.reel.caption, forType: .string)
+        NSPasteboard.general.setString(entry.reel.caption(for: .tiktok), forType: .string)
       }
       Button("افتح تيك توك") {
         if let url = URL(string: "https://www.tiktok.com/tiktokstudio/upload") { NSWorkspace.shared.open(url) }

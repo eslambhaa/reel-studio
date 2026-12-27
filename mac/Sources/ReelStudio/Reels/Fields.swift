@@ -302,6 +302,7 @@ private struct PillToggle: ToggleStyle {
 struct TimeField: View {
   @Binding var date: Date?
   let now: Date
+  var best: Date?
   @State private var isPicking = false
   @State private var choice = Date.now
 
@@ -326,7 +327,7 @@ struct TimeField: View {
       }
       .buttonStyle(.bare(14))
       .accessibilityLabel("الميعاد: \(date.map { ArabicDate.text($0, now: now) } ?? "لسه ما اخترتش")")
-      .popover(isPresented: $isPicking) { TimePicker(date: $date, choice: $choice, isPicking: $isPicking) }
+      .popover(isPresented: $isPicking) { TimePicker(date: $date, choice: $choice, isPicking: $isPicking, best: best) }
     }
   }
 
@@ -345,6 +346,8 @@ struct TimePicker: View {
   @Binding var date: Date?
   @Binding var choice: Date
   @Binding var isPicking: Bool
+  /// When this account does best, if that is known.
+  var best: Date?
   @State private var month: MonthGrid?
   @FocusState private var monthHasFocus: Bool
   private let calendar = Calendar.current
@@ -402,6 +405,13 @@ struct TimePicker: View {
         .frame(width: 92)
       }
       .labelsHidden()
+      if let best {
+        Button("أحسن وقت ليك: \(ArabicDate.text(best))") {
+          choice = best
+          self.month = MonthGrid(containing: best)
+        }
+        .buttonStyle(QuietButton())
+      }
       Button("تمام") {
         date = choice
         isPicking = false

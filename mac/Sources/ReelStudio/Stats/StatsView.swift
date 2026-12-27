@@ -95,6 +95,9 @@ struct StatsView: View {
         JourneyCard(journey: journey)
       }
     }
+    BestTimeCard(time: model.bestTime)
+    AuditCard(audit: Audit(model.numbers, now: model.now))
+    LabCard(model: model)
     Card("سجل النشر", .upload) { PublishHistory(model: model) }
       .task { await model.loadNumbers() }
   }

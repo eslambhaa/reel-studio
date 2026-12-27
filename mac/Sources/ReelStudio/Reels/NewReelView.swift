@@ -38,7 +38,7 @@ struct NewReelView: View {
               isOn: $new.draft.reel.followersOnly)
           }
           Card("ينزل فين وإمتى", .calendar) {
-            TimeField(date: $new.draft.scheduledAt, now: model.now)
+            TimeField(date: $new.draft.scheduledAt, now: model.now, best: model.bestTime.next(after: model.now))
             PlatformRows(draft: $new.draft, hasYouTube: model.publisher.channel != nil)
           }
         }

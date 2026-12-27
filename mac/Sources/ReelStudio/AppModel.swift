@@ -137,6 +137,11 @@ final class AppModel {
 
   private(set) var numbers = AccountNumbers()
   private(set) var filesSent: [Date] = []
+  /// When reels do best here. Worked out when the numbers change, not on every drawing.
+  private(set) var bestTime = BestTime(AccountNumbers(), now: .now)
+  /// The talk about the numbers. Kept until the app closes, and nowhere else.
+  var talk: [CaptionWriter.Line] = []
+  private(set) var ideas: [Idea] = []
   /// What the replies did in the longest period, for the way from a comment to the file.
   private(set) var recentReplies: [ReplyLogEntry] = []
   /// Why there are no views, when waiting will not bring them.
@@ -155,6 +160,7 @@ final class AppModel {
   func loadNumbers() async {
     guard let store = library?.store, let read = try? await store.numbers(at: .now) else { return }
     numbers = read
+    bestTime = BestTime(read, now: .now)
     recentReplies = (try? await store.replyLog(since: .now.addingTimeInterval(-91 * 86400))) ?? []
     filesSent = (try? await store.filesSent(since: .now.addingTimeInterval(-181 * 86400))) ?? []
   }
@@ -205,6 +211,7 @@ final class AppModel {
     }
     every(.seconds(1800)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
+      await model.loadNumbers()
       await model.pullNumbers()
     }
     every(.seconds(6 * 3600)) { await $0.readFeed() }
@@ -237,6 +244,7 @@ final class AppModel {
       let read = try await library.store.library(at: now)
       entries = ReelEntry.group(read.reels, read.posts)
       unreadable = read.unreadable
+      ideas = (try? await library.store.ideas()) ?? ideas
       self.now = now
       (problem, isStale) = (nil, false)
       if case .reel(let id) = screen, !entries.contains(where: { $0.id == id }) {
