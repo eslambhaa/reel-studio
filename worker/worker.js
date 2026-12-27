@@ -290,14 +290,18 @@ const routes = {
   },
   async "PUT /connection"(env, body) {
     const { host, userId, token, appSecret, appId = "" } = body || {};
-    if (!HOSTS.includes(host) || !/^\d{1,40}$/.test(userId) || !text(token, 2000) || !text(appSecret, 200) || !/^\d{0,40}$/.test(appId)) return refuse("incomplete");
+    const own = host === HOSTS[0];  // an Instagram token knows its own account
+    if (!HOSTS.includes(host) || !(own || /^\d{1,40}$/.test(userId)) || !text(token, 2000) || !text(appSecret, 200) || !/^\d{0,40}$/.test(appId)) return refuse("incomplete");
     const at = new Date().toISOString();
     const account = { host, userId, token, appSecret, appId, renewedAt: at };
     try {
-      account.username = (await graph(account, "GET", userId, { query: { fields: "username" } })).username || "";
+      const found = await graph(account, "GET", own ? "me" : userId, { query: { fields: own ? "user_id,username" : "username" } });
+      if (own) account.userId = String(found.user_id || "");
+      account.username = found.username || "";
+      if (!/^\d{1,40}$/.test(account.userId)) return refuse("refused");
     } catch (error) { return refuse(error.expired ? "expired" : error.code ? "refused" : "unreachable"); }
     // The sweep covers for the webhook, so a refusal here does not stop the connection.
-    const live = await graph(account, "POST", `${userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
+    const live = await graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
       .then((r) => r.success === true, () => false);
     await saveConnection(env, account);
     await (await database(env)).prepare("DELETE FROM settings WHERE key = 'check'").run();

@@ -228,7 +228,8 @@ test("connecting checks the account first, and a refused one changes nothing", a
   assert.ok(!(await res.text()).includes("OTHERTOKEN"));
   ig.answer = () => null;
   assert.equal((await connect({ host: "evil.example.com" })).status, 400);
-  assert.equal((await connect({ userId: "100/../7" })).status, 400);
+  assert.equal((await connect({ host: "graph.facebook.com", userId: "100/../7" })).status, 400);
+  assert.equal((await connect({ userId: undefined })).status, 200);
   assert.deepEqual(await read("GET", "/status").then((s) => [s.connected, s.username]), [true, "creator"]);
   assert.equal((await send("DELETE", "/connection")).status, 200);
   assert.equal((await read("GET", "/status")).connected, false);
