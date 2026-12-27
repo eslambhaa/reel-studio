@@ -1,0 +1,213 @@
+import Foundation
+
+/// A post as the customer's service has it.
+public struct RemotePost: Decodable, Equatable, Sendable {
+  public enum State: String, Decodable, Sendable {
+    case waiting, preparing, ready, publishing, published, failed, unknown, missed, cancelled
+  }
+  public let id: UUID
+  public let attempt: Int
+  public let state: State
+  public var externalId: String?
+  public var url: String?
+  public var error: String?
+  public var publishedAt: String?
+
+  public init(id: UUID, attempt: Int, state: State) { (self.id, self.attempt, self.state) = (id, attempt, state) }
+}
+
+/// What the service needs to publish one post.
+public struct PostOrder: Encodable, Equatable, Sendable {
+  public let reel: UUID
+  public let platform: Platform
+  public let attempt: Int
+  public let due: String
+  public let caption: String
+  public let video: String
+  public let cover: String?
+
+  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover }
+
+  public func encode(to encoder: any Encoder) throws {
+    var values = encoder.container(keyedBy: Key.self)
+    try values.encode(reel, forKey: .reel)
+    try values.encode(platform, forKey: .platform)
+    try values.encode(attempt, forKey: .attempt)
+    try values.encode(due, forKey: .due)
+    try values.encode(caption, forKey: .caption)
+    try values.encode(video, forKey: .video)
+    try values.encode(cover, forKey: .cover)  // null, not missing: the service wants to be told
+  }
+}
+
+/// A reel's files on their way to the service. Kept, so closing the app halfway loses nothing.
+public struct Upload: Codable, Equatable, Sendable {
+  public static let piece = 2 * 1024 * 1024
+
+  /// The names of the files at the service. Long and random: whoever has one can watch the video.
+  public let video: String
+  public let cover: String?
+  /// What they were made from.
+  public let videoPath: String
+  public let coverPath: String?
+  /// The service throws them away after this.
+  public let until: Date
+  /// The converted video's size. 0: not converted yet.
+  public var size = 0
+  /// Pieces that arrived.
+  public var done = 0
+  public var isWhole = false
+
+  public init(of reel: Reel, until: Date) {
+    func name() -> String {
+      var random = SystemRandomNumberGenerator()
+      return (0..<2).map { _ in String(format: "%016llx", random.next() as UInt64) }.joined()
+    }
+    (video, cover) = (name(), reel.coverPath.map { _ in name() })
+    (videoPath, coverPath, self.until) = (reel.videoPath, reel.coverPath, until.wholeMilliseconds)
+  }
+
+  /// Can it still be used for this reel, for a post at this time?
+  public func fits(_ reel: Reel, due: Date) -> Bool {
+    videoPath == reel.videoPath && coverPath == reel.coverPath && until > due.addingTimeInterval(Post.latestStart)
+  }
+
+  public var pieces: Int { (size + Self.piece - 1) / Self.piece }
+  public var progress: Double { size == 0 ? 0 : Double(done) / Double(pieces) }
+}
+
+extension Platform {
+  /// Instagram and Facebook go out from the customer's service.
+  public var isPublishedByService: Bool { self == .instagram || self == .facebook }
+}
+
+extension Post {
+  public func order(for reel: Reel, _ upload: Upload) -> PostOrder? {
+    guard let scheduledAt, status == .scheduled else { return nil }
+    return PostOrder(
+      reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption,
+      video: upload.video, cover: upload.cover)
+  }
+
+  /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.
+  mutating func absorb(_ remote: RemotePost, at now: Date) -> Bool {
+    guard delivery.sentAt != nil, remote.attempt == attempt else { return false }
+    // It started in time, even when this Mac hears about it days later.
+    let then = min(now, scheduledAt ?? now)
+    var post = self
+    func move(_ events: PostEvent...) -> Bool {
+      do { for event in events { try post.apply(event, at: then) } } catch { return false }
+      return true
+    }
+    let moved: Bool =
+      switch (status, remote.state) {
+      case (.scheduled, .waiting), (.scheduled, .preparing), (.scheduled, .ready): delivery.deliveredAt == nil
+      case (.scheduled, .publishing): move(.start)
+      case (.scheduled, .published): move(.start, .succeed)
+      case (.publishing, .published): move(.succeed)
+      case (.unknown, .published): move(.confirmPublished)
+      case (.scheduled, .failed): move(.start, .failBeforeSend)
+      case (.publishing, .failed): move(.failBeforeSend)
+      case (.unknown, .failed): move(.confirmNotPublished)
+      case (.scheduled, .unknown): move(.start, .loseTrack)
+      case (.publishing, .unknown): move(.loseTrack)
+      case (.scheduled, .missed): move(.expire)
+      // The address can come a moment after the rest.
+      case (.published, .published): delivery.url == nil && remote.url != nil
+      default: false
+      }
+    guard moved else { return false }
+    if post.delivery.deliveredAt == nil { post.delivery.deliveredAt = now.wholeMilliseconds }
+    post.delivery.externalID = remote.externalId
+    post.delivery.url = remote.url.flatMap(URL.init(string:))
+    post.delivery.failure = remote.error
+    post.delivery.publishedAt = remote.publishedAt.flatMap { try? StoredDate.date($0) }
+    self = post
+    return true
+  }
+}
+
+extension ReelStore {
+  /// Before the order leaves this Mac: from here on the service may have it, whatever answer comes back.
+  public func markSent(_ id: UUID, at now: Date) throws {
+    try change(id) { post in
+      guard post.status == .scheduled else { throw StoreError.changed }
+      if post.delivery.sentAt == nil { post.delivery.sentAt = now.wholeMilliseconds }
+    }
+  }
+
+  /// true: something changed.
+  @discardableResult
+  public func absorb(_ remote: [RemotePost], at now: Date) throws -> Bool {
+    let byID = Dictionary(remote.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    return try database.transaction {
+      var isNew = false
+      for var post in try posts() {
+        guard let remote = byID[post.id], post.absorb(remote, at: now) else { continue }
+        try write(post)
+        isNew = true
+      }
+      return isNew
+    }
+  }
+
+  /// The service let go of them, so they are ours to change again.
+  public func markRecalled(_ ids: [UUID]) throws {
+    try database.transaction {
+      for id in ids {
+        guard var post = try storedPost(id), post.isHandedOver else { continue }
+        post.delivery = Delivery()
+        try write(post)
+      }
+    }
+  }
+
+  /// Approves for right now. The few seconds keep it from being late before it is saved.
+  public func approveNow(_ seen: ReelEntry, at now: Date) throws -> ReelEntry {
+    guard try entry(seen.id) == seen else { throw StoreError.changed }
+    var draft = seen.draft
+    draft.scheduledAt = now.addingTimeInterval(5)
+    return try approve(try save(draft, at: now), at: now)
+  }
+
+  /// One platform that failed or missed its time, with the reel exactly as it was approved.
+  public func retry(_ id: UUID, at now: Date) throws {
+    try change(id) { post in
+      guard [.failed, .missed].contains(post.status) else { throw StoreError.changed }
+      try post.reschedule(to: now.addingTimeInterval(5), at: now)
+      try post.apply(.approve, at: now)
+    }
+  }
+
+  public func postedByHand(_ id: UUID, at now: Date) throws {
+    try change(id) { post in
+      guard post.platform == .tiktok else { throw StoreError.changed }
+      try post.apply(.postByHand, at: now)
+      post.delivery.publishedAt = now.wholeMilliseconds
+    }
+  }
+
+  private func change(_ id: UUID, _ body: (inout Post) throws -> Void) throws {
+    try database.transaction {
+      guard var post = try storedPost(id) else { throw StoreError.changed }
+      try body(&post)
+      try write(post)
+    }
+  }
+
+  // MARK: Files on their way
+
+  public func upload(of reel: UUID) throws -> Upload? {
+    try database.query("SELECT value FROM uploads WHERE reel_id = ?", [.text(reel.uuidString)]) { $0.text(0) }.first?
+      .flatMap { try? JSONDecoder().decode(Upload.self, from: Data($0.utf8)) }
+  }
+
+  public func save(_ upload: Upload?, of reel: UUID) throws {
+    guard let upload else {
+      return try database.run("DELETE FROM uploads WHERE reel_id = ?", [.text(reel.uuidString)])
+    }
+    try database.run(
+      "INSERT OR REPLACE INTO uploads (reel_id, value) VALUES (?, ?)",
+      [.text(reel.uuidString), .text(String(decoding: try JSONEncoder().encode(upload), as: UTF8.self))])
+  }
+}

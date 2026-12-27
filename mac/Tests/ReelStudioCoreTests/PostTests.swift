@@ -20,7 +20,7 @@ private struct Refusal: Decodable { let from: PostStatus, event: PostEvent, minu
   @Test func followsTheSharedTableAndNothingElse() throws {
     let data = try Data(contentsOf: repoRoot.appending(path: "shared/cases/post-status.json"))
     let rules = try JSONDecoder().decode([Rule].self, from: data)
-    #expect(rules.count == 13)
+    #expect(rules.count == 14)
     for status in PostStatus.allCases {
       for event in PostEvent.allCases {
         let before = post(status)

@@ -37,4 +37,6 @@ public enum StoreError: Error, Equatable {
   case notEditable
   case timePassed
   case noPlatform
+  /// The service has it. It has to let go first.
+  case handedOver
 }

@@ -16,11 +16,27 @@ public enum PostStatus: String, Codable, CaseIterable, Sendable {
 
 public enum PostEvent: String, Codable, CaseIterable, Sendable {
   case submit, approve, edit, start, succeed, failBeforeSend, loseTrack, expire, confirmPublished, confirmNotPublished
+  /// TikTok: the user put it up and says so.
+  case postByHand
 }
 
 public struct TransitionError: Error, Equatable {
   public let from: PostStatus
   public let event: PostEvent
+}
+
+/// Where a post is on its way out, and what came of it.
+public struct Delivery: Equatable, Sendable {
+  /// First sent to the service. The answer may have been lost.
+  public internal(set) var sentAt: Date?
+  /// The service said it has it.
+  public internal(set) var deliveredAt: Date?
+  public internal(set) var publishedAt: Date?
+  /// The platform's own number for it.
+  public internal(set) var externalID: String?
+  public internal(set) var url: URL?
+  /// The service's word for why it failed.
+  public internal(set) var failure: String?
 }
 
 /// One reel on one platform.
@@ -33,6 +49,7 @@ public struct Post: Identifiable, Equatable, Sendable {
   public private(set) var status: PostStatus
   public private(set) var approvedAt: Date?
   public private(set) var scheduledAt: Date?
+  public internal(set) var delivery = Delivery()
 
   public init(reelID: UUID, platform: Platform, scheduledAt: Date? = nil) {
     self.init(reelID: reelID, platform: platform, status: .draft, scheduledAt: scheduledAt, approvedAt: nil)
@@ -59,12 +76,12 @@ public struct Post: Identifiable, Equatable, Sendable {
       approvedAt = now.wholeMilliseconds
     case (.awaitingApproval, .edit), (.scheduled, .edit), (.failed, .edit), (.missed, .edit):
       status = .awaitingApproval
-      approvedAt = nil
+      (approvedAt, delivery) = (nil, Delivery())
     case (.scheduled, .start):
       guard !isTooLate(at: now) else { throw refused }
       status = .publishing
     case (.scheduled, .expire): status = .missed
-    case (.publishing, .succeed), (.unknown, .confirmPublished): status = .published
+    case (.publishing, .succeed), (.unknown, .confirmPublished), (.scheduled, .postByHand): status = .published
     case (.publishing, .failBeforeSend), (.unknown, .confirmNotPublished): status = .failed
     case (.publishing, .loseTrack): status = .unknown
     default: throw refused
@@ -77,14 +94,21 @@ public struct Post: Identifiable, Equatable, Sendable {
     scheduledAt = date.wholeMilliseconds
   }
 
+  /// The service may publish it at any moment, so nothing here changes it before the service lets go of it.
+  public var isHandedOver: Bool { status == .scheduled && delivery.sentAt != nil }
+
+  /// Which approval an order to the service is for. A newer approval has a higher number.
+  var attempt: Int { Int(((approvedAt?.timeIntervalSince1970 ?? 0) * 1000).rounded()) }
+
   /// Once it starts going out, the reel must stay as it was approved.
   var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }
 
   /// Its time came and it has not started. Not "coming", and it must not vanish from the screen either.
   public func isOverdue(at now: Date) -> Bool { status == .scheduled && scheduledAt.map { $0 <= now } ?? true }
 
+  /// TikTok waits for the user, however long.
   public func isTooLate(at now: Date) -> Bool {
-    guard status == .scheduled, let scheduledAt else { return false }
+    guard status == .scheduled, platform != .tiktok, let scheduledAt else { return false }
     return now.timeIntervalSince(scheduledAt) > Self.latestStart
   }
 }

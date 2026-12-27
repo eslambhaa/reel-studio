@@ -55,6 +55,7 @@ public actor ReelStore {
       let old = try entry(draft.reel.id)
       let posts = old?.posts ?? []
       guard !posts.contains(where: \.isLockedForGood) else { throw StoreError.notEditable }
+      guard !posts.contains(where: \.isHandedOver) else { throw StoreError.handedOver }
       let changed = old?.reel != draft.reel || Set(posts.map(\.platform)) != draft.platforms
       try write(draft.reel)
       let due = draft.scheduledAt?.wholeMilliseconds
@@ -95,6 +96,7 @@ public actor ReelStore {
     try database.transaction {
       let posts = try entry(id)?.posts ?? []
       guard !posts.contains(where: \.isLockedForGood) else { throw StoreError.notEditable }
+      guard !posts.contains(where: \.isHandedOver) else { throw StoreError.handedOver }
       for var post in posts where post.status == .scheduled {
         try post.apply(.edit, at: now)
         try write(post)
@@ -103,11 +105,11 @@ public actor ReelStore {
     }
   }
 
-  private func entry(_ id: UUID) throws -> ReelEntry? {
+  func entry(_ id: UUID) throws -> ReelEntry? {
     ReelEntry.group(try reels().filter { $0.id == id }, try posts()).first
   }
 
-  private func saved(_ id: UUID) throws -> ReelEntry {
+  func saved(_ id: UUID) throws -> ReelEntry {
     guard let entry = try entry(id) else { throw StoreError.changed }
     return entry
   }
@@ -176,9 +178,9 @@ public actor ReelStore {
   /// Also deletes the reel's posts.
   public func delete(_ id: UUID) throws {
     try database.transaction {
-      guard try !posts().contains(where: { $0.reelID == id && $0.isLockedForGood }) else {
-        throw StoreError.notEditable
-      }
+      let posts = try posts().filter { $0.reelID == id }
+      guard !posts.contains(where: \.isLockedForGood) else { throw StoreError.notEditable }
+      guard !posts.contains(where: \.isHandedOver) else { throw StoreError.handedOver }
       try database.run("DELETE FROM reels WHERE id = ?", [.text(id.uuidString)])
     }
   }
@@ -203,37 +205,57 @@ public actor ReelStore {
     }
   }
 
-  private func storedPost(_ id: UUID) throws -> Post? { try posts().first { $0.id == id } }
+  func storedPost(_ id: UUID) throws -> Post? { try posts().first { $0.id == id } }
 
-  private func write(_ post: Post) throws {
+  func write(_ post: Post) throws {
     try database.run(
       """
-      INSERT INTO posts (id, reel_id, platform, status, scheduled_at, approved_at) VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO posts (id, reel_id, platform, status, scheduled_at, approved_at, sent_at, delivered_at, published_at,
+        external_id, external_url, last_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET status = excluded.status, scheduled_at = excluded.scheduled_at,
-        approved_at = excluded.approved_at
+        approved_at = excluded.approved_at, sent_at = excluded.sent_at, delivered_at = excluded.delivered_at,
+        published_at = excluded.published_at, external_id = excluded.external_id, external_url = excluded.external_url,
+        last_error = excluded.last_error
       """,
       [
         .text(post.id.uuidString), .text(post.reelID.uuidString), .text(post.platform.rawValue),
         .text(post.status.rawValue), SQLValue(post.scheduledAt.map(StoredDate.text)),
-        SQLValue(post.approvedAt.map(StoredDate.text)),
+        SQLValue(post.approvedAt.map(StoredDate.text)), SQLValue(post.delivery.sentAt.map(StoredDate.text)),
+        SQLValue(post.delivery.deliveredAt.map(StoredDate.text)),
+        SQLValue(post.delivery.publishedAt.map(StoredDate.text)), SQLValue(post.delivery.externalID),
+        SQLValue(post.delivery.url?.absoluteString), SQLValue(post.delivery.failure),
       ])
   }
 
   private func storedPosts() throws -> [Post?] {
-    try database.query("SELECT id, reel_id, platform, status, scheduled_at, approved_at FROM posts ORDER BY id") {
-      row in
+    try database.query(
+      """
+      SELECT id, reel_id, platform, status, scheduled_at, approved_at, sent_at, delivered_at, published_at, external_id,
+        external_url, last_error
+      FROM posts ORDER BY id
+      """
+    ) { row in
       guard let platform = row.text(2).flatMap(Platform.init(rawValue:)),
         let status = row.text(3).flatMap(PostStatus.init(rawValue:))
       else { return nil }
-      return try? Post(
-        id: StoredID.uuid(row.requiredText(0)), reelID: StoredID.uuid(row.requiredText(1)), platform: platform,
-        status: status, scheduledAt: row.text(4).map(StoredDate.date), approvedAt: row.text(5).map(StoredDate.date))
+      func date(_ column: Int32) throws -> Date? { try row.text(column).map(StoredDate.date) }
+      guard
+        var post = try? Post(
+          id: StoredID.uuid(row.requiredText(0)), reelID: StoredID.uuid(row.requiredText(1)), platform: platform,
+          status: status, scheduledAt: date(4), approvedAt: date(5)),
+        let (sent, delivered, published) = try? (date(6), date(7), date(8))
+      else { return nil }
+      post.delivery = Delivery(
+        sentAt: sent, deliveredAt: delivered, publishedAt: published, externalID: row.text(9),
+        url: row.text(10).flatMap(URL.init(string:)), failure: row.text(11))
+      return post
     }
   }
 
   /// Marks scheduled posts whose time passed too long ago, so nothing goes out hours late.
   private func expireLatePosts(at now: Date) throws {
-    for var post in try posts() where post.isTooLate(at: now) {
+    // One that was sent may be out by now. Only the service knows, and calling it missed would invite a second one.
+    for var post in try posts() where post.isTooLate(at: now) && !post.isHandedOver {
       try post.apply(.expire, at: now)
       try write(post)
     }
