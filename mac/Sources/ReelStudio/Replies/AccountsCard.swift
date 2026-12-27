@@ -25,7 +25,6 @@ struct AccountsCard: View {
 
   var body: some View {
     Card("الحسابات", .folder) {
-      RepliesStatus(model: model)
       if let failure { WarningRow(text: failure, isBad: true) }
       Group {
         if [.notInstalled, .stopped(.keys), .stopped(.notOurs)].contains(replies.state) || isInstalling { install } else { installed }

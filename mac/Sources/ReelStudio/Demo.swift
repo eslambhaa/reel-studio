@@ -6,6 +6,26 @@
   enum Demo {
     static let directory = FileManager.default.temporaryDirectory.appending(path: "ReelStudioDemo-\(UUID())")
 
+    /// Two months of made-up numbers.
+    static func numbers(now: Date) -> AccountNumbers {
+      let format = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+      func day(_ ago: Int) -> String { now.addingTimeInterval(-Double(ago) * 86400).formatted(format) }
+      let posts = [("الإضاءة في 3 خطوات", 58), ("خطة أسبوع كامل", 21), ("غلاف يشد العين", 6)]
+      var (all, totals) = (AccountNumbers(), [0, 0, 0])
+      all.media = posts.enumerated().map {
+        .init(id: "\($0 + 1)", platform: .instagram, caption: $1.0, permalink: "https://example.com/\($0)", at: "\(day($1.1))T10:00:00.000Z")
+      }
+      for ago in (0...61).reversed() {
+        all.days.append(.init(day: day(ago), followers: 4200 + (61 - ago) * 9 + ago % 4 * 5))
+        for (index, post) in posts.enumerated() where ago <= post.1 {
+          let age = post.1 - ago
+          totals[index] += 2600 / (age / 3 + 1) + (ago * 37 + index * 91) % 160
+          all.numbers.append(.init(day: day(ago), media: "\(index + 1)", views: totals[index], comments: totals[index] / 90))
+        }
+      }
+      return all
+    }
+
     static func fill(_ library: Library, now: Date = .now) async throws {
       func add(
         _ title: String, _ keyword: String?, _ hours: Double, _ events: [PostEvent], _ platforms: [Platform],

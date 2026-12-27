@@ -58,6 +58,7 @@ struct ReelView: View {
               hidesTitle: true)
             Text("\(editor.draft.reel.caption.utf16.count) من \(ReelDraft.captionLimit) حرف")
               .font(.plex(13)).foregroundStyle(.token(.muted))
+            if !editor.isLocked { CaptionSuggestion(draft: $editor.draft) }
           }
           Card("الرد على الكومنتات", .reply) {
             LabeledField(

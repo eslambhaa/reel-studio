@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+import service, { measure } from "../worker.js";
+import { D1, KV, refusal } from "./cloudflare.js";
+
+const M = (n) => String(17900000000000000n + BigInt(n));
+const at = (day, hour = 12) => new Date(`2026-12-${day}T${hour}:00:00Z`);
+let env, calls, ig, realFetch;
+beforeEach(async () => {
+  env = { DB: new D1(), VIDEOS: new KV(), SYNC_KEY: "k", TOKEN_KEY: "ab".repeat(32), VERIFY_TOKEN: "v", ADDRESS: "https://s" };
+  calls = []; realFetch = globalThis.fetch;
+  ig = { media: [], views: {}, answer: () => null };
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input)), path = url.pathname.replace(/^\/v\d+\.\d+\//, "").replace(/^\//, "");
+    const call = { path, query: url.searchParams, host: url.hostname };
+    calls.push(call);
+    const custom = ig.answer(call);
+    if (custom) return custom;
+    if (path === "me") return Response.json({ user_id: "100", username: "creator" });
+    if (path === "100/subscribed_apps") return Response.json({ success: true });
+    if (path === "100") return Response.json({ followers_count: 1500 });
+    if (path === "100/media") return Response.json({ data: ig.media });
+    if (path === "900") return Response.json({ name: "ص", access_token: "P" });
+    if (path === "888") return Response.json({ views: 40, likes: { summary: { total_count: 4 } }, comments: { summary: { total_count: 2 } } });
+    if (path.endsWith("/insights")) {
+      const views = ig.views[path.split("/")[0]];
+      return Response.json({ data: [["views", views], ["reach", 5], ["saved", 1], ["shares", 0]].filter(([name]) => call.query.get("metric").split(",").includes(name)).map(([name, value]) => ({ name, values: [{ value }] })) });
+    }
+    return refusal(100);
+  };
+  await send("PUT", "/connection", { host: "graph.instagram.com", token: "T", appSecret: "s" });
+  calls.length = 0;
+});
+afterEach(() => { globalThis.fetch = realFetch; });
+const send = (method, path, body) => service.fetch(new Request(`https://s${path}`, { method, headers: { "x-sync-key": "k" }, body: body && JSON.stringify(body) }), env, { waitUntil() {} });
+const numbers = async (since = "2026-01-01") => (await send("GET", `/numbers?since=${since}`)).json();
+const post = (n, patch = {}) => ({ id: M(n), caption: `ريل ${n}`, permalink: `https://www.instagram.com/reel/${n}/`, timestamp: at(20).toISOString(), like_count: 3, comments_count: 1, ...patch });
+
+test("writes the numbers down every day, and the last of the day stays", async () => {
+  ig.media = [post(1)]; ig.views = { [M(1)]: 100 };
+  await measure(env, at(27, "08"));
+  ig.views[M(1)] = 130;
+  await measure(env, at(27, 20));
+  ig.views[M(1)] = 150;
+  await measure(env, at(28));
+  const all = await numbers();
+  assert.deepEqual(all.numbers.map((n) => [n.day, n.views]), [["2026-12-27", 130], ["2026-12-28", 150]]);
+  assert.deepEqual(all.numbers[0], { day: "2026-12-27", media: M(1), views: 130, reach: 5, saves: 1, shares: 0, likes: 3, comments: 1 });
+  assert.deepEqual(all.days, [{ day: "2026-12-27", followers: 1500 }, { day: "2026-12-28", followers: 1500 }]);
+  assert.deepEqual(all.media, [{ id: M(1), platform: "instagram", caption: "ريل 1", permalink: "https://www.instagram.com/reel/1/", at: at(20).toISOString() }]);
+  assert.deepEqual((await numbers("2026-12-28")).numbers.map((n) => n.day), ["2026-12-28"]);
+});
+
+test("asks again only after six hours", async () => {
+  ig.media = [post(1)];
+  await measure(env, at(27, "08"));
+  calls.length = 0;
+  await measure(env, at(27, 13));
+  assert.equal(calls.length, 0);
+  await measure(env, at(27, 14));
+  assert.ok(calls.length > 0);
+});
+
+test("a number that is not given is missing, not zero", async () => {
+  ig.media = [post(1), post(2, { like_count: undefined })];
+  ig.answer = (c) => (c.path.endsWith("/insights") ? refusal(10, 403) : null);
+  await measure(env, at(27));
+  assert.deepEqual((await numbers()).numbers.map((n) => [n.views, n.likes, n.comments]), [[null, 3, 1], [null, null, 1]]);
+});
+
+test("older apps of Meta without views still give the rest", async () => {
+  ig.media = [post(1)]; ig.views = { [M(1)]: 9 };
+  ig.answer = (c) => (c.query.get("metric")?.includes("views") ? refusal(100) : null);
+  await measure(env, at(27));
+  assert.deepEqual((await numbers()).numbers.map((n) => [n.views, n.reach]), [[null, 5]]);
+});
+
+test("many posts are measured in turns inside the limits", async () => {
+  ig.media = Array.from({ length: 50 }, (_, i) => post(i));
+  for (let i = 0; i < 3; i++) {
+    calls.length = 0;
+    await measure(env, new Date(+at(27) + i * 60_000));
+    assert.ok(calls.length <= 40, `${calls.length}`);
+  }
+  assert.equal((await numbers()).numbers.length, 50);
+  calls.length = 0;
+  await measure(env, new Date(+at(27) + 4 * 60_000));
+  assert.equal(calls.length, 0, "done for now");
+});
+
+test("a silence is tried again, and is not a day of nothing", async () => {
+  ig.answer = () => { throw new TypeError("net"); };
+  await measure(env, at(27));
+  assert.deepEqual((await numbers()).numbers, []);
+  ig.answer = () => null; ig.media = [post(1)];
+  await measure(env, new Date(+at(27) + 60 * 60_000));
+  assert.equal((await numbers()).numbers.length, 1);
+});
+
+test("counts Facebook's reels that this service published", async () => {
+  await send("PUT", "/facebook", { token: "U", pageId: "900" });
+  env.DB.sqlite.exec(`INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, external_id, url, published_at)
+    VALUES ('p', 'r', 'facebook', 1, 0, 'published', '2026-12-26T00:00:00.000Z', 'ف', '888', 'https://www.facebook.com/reel/888', '2026-12-26T00:00:00.000Z')`);
+  await measure(env, at(27));
+  const all = await numbers();
+  assert.deepEqual(all.numbers.map((n) => [n.media, n.views, n.likes, n.comments]), [["888", 40, 4, 2]]);
+  assert.equal(all.media[0].platform, "facebook");
+});
+
+test("comes in pages, and needs the key", async () => {
+  await measure(env, at(27));
+  const add = env.DB.sqlite.prepare("INSERT INTO numbers (day, media, views) VALUES (?, ?, 1)");
+  for (let d = 1; d <= 3; d++) for (let m = 0; m < 900; m++) add.run(`2026-11-0${d}`, String(m));
+  const first = await numbers("2026-11-01");
+  assert.equal(first.more, true);
+  assert.deepEqual([...new Set(first.numbers.map((n) => n.day))], ["2026-11-01", "2026-11-02"], "whole days only");
+  assert.equal((await numbers("2026-11-03")).more, false);
+  assert.equal((await service.fetch(new Request("https://s/numbers"), env, {})).status, 403);
+});

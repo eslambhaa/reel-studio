@@ -158,6 +158,11 @@ public struct ReplyService: Sendable {
     return (entries, page.rows.last?.id ?? after)
   }
 
+  /// Whole days from this one on.
+  public func numbers(since day: String) async throws(ServiceError) -> AccountNumbers {
+    try await call("GET", "numbers", query: [URLQueryItem(name: "since", value: day)])
+  }
+
   // MARK: Publishing
 
   /// Returns the name of the page.

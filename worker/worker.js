@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 2;
+const VERSION = 3;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -14,6 +14,8 @@ const KEEP = 90 * DAY;  // what people wrote, and what they were sent
 const POSTS = 3;  // moved on in one run
 const LEAD = 30 * MINUTE;  // Instagram takes minutes to get a video ready, and throws away what is a day old
 const LATEST = 120 * MINUTE;  // later than this a post is missed: the user decides again
+const MEASURE_EVERY = 6 * HOUR;
+const MEASURED = 30;  // posts measured in one run, a request each
 const LOST = 5 * MINUTE;  // after this, a run that went quiet is not coming back
 const SLOW = 10 * MINUTE;  // for Facebook to fetch a video, before it is asked from the beginning
 
@@ -25,6 +27,9 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT)",
+  "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, platform TEXT NOT NULL, caption TEXT NOT NULL, permalink TEXT NOT NULL, at TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS numbers (day TEXT NOT NULL, media TEXT NOT NULL, views INTEGER, reach INTEGER, saves INTEGER, shares INTEGER, likes INTEGER, comments INTEGER, PRIMARY KEY (day, media))",
+  "CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, followers INTEGER)",
 ];
 const prepared = new WeakMap();
 async function database(env) {
@@ -215,7 +220,7 @@ async function webhook(env, body, account, rules) {
 }
 
 /// Meta does not always tell us about a comment, so this looks for the ones nobody answered. It cannot see who pressed
-/// a button: that comes by webhook only.
+/// a button: that comes by webhook only. null: it is not time yet.
 export async function sweep(env, now = new Date(), sends = SENDS) {
   const [sealed, rules, saved, cleaned] = await settings(env, "connection", "rules", "check", "cleaned");
   // Every day, connected or not: the privacy page promises it.
@@ -224,7 +229,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
   if (!account || !sealed) return [];
   const state = saved || { tried: null, lastCheck: null, problem: null, more: false, rules: null, counts: {}, read: {}, deep: {} };
   // A few seconds early is on time: the clock does not tick exactly.
-  if (!state.more && state.tried && now - new Date(state.tried) < CHECK_EVERY - 10_000) return [];
+  if (!state.more && state.tried && now - new Date(state.tried) < CHECK_EVERY - 10_000) return null;
   [state.tried, state.more] = [now.toISOString(), false];
   if (state.rules !== (rules?.at ?? null)) [state.rules, state.counts, state.read, state.deep] = [rules?.at ?? null, {}, {}, {}];
   await tidy(env, now);
@@ -307,7 +312,8 @@ async function tidy(env, now) {
 }
 async function clean(env, now) {
   const db = await database(env), old = new Date(+now - KEEP).toISOString();
-  await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old)]);
+  await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old),
+    db.prepare("DELETE FROM numbers WHERE day < ?").bind(new Date(+now - 2 * KEEP).toISOString().slice(0, 10))]);
   await setSetting(env, "cleaned", now.toISOString().slice(0, 10));
 }
 
@@ -580,6 +586,82 @@ async function serve(req, env, id) {
   return new Response(readable, { status, headers });
 }
 
+// ---- Numbers. Written down here every day, because the user's computer is not on every day.
+
+const whole = (n) => (Number.isFinite(Number(n ?? NaN)) ? Math.round(Number(n)) : null);  // missing is not zero
+
+export async function measure(env, now = new Date()) {
+  const [sealed, sealedPage, saved] = await settings(env, "connection", "facebook", "measure");
+  const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
+  if (!account && !facebook) return;
+  const state = saved || { next: null, left: [], withoutViews: false };
+  if (!state.left.length && state.next && now < new Date(state.next)) return;
+  const db = await database(env), day = now.toISOString().slice(0, 10);
+  const write = (media, n) => {
+    const names = Object.keys(n);
+    return db.prepare(`INSERT INTO numbers (day, media, ${names}) VALUES (?, ?${", ?".repeat(names.length)}) ON CONFLICT (day, media) DO UPDATE SET ${names.map((k) => `${k} = COALESCE(excluded.${k}, ${k})`)}`)
+      .bind(day, media, ...Object.values(n));
+  };
+  const about = (id, platform, caption, permalink, at) =>
+    db.prepare("INSERT OR REPLACE INTO media (id, platform, caption, permalink, at) VALUES (?, ?, ?, ?, ?)").bind(id, platform, String(caption || "").slice(0, 200), permalink || "", at);
+  try {
+    if (!state.left.length) {
+      const todo = [];
+      if (account) {
+        const [{ followers_count: followers }, { data = [] }] = await Promise.all([
+          graph(account, "GET", account.userId, { query: { fields: "followers_count" } }),
+          graph(account, "GET", `${account.userId}/media`, { query: { fields: "id,caption,permalink,timestamp,like_count,comments_count", limit: "50" } }),
+        ]);
+        await db.batch([
+          db.prepare("INSERT OR REPLACE INTO days (day, followers) VALUES (?, ?)").bind(day, whole(followers)),
+          ...data.flatMap((m) => [about(String(m.id), "instagram", m.caption, m.permalink, new Date(m.timestamp).toISOString()), write(String(m.id), { likes: whole(m.like_count), comments: whole(m.comments_count) })]),
+        ]);
+        todo.push(...data.map((m) => ["instagram", String(m.id)]));
+      }
+      if (facebook) {
+        const { results } = await db.prepare("SELECT external_id, caption, url, published_at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL ORDER BY published_at DESC LIMIT 20").all();
+        if (results.length) await db.batch(results.map((p) => about(p.external_id, "facebook", p.caption, p.url, p.published_at)));
+        todo.push(...results.map((p) => ["facebook", p.external_id]));
+      }
+      [state.left, state.withoutViews, state.next] = [todo, false, new Date(+now + MEASURE_EVERY).toISOString()];
+    }
+    const turn = state.left.splice(0, MEASURED), found = [];
+    for (let i = 0; i < turn.length; i += 5) {
+      await Promise.all(turn.slice(i, i + 5).map(async ([platform, id]) => {
+        const n = platform === "instagram" ? account && await insights(account, id, state) : facebook && await videoNumbers(page(facebook), id);
+        if (n) found.push(write(id, n));
+      }));
+    }
+    if (found.length) await db.batch(found);
+  } catch (error) {
+    if (!(error instanceof GraphError)) throw error;
+    [state.left, state.next] = [[], new Date(+now + HOUR / 2).toISOString()];
+  }
+  await setSetting(env, "measure", state);
+}
+
+/// null when Instagram gives nothing for this post, for example without the permission for numbers.
+async function insights(account, id, state) {
+  const sets = ["views,reach,saved,shares", "reach,saved,shares"].slice(state.withoutViews ? 1 : 0);
+  for (const metric of sets) {
+    try {
+      const { data = [] } = await graph(account, "GET", `${id}/insights`, { query: { metric } });
+      const n = Object.fromEntries(data.map((m) => [m.name, whole(m.values?.[0]?.value ?? m.total_value?.value)]));
+      return { views: n.views ?? null, reach: n.reach ?? null, saves: n.saved ?? null, shares: n.shares ?? null };
+    } catch (error) {
+      if (!error.code || error.notSent) return null;
+      if (error.code === 100) state.withoutViews = true; else return null;
+    }
+  }
+  return null;
+}
+async function videoNumbers(account, id) {
+  try {
+    const v = await graph(account, "GET", id, { query: { fields: "views,likes.summary(true),comments.summary(true)" } });
+    return { views: whole(v.views), likes: whole(v.likes?.summary?.total_count), comments: whole(v.comments?.summary?.total_count) };
+  } catch { return null; }
+}
+
 // ---- What the app asks for
 
 const text = (s, longest) => typeof s === "string" && s.trim().length > 0 && [...s].length <= longest;
@@ -673,6 +755,18 @@ const named = [
 ];
 
 const routes = {
+  /// Whole days, oldest first. `more`: ask again from the day after the last one.
+  async "GET /numbers"(env, _body, url) {
+    const since = url.searchParams.get("since") || "";
+    if (!/^\d{4}-\d\d-\d\d$/.test(since)) return refuse("since");
+    const db = await database(env), most = 2000;
+    let { results: numbers } = await db.prepare("SELECT day, media, views, reach, saves, shares, likes, comments FROM numbers WHERE day >= ? ORDER BY day, media LIMIT ?").bind(since, most + 1).all();
+    const more = numbers.length > most;
+    if (more) { const cut = numbers.at(-1).day; numbers = numbers.filter((n) => n.day !== cut); }
+    const { results: days } = await db.prepare("SELECT day, followers FROM days WHERE day >= ? ORDER BY day LIMIT 400").bind(since).all();
+    const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 500").all();
+    return json({ ok: true, more, days, media, numbers });
+  },
   async "GET /posts"(env) {
     const db = await database(env);
     // Its name changes when the database is a new one, and then "not in the list" says nothing about what went out.
@@ -814,7 +908,9 @@ export default {
     // Posts first. The two share one run's limits, so fewer comments are answered when there are posts.
     ctx.waitUntil((async () => {
       const busy = await publish(env).catch((error) => { console.log(`posts: ${error.message}`); return 1; });
-      await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => console.log(`check: ${error.message}`));
+      const looked = await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => { console.log(`check: ${error.message}`); return []; });
+      // Numbers can wait for a minute with nothing else in it.
+      if (!busy && !looked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
     })());
   },
   async fetch(req, env, ctx) {
