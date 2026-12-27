@@ -14,8 +14,9 @@ public enum VideoConverter {
   static let largest = 250_000_000.0
 
   /// The encoder goes up to 25% over what it is asked for, whatever limit it is given, so it is asked for less.
+  static let fewestBits = 200_000
   static func videoBitRate(seconds: Double, largest: Double = largest) -> Int {
-    min(10_000_000, Int(largest * 8 / 1.3 / seconds) - soundRate)
+    max(fewestBits, min(10_000_000, Int(largest * 8 / 1.3 / seconds) - soundRate))
   }
 
   /// Above about 5 minutes the bits run short: grainy video cannot go under 6 Mbit/s at full size, and looks worse there.
