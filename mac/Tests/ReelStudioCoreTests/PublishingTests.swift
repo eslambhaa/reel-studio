@@ -77,9 +77,11 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
     for (state, status): (RemotePost.State, PostStatus) in [(.published, .published), (.failed, .failed)] {
       try await withApproved { store, entry in
         for step in [.publishing, .unknown, state] {
-          #expect(try await store.absorb([answer(entry.posts[0], step)], at: due))
+          let isNew = try await store.absorb([answer(entry.posts[0], step)], at: due)
+          #expect(isNew)
         }
-        #expect(try await store.posts().map(\.status) == [status])
+        let after = try await store.posts()
+        #expect(after.map(\.status) == [status])
       }
     }
   }
@@ -87,11 +89,13 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
   @Test func anAnswerAboutAnOlderApprovalIsIgnored() async throws {
     try await withApproved { store, entry in
       let old = answer(entry.posts[0], .published, attempt: entry.posts[0].attempt - 1)
-      #expect(try await !store.absorb([old], at: due))
-      #expect(try await store.posts().map(\.status) == [.scheduled])
+      let isNew = try await store.absorb([old], at: due)
+      let after = try await store.posts()
+      #expect(!isNew && after.map(\.status) == [.scheduled])
     }
     try await withApproved(sent: false) { store, entry in
-      #expect(try await !store.absorb([answer(entry.posts[0], .published)], at: due))
+      let isNew = try await store.absorb([answer(entry.posts[0], .published)], at: due)
+      #expect(!isNew)
     }
   }
 
