@@ -11,6 +11,13 @@ public enum ArabicDate {
     return format("d MMMM", day, calendar)
   }
 
+  /// "31 ديسمبر 2027", for a day in UTC.
+  public static func full(_ day: Date) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    return format("d MMMM yyyy", day, calendar)
+  }
+
   public static func text(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
     let days =
       calendar.dateComponents(

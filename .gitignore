@@ -12,3 +12,7 @@ node_modules/
 *.p12
 *.mobileprovision
 .superpowers/
+
+# Signing keys
+signing.key
+*.key

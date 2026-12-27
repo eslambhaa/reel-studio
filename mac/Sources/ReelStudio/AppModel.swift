@@ -42,6 +42,7 @@ final class AppModel {
   private(set) var newReel = NewReel()
   let replies: Replies
   let publisher: Publisher
+  let licensing: Licensing
   /// Set by a page with something to save. false: the save failed, so stay.
   @ObservationIgnored var leave: (() async -> Bool)?
 
@@ -62,10 +63,12 @@ final class AppModel {
   @ObservationIgnored private var opening: Task<Library, any Error>?
 
   init(
-    replies: Replies = Replies(), publisher: Publisher? = nil, open: @escaping @Sendable () async throws -> Library
+    replies: Replies = Replies(), publisher: Publisher? = nil, licensing: Licensing? = nil,
+    open: @escaping @Sendable () async throws -> Library
   ) {
     (self.replies, self.open) = (replies, open)
     self.publisher = publisher ?? Publisher(replies: replies)
+    self.licensing = licensing ?? Licensing()
   }
 
   // MARK: Setup
@@ -77,6 +80,12 @@ final class AppModel {
   /// Where the newest version and the videos are written. Without it the app does not mention either.
   nonisolated static var feedAddress: URL? {
     (Bundle.main.object(forInfoDictionaryKey: "ReelStudioFeed") as? String).flatMap(URL.init(string:))
+  }
+
+  /// A newer version than this one, and where it is.
+  var update: (version: String, download: URL)? {
+    guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
+    return feed?.update(from: current)
   }
 
   func readFeed() async {

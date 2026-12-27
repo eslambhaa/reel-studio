@@ -34,6 +34,8 @@ struct RootView: View {
     // Settings do not need the data, so they open even when it cannot be read.
     if model.screen == .settings {
       scrolling { SettingsView(model: model, theme: $theme, appearance: $appearance) }
+    } else if !model.licensing.state.isOpen {
+      LicenceView(licensing: model.licensing)
     } else if let problem = model.problem {
       ErrorView(problem: problem)
     } else if let library = model.library, model.isLoaded {
