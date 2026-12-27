@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 6;
+const VERSION = 7;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -841,8 +841,10 @@ const named = [
     ).bind(id, attempt, new Date().toISOString(), sure ? 1 : 0).run();
     const now = await db.prepare("SELECT state, attempt, video, cover, images FROM posts WHERE id = ?").bind(id).first();
     if (now.state !== "cancelled") return json({ ok: false, state: now.state, attempt: now.attempt }, 409);
-    await dropFiles(env, now);
-    return json({ ok: true });
+    // Taken back to be changed: the same video will most likely go out. If it does not, it runs out by itself.
+    const kept = new URL(req.url).searchParams.get("keep") === "1";
+    if (!kept) await dropFiles(env, now);
+    return json({ ok: true, kept });
   }],
 ];
 

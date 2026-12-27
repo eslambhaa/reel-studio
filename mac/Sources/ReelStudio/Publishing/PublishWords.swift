@@ -3,13 +3,21 @@ import ReelStudioCore
 
 extension Post {
   /// "Scheduled" is said only once the service has it.
-  var badge: Badge {
+  var badge: Badge { badge(at: .now) }
+
+  func badge(at now: Date) -> Badge {
     let isWaiting = status == .scheduled && platform.isAutomatic && delivery.deliveredAt == nil
     if isWaiting { return Badge(text: "لسه ما اتسلّمش", icon: .upload, ground: .warn, ink: .warnInk) }
     if status == .scheduled && platform == .tiktok {
       return Badge(text: "جاهز تنزّله", icon: .clock, ground: .info, ink: .infoInk)
     }
+    if isBeingMadeReady(at: now) { return Badge(text: "بيتجهّز", icon: .upload, ground: .info, ink: .infoInk) }
     return status.badge
+  }
+
+  /// Its time came and the service has it. The platform still takes some minutes with the video, and nothing is stuck.
+  func isBeingMadeReady(at now: Date) -> Bool {
+    status == .scheduled && platform.isPublishedByService && delivery.deliveredAt != nil && (scheduledAt ?? .distantFuture) < now
   }
 
   /// Why it did not go out, and what to do.

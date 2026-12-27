@@ -204,6 +204,7 @@ final class Publisher {
     if let old = try await store.upload(of: reel.id), old.fits(reel, due: due) {
       upload = old
     } else {
+      try await dropFiles(of: reel.id, in: store)
       upload = Upload(of: reel, until: due.addingTimeInterval(4 * 86400))
       try await store.save(upload, of: reel.id)
     }
@@ -274,7 +275,8 @@ final class Publisher {
 
   /// After this returns, nothing of this reel will go out. Throws when that cannot be promised, and then nothing changed
   /// here either.
-  func recall(_ entry: ReelEntry, in library: Library) async throws {
+  /// `forEditing`: what went up stays there, so a changed caption does not send the video again.
+  func recall(_ entry: ReelEntry, in library: Library, forEditing: Bool = false) async throws {
     let store = library.store
     recalling.insert(entry.id)
     defer { recalling.remove(entry.id) }
@@ -282,11 +284,12 @@ final class Publisher {
     guard let entry = try await stored(entry.id, in: store) else { return }
     var sent: [Post] = []
     for post in entry.posts where try await isAway(post, in: store) { sent.append(post) }
+    var isKept = forEditing
     if !sent.isEmpty {
       var recalled: [UUID] = []
       do {
         for post in sent {
-          try await take(back: post, in: store)
+          isKept = try await take(back: post, in: store, keepingFiles: forEditing) && isKept
           recalled.append(post.id)
         }
       } catch {
@@ -296,7 +299,7 @@ final class Publisher {
       }
       try await store.markRecalled(recalled)
     }
-    try await dropFiles(of: entry.id, in: store)
+    if !isKept { try await dropFiles(of: entry.id, in: store) }
     (problems[entry.id], youTubeProblems[entry.id]) = (nil, nil)
   }
 
@@ -347,10 +350,15 @@ final class Publisher {
   }
 
   /// Returning means it will not go out.
-  private func take(back post: Post, in store: ReelStore) async throws {
-    if post.platform == .youtube { return try await takeBackFromYouTube(post, in: store) }
+  /// Returns whether its files are still at the service.
+  @discardableResult
+  private func take(back post: Post, in store: ReelStore, keepingFiles: Bool = false) async throws -> Bool {
+    if post.platform == .youtube {
+      try await takeBackFromYouTube(post, in: store)
+      return keepingFiles  // they were never there
+    }
     guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
-    guard try await isCancelled(post, at: service) else {
+    do { return try await service.cancel(post.id, attempt: post.attempt, keep: keepingFiles) } catch ServiceError.conflict {
       if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
       throw StoreError.notEditable
     }

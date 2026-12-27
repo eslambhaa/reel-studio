@@ -67,6 +67,14 @@ struct PublishRows: View {
           }
         }
         .frame(minHeight: 44)
+        if post.isBeingMadeReady(at: .now) {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("وصل لخدمتك، و\(post.platform.title) بيجهّز الفيديو. دقايق وينزل لوحده، حتى لو قفلت التطبيق.")
+              .font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
+          }
+          .accessibilityElement(children: .combine)
+        }
         if let text = post.failureText { WarningRow(text: text, isBad: true) }
         actions(post)
       }

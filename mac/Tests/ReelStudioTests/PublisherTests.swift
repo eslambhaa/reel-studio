@@ -60,7 +60,7 @@ private final class FakeService: Sendable {
         let attempt = call.path.firstMatch(of: /attempt=(\d+)/).map { String($0.1) } ?? "0"
         state.orders[id] = #"{"id": "\#(id)", "attempt": \#(attempt), "state": "cancelled"}"#
         state.cancels[id, default: 0] += 1
-        return state.losesCancels ? .offline : .json(#"{"ok": true}"#)
+        return state.losesCancels ? .offline : .json(#"{"ok": true, "kept": \#(state.version >= 7 && path.contains("keep=1"))}"#)
       case ("DELETE", let path) where path.hasPrefix("/files/"):
         state.drops.append(path)
         return .json(#"{"ok": true}"#)
@@ -198,6 +198,35 @@ private final class FakeService: Sendable {
       #expect(open.posts.allSatisfy { $0.status == .awaitingApproval })
       let upload = try await stage.library.store.upload(of: entry.id)
       #expect(upload == nil)
+    }
+  }
+
+  /// Opened to change a word: the video is already there, so it does not go up again.
+  @Test func aChangedCaptionDoesNotSendTheVideoAgain() async throws {
+    for (version, isKept) in [(7, true), (6, false)] {
+      try await withStage(on: [.instagram]) { stage in
+        stage.service.state.withLock { $0.version = version }
+        await stage.step()
+        let store = stage.library.store, id = stage.entry.id
+        #expect(stage.service.state.withLock(\.files.count) == 6)
+        try await stage.publisher.recall(stage.entry, in: stage.library, forEditing: true)
+        #expect(stage.service.state.withLock(\.drops).isEmpty == isKept)
+        var draft = try await store.cancelApproval(id, at: .now).draft
+        draft.reel.caption = "كابشن جديد"
+        let again = try await store.approve(try await store.save(draft, at: .now), at: .now)
+        await stage.step()
+        let post = try await stage.one(.instagram)
+        #expect(post.delivery.deliveredAt != nil)
+        #expect(stage.service.state.withLock(\.files.count) == (isKept ? 6 : 12), "service \(version)")
+        // Another cover is another set of files. The old ones do not stay behind.
+        guard isKept else { return }
+        try await stage.publisher.recall(again, in: stage.library, forEditing: true)
+        draft = try await store.cancelApproval(id, at: .now).draft
+        draft.reel.coverPath = nil
+        _ = try await store.approve(try await store.save(draft, at: .now), at: .now)
+        await stage.step()
+        #expect(stage.service.state.withLock(\.drops.count) == 2, "the video and its cover")
+      }
     }
   }
 

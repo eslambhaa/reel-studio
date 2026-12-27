@@ -32,15 +32,15 @@ final class ReelEditor {
   private(set) var isWorking = false
 
   let library: Library
-  /// Takes an approved reel back from the service. Nothing here changes before it returns.
-  private let recall: (ReelEntry) async throws -> Void
+  /// Takes an approved reel back from the service, only to change it or for good. Nothing here changes before it returns.
+  private let recall: (ReelEntry, _ forEditing: Bool) async throws -> Void
   @ObservationIgnored private var saving: Task<Bool, Never>?
   @ObservationIgnored private var isShowing = false
   @ObservationIgnored private var isDeleted = false
   /// From the press of a button to its result: what is typed in between would not be what was approved.
   @ObservationIgnored private var isFrozen = false
 
-  init(_ entry: ReelEntry, in library: Library, recall: @escaping (ReelEntry) async throws -> Void = { _ in }) {
+  init(_ entry: ReelEntry, in library: Library, recall: @escaping (ReelEntry, _ forEditing: Bool) async throws -> Void = { _, _ in }) {
     (self.entry, self.library, self.recall) = (entry, library, recall)
     draft = entry.draft
     linkText = entry.reel.replyLink?.absoluteString ?? ""
@@ -182,7 +182,7 @@ final class ReelEditor {
     await work {
       isFrozen = true
       defer { isFrozen = false }
-      try await recall(entry)
+      try await recall(entry, true)
       show(try await library.store.cancelApproval(entry.id, at: now))
     }
   }
@@ -208,7 +208,8 @@ final class ReelEditor {
       _ = await saving?.value
       isFrozen = true
       defer { isFrozen = false }
-      if entry.posts.contains(where: { $0.status == .scheduled }) { try await recall(entry) }
+      // Also one that was only opened again: its video may still be at the service.
+      if entry.posts.contains(where: { [.scheduled, .awaitingApproval].contains($0.status) }) { try await recall(entry, false) }
       try await library.store.delete(entry.id)
       isDeleted = true
       try? (discardFiles ?? library.media.remove)(entry.id)

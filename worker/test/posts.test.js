@@ -186,6 +186,16 @@ test("a cancelled post never goes out, and a late order does not bring it back",
   assert.deepEqual(await deliver({ attempt: 21 }, other), [200, "waiting"]);
 });
 
+test("a post taken back only to be changed keeps its files, and goes out again without them", async () => {
+  await files();
+  assert.equal((await deliver())[0], 200);
+  const res = await send("DELETE", `/posts/${POST}?attempt=10&keep=1`);
+  assert.deepEqual([res.status, await res.json()], [200, { ok: true, kept: true }]);
+  assert.deepEqual(await deliver({ attempt: 11 }), [200, "waiting"], "the same files, not sent again");
+  assert.deepEqual(await (await send("DELETE", `/posts/${POST}?attempt=11`)).json(), { ok: true, kept: false });
+  assert.equal((await deliver({ attempt: 12 }))[0], 400);
+});
+
 test("what has started cannot be cancelled or replaced", async () => {
   await deliver();
   await run(-30, -29, 0);

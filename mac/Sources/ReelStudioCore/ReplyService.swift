@@ -200,9 +200,14 @@ public struct ReplyService: Sendable {
   }
 
   /// Returning means it will not go out. `sure`: also when nobody knew whether it went out, and the user looked.
-  public func cancel(_ id: UUID, attempt: Int, sure: Bool = false) async throws(ServiceError) {
+  /// `keep`: its files stay for the next order. Returns whether they did: a service before 7 throws them away.
+  @discardableResult
+  public func cancel(_ id: UUID, attempt: Int, sure: Bool = false, keep: Bool = false) async throws(ServiceError) -> Bool {
+    struct Cancelled: Decodable { let kept: Bool? }
     let query = [URLQueryItem(name: "attempt", value: "\(attempt)")] + (sure ? [URLQueryItem(name: "sure", value: "1")] : [])
-    let _: Fine = try await call("DELETE", "posts/\(id.uuidString)", query: query)
+      + (keep ? [URLQueryItem(name: "keep", value: "1")] : [])
+    let answer: Cancelled = try await call("DELETE", "posts/\(id.uuidString)", query: query)
+    return answer.kept ?? false
   }
 
   public func put(_ piece: Data, _ number: Int, of file: String, until: Date) async throws(ServiceError) {
