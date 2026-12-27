@@ -5,14 +5,14 @@ import ReelStudioCore
 enum Screen: Hashable {
   case home, reels, newReel
   case reel(UUID)
-  case replies, stats, settings, setup
+  case replies, stats, accounts, settings, setup
 
-  static let tabs: [Screen] = [.home, .reels, .replies, .stats, .settings]
+  static let tabs: [Screen] = [.home, .reels, .replies, .stats, .accounts, .settings]
 
   var tab: Screen {
     switch self {
     case .newReel, .reel: .reels
-    case .setup: .home
+    case .setup: .accounts
     default: self
     }
   }
@@ -76,7 +76,7 @@ final class AppModel {
   private(set) var setup = SetupProgress()
   private(set) var hasReadSetup = false
   private(set) var feed: Feed?
-  /// A form the health check asked the accounts card to open.
+  /// A form the accounts page has to open.
   var wantedForm: Replies.State.Fix?
 
   /// Where the newest version and the videos are written. Without it the app does not mention either.
@@ -137,6 +137,8 @@ final class AppModel {
 
   private(set) var numbers = AccountNumbers()
   private(set) var filesSent: [Date] = []
+  /// What the replies did in the longest period, for the way from a comment to the file.
+  private(set) var recentReplies: [ReplyLogEntry] = []
   /// Why there are no views, when waiting will not bring them.
   enum NumbersProblem { case permission, oldService }
   private(set) var numbersProblem: NumbersProblem?
@@ -153,6 +155,7 @@ final class AppModel {
   func loadNumbers() async {
     guard let store = library?.store, let read = try? await store.numbers(at: .now) else { return }
     numbers = read
+    recentReplies = (try? await store.replyLog(since: .now.addingTimeInterval(-91 * 86400))) ?? []
     filesSent = (try? await store.filesSent(since: .now.addingTimeInterval(-181 * 86400))) ?? []
   }
 
@@ -205,6 +208,13 @@ final class AppModel {
       await model.pullNumbers()
     }
     every(.seconds(6 * 3600)) { await $0.readFeed() }
+  }
+
+  /// To where something is put right: the guide until Instagram was connected once, and then the accounts page.
+  func open(_ fix: Replies.State.Fix) async {
+    if hasReadSetup && !setup.done.contains(.instagram) && fix != .facebook { return await show(.setup) }
+    wantedForm = fix
+    await show(.accounts)
   }
 
   /// Without waiting: it can take many minutes. Each lane is shown as soon as it ends.

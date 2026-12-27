@@ -25,11 +25,14 @@ import Testing
     #expect(flat.views.comparison == "الفترة اللي قبلها: 0")
     let whole = Stats(numbers([0, 10, 20, 30, 40, 50, 60, 70, 90, 110, 130, 150, 170, 190, 210], start: "2026-12-14"), files: [], period: .week, now: now)
     #expect(whole.views.comparison == "زيادة 100%")
+    // The chip has the number and an arrow, and only when it is fair.
+    #expect(whole.views.percent == 100 && whole.views.beforeText == "70 في الفترة اللي قبلها")
+    #expect([none, short, flat].allSatisfy { $0.views.percent == nil })
   }
 
   @Test func aDayThatWasNotMeasuredBreaksTheLine() {
     let stats = Stats(numbers([0, 1, nil, 3, 4], start: "2026-12-24"), files: [], period: .week, now: now)
-    #expect(stats.views.stretches.map(\.count) == [1, 2])
+    #expect(stats.views.stretches(\.value).map(\.count) == [1, 2] && stats.views.stretches(\.before).isEmpty)
     #expect(stats.best.first?.title == "أول سطر")
   }
 
@@ -38,6 +41,11 @@ import Testing
     let views = Stats(numbers([0, 1, 2], start: "2026-12-26"), files: [], period: .month, now: now).views
     #expect(views.ticks.last.map(ArabicDate.short) == "28 ديسمبر" && (5...8).contains(views.ticks.count))
     #expect(views.ticks.allSatisfy { NumberDay.calendar.startOfDay(for: $0) == $0 })
+  }
+
+  @Test func thePeriodIsNamedByItsDays() {
+    let views = Stats(numbers([0, 1, 2], start: "2026-12-26"), files: [], period: .week, now: now).views
+    #expect(views.days == "22 ديسمبر - 28 ديسمبر")
   }
 
   /// Something wrong always has a way out, and nothing after it is called fine.

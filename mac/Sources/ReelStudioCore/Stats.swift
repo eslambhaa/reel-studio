@@ -62,7 +62,7 @@ public struct Stats: Sendable {
     public struct Point: Equatable, Identifiable, Sendable {
       public let date: Date
       public let value: Int?
-      /// The same day of the period before. nil unless all of it was measured.
+      /// The same day of the period before. nil: not measured.
       public let before: Int?
       public var id: Date { date }
     }
@@ -86,17 +86,26 @@ public struct Stats: Sendable {
     /// Since it went out.
     public let views: Int?
     public let likes, comments: Int?
+    /// Comments in this period.
+    public let gainedComments: Int?
     public var id: String { media.id }
   }
 
   public let views: Series
+  public let comments: Series
   public let files: Series
   public let followers: Series
   public let best: [Best]
 
   /// Whole days only, so up to yesterday: a day that is not over is always behind the ones before it.
-  /// `files`: when each file went out.
-  public init(_ numbers: AccountNumbers, files: [Date], period: Period, now: Date) {
+  /// `files`: when each file went out. `platform`: nil for all of them together.
+  public init(_ all: AccountNumbers, files: [Date], period: Period, platform: Platform? = nil, now: Date) {
+    var (numbers, files) = (all, files)
+    if let platform {
+      let ours = Set(all.media.filter { $0.platform == platform }.map(\.id))
+      numbers.numbers.removeAll { !ours.contains($0.media) }
+      if platform != .instagram { (numbers.days, files) = ([], []) }  // only Instagram has these
+    }
     let today = NumberDay.calendar.startOfDay(for: now)
     let days = (0..<period.rawValue * 2).map { NumberDay.adding($0 - period.rawValue * 2, to: today) }
     let dayBefore = NumberDay.name(NumberDay.adding(-1, to: days[0]))
@@ -112,40 +121,46 @@ public struct Stats: Sendable {
       let known = new.compactMap(\.self)
       return Series(
         points: zip(days.suffix(period.rawValue), zip(new, old)).map {
-          Series.Point(date: $0, value: $1.0, before: isFair ? $1.1 : nil)
+          Series.Point(date: $0, value: $1.0, before: $1.1)
         },
         total: known.isEmpty ? nil : known.reduce(0, +), totalBefore: isFair ? old.compactMap(\.self).reduce(0, +) : nil)
     }
 
-    // Views. What a post had when it was first seen was gained before, unless it had just gone out.
     let media = Dictionary(numbers.media.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-    var gains: [String: Int] = [:]
-    var byMedia: [String: [(day: String, gained: Int)]] = [:]
-    var lastViews: [String: Int] = [:]
-    var measured: Set<String> = []
-    let seen = Set(numbers.numbers.lazy.filter { $0.views != nil }.map(\.day))
-    for (id, lines) in Dictionary(grouping: numbers.numbers, by: \.media) {
-      var last: Int?
-      for line in lines.sorted(by: { $0.day < $1.day }) {
-        guard let views = line.views else { continue }
-        let isNew =
-          last == nil
-          && (media[id].flatMap { NumberDay.date(String($0.at.prefix(10))) }.flatMap { out in
-            NumberDay.date(line.day).map { $0.timeIntervalSince(out) <= 86400 }
-          } ?? false)
-        if last != nil || isNew {
-          let gained = max(0, views - (last ?? 0))
-          gains[line.day, default: 0] += gained
-          byMedia[id, default: []].append((line.day, gained))
-          measured.insert(line.day)
+    let lines = Dictionary(grouping: numbers.numbers, by: \.media).mapValues { $0.sorted { $0.day < $1.day } }
+
+    /// What a post had when it was first seen was gained before, unless it had just gone out.
+    func gained(_ count: KeyPath<AccountNumbers.Line, Int?>) -> (series: Series, byMedia: [String: [(day: String, gained: Int)]], last: [String: Int]) {
+      var gains: [String: Int] = [:]
+      var byMedia: [String: [(day: String, gained: Int)]] = [:]
+      var latest: [String: Int] = [:]
+      var measured: Set<String> = []
+      let seen = Set(numbers.numbers.lazy.filter { $0[keyPath: count] != nil }.map(\.day))
+      for (id, lines) in lines {
+        var last: Int?
+        for line in lines {
+          guard let number = line[keyPath: count] else { continue }
+          let isNew =
+            last == nil
+            && (media[id].flatMap { NumberDay.date(String($0.at.prefix(10))) }.flatMap { out in
+              NumberDay.date(line.day).map { $0.timeIntervalSince(out) <= 86400 }
+            } ?? false)
+          if last != nil || isNew {
+            let more = max(0, number - (last ?? 0))
+            gains[line.day, default: 0] += more
+            byMedia[id, default: []].append((line.day, more))
+            measured.insert(line.day)
+          }
+          last = max(number, last ?? 0)
         }
-        last = max(views, last ?? 0)
+        latest[id] = last
       }
-      lastViews[id] = last
+      // The first day has nothing to be compared with, so it only counts as seen.
+      if let first = seen.min() { measured.remove(first) }
+      return (series(gains, isMeasured: measured.contains, wasSeen: seen.contains), byMedia, latest)
     }
-    // The first day has nothing to be compared with, so it only counts as seen.
-    if let first = seen.min() { measured.remove(first) }
-    views = series(gains, isMeasured: measured.contains, wasSeen: seen.contains)
+    let (viewed, commented) = (gained(\.views), gained(\.comments))
+    (views, comments) = (viewed.series, commented.series)
 
     let fileDays = Dictionary(grouping: files.map(NumberDay.name), by: \.self).mapValues(\.count)
     let firstFile = fileDays.keys.min()
@@ -163,19 +178,45 @@ public struct Stats: Sendable {
     followers = series(followerGains, isMeasured: { followerGains[$0] != nil }, wasSeen: followerDays.contains)
 
     let start = NumberDay.name(days[period.rawValue])
-    let latest = Dictionary(grouping: numbers.numbers, by: \.media).compactMapValues { $0.max { $0.day < $1.day } }
-    if seen.isEmpty {
+    let latest = lines.compactMapValues(\.last)
+    let newComments = commented.byMedia.mapValues { $0.filter { $0.day >= start }.map(\.gained).reduce(0, +) }
+    if viewed.last.isEmpty {
       best = latest.compactMap { id, line -> Best? in
         guard let media = media[id], (line.likes ?? 0) + (line.comments ?? 0) > 0 else { return nil }
-        return Best(media: media, gained: nil, views: nil, likes: line.likes, comments: line.comments)
+        return Best(media: media, gained: nil, views: nil, likes: line.likes, comments: line.comments, gainedComments: newComments[id])
       }.sorted { (($0.likes ?? 0) + ($0.comments ?? 0), $1.id) > (($1.likes ?? 0) + ($1.comments ?? 0), $0.id) }
     } else {
-      best = byMedia.compactMap { id, days -> Best? in
+      best = viewed.byMedia.compactMap { id, days -> Best? in
         let gained = days.filter { $0.day >= start }.map(\.gained).reduce(0, +)
         guard gained > 0, let media = media[id], let line = latest[id] else { return nil }
-        return Best(media: media, gained: gained, views: lastViews[id], likes: line.likes, comments: line.comments)
+        return Best(media: media, gained: gained, views: viewed.last[id], likes: line.likes, comments: line.comments, gainedComments: newComments[id])
       }.sorted { ($0.gained ?? 0, $1.id) > ($1.gained ?? 0, $0.id) }
     }
+  }
+}
+
+/// From writing the word to having the file. A person counts once for each reel, however often they wrote.
+public struct Journey: Equatable, Sendable {
+  public let wrote, messaged, got: Int
+  /// Who got the file, by the reel's rule.
+  public let files: [UUID: Int]
+
+  /// The same days as the numbers: up to yesterday.
+  public init(_ log: [ReplyLogEntry], period: Stats.Period, now: Date) {
+    struct Visit: Hashable {
+      let rule: UUID
+      let name: String
+    }
+    let today = NumberDay.calendar.startOfDay(for: now)
+    let start = NumberDay.adding(-period.rawValue, to: today)
+    // The names of those from long ago are gone, so they cannot be told apart.
+    let visits = Dictionary(grouping: log.filter { $0.at >= start && $0.at < today && !$0.username.isEmpty }) {
+      Visit(rule: $0.ruleID, name: $0.username)
+    }.mapValues { Set($0.map(\.result)) }
+    wrote = visits.count
+    messaged = visits.values.count { $0 != [.failed] }
+    let done = visits.filter { $0.value.contains(.fileSent) }.keys
+    (got, files) = (done.count, Dictionary(grouping: done, by: \.rule).mapValues(\.count))
   }
 }
 

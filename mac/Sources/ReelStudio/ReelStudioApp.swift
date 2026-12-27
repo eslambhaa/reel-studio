@@ -26,6 +26,7 @@ struct ReelStudioApp: App {
         Button(Screen.reels.title) { delegate.go(to: .reels) }.keyboardShortcut("2")
         Button(Screen.replies.title) { delegate.go(to: .replies) }.keyboardShortcut("3")
         Button(Screen.stats.title) { delegate.go(to: .stats) }.keyboardShortcut("4")
+        Button(Screen.accounts.title) { delegate.go(to: .accounts) }.keyboardShortcut("5")
       }
       CommandGroup(replacing: .appSettings) {
         Button("\(Screen.settings.title)…") { delegate.go(to: .settings) }.keyboardShortcut(",")

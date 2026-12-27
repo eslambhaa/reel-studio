@@ -47,6 +47,7 @@ struct RootView: View {
         }
       case .reels: scrolling { ReelsView(model: model) }
       case .setup: scrolling { SetupView(model: model, library: library) }
+      case .accounts: scrolling { AccountsView(model: model, store: library.store) }
       case .stats: scrolling { StatsView(model: model) }
       case .replies: scrolling { RepliesView(model: model, store: library.store) }
       default: scrolling { HomeView(model: model) }

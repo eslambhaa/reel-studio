@@ -15,11 +15,12 @@ extension Stats.Period {
 
 /// The numbers on this page, one at a time in the chart.
 enum StatsMetric: CaseIterable {
-  case views, files, followers
+  case views, comments, files, followers
 
   var title: String {
     switch self {
     case .views: "المشاهدات"
+    case .comments: "الكومنتات"
     case .files: "ملفات وصلت"
     case .followers: "متابعين جداد"
     }
@@ -28,6 +29,7 @@ enum StatsMetric: CaseIterable {
   func series(_ stats: Stats) -> Stats.Series {
     switch self {
     case .views: stats.views
+    case .comments: stats.comments
     case .files: stats.files
     case .followers: stats.followers
     }
@@ -38,190 +40,397 @@ extension Stats.Series {
   /// "زيادة 12%", or why there is nothing to compare with.
   var comparison: String {
     guard total != nil else { return "مش متاح" }
-    guard let totalBefore else { return "لسه مفيش فترتين كاملين نقارنهم" }
+    guard let totalBefore else { return "لسه مفيش مقارنة كاملة" }
     guard let change else { return "الفترة اللي قبلها: \(totalBefore.shown)" }
     let percent = Int((change * 100).rounded())
     return percent == 0 ? "زي الفترة اللي قبلها" : percent > 0 ? "زيادة \(percent)%" : "أقل \(-percent)%"
+  }
+  /// For the chip beside the number. nil when there is nothing fair to say.
+  var percent: Int? { change.map { Int(($0 * 100).rounded()) } }
+  /// Under the number.
+  var beforeText: String { total != nil && totalBefore != nil ? "\(totalBefore!.shown) في الفترة اللي قبلها" : comparison }
+  /// "27 نوفمبر - 26 ديسمبر"
+  var days: String {
+    guard let first = points.first, let last = points.last else { return "" }
+    return "\(ArabicDate.short(first.date)) - \(ArabicDate.short(last.date))"
   }
 }
 
 extension Int {
   /// 12,500
   var shown: String { formatted(.number.locale(.western)) }
+  /// 12K, for the side of a chart.
+  var short: String { formatted(.number.notation(.compactName).locale(Locale(identifier: "en"))) }
 }
 
 struct StatsView: View {
   let model: AppModel
   @State private var period = Stats.Period.month
+  @State private var platform: Platform?
   @State private var metric = StatsMetric.views
-  @State private var hovered: Date?
-  @Namespace private var selection
+  @State var hovered: Date?
 
   var body: some View {
-    let stats = Stats(model.numbers, files: model.filesSent, period: period, now: model.now)
-    HStack {
+    let stats = Stats(model.numbers, files: model.filesSent, period: period, platform: platform, now: model.now)
+    let journey = Journey(platform == .facebook ? [] : model.recentReplies, period: period, now: model.now)
+    HStack(spacing: 12) {
       PageHeader(Screen.stats.title, "لحد امبارح. الأرقام بتتسجل كل يوم من خدمتك، حتى والجهاز مقفول.")
       Spacer()
-      periods
+      if model.numbers.media.contains(where: { $0.platform == .facebook }) {
+        Choices(options: [nil, .instagram, .facebook], choice: $platform) { $0?.title ?? "الكل" }
+      }
+      Choices(options: Stats.Period.allCases, choice: $period, title: \.title)
     }
-    Card(metric.title, .stats) {
-      HStack(spacing: 12) { ForEach(StatsMetric.allCases, id: \.self) { tile($0, stats) } }
-      chart(metric.series(stats))
+    HStack(spacing: 12) { ForEach(StatsMetric.allCases, id: \.self) { tile($0, stats) } }
+      .fixedSize(horizontal: false, vertical: true)
+    chart(metric.series(stats))
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .top, spacing: 16) {
+        bestCard(stats, journey).frame(minWidth: 520)
+        JourneyCard(journey: journey).frame(minWidth: 320)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      VStack(spacing: 16) {
+        bestCard(stats, journey)
+        JourneyCard(journey: journey)
+      }
     }
-    Card(stats.best.first?.gained == nil && !stats.best.isEmpty ? "أكتر ريلز عليها تفاعل" : "أحسن الريلز في الفترة دي", .play) { best(stats) }
     Card("سجل النشر", .upload) { PublishHistory(model: model) }
       .task { await model.loadNumbers() }
   }
 
-  private var periods: some View {
-    HStack(spacing: 0) {
-      ForEach(Stats.Period.allCases, id: \.self) { choice in
-        Button {
-          period = choice
-        } label: {
-          ChoiceLabel(selected: choice == period) { Text(choice.title).font(.plex(15, $0)) }
-            .padding(.horizontal, 16).frame(minHeight: 44)
-            .matchedGeometryEffect(id: choice, in: selection)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.bare(999))
-        .accessibilityAddTraits(choice == period ? .isSelected : [])
-      }
-    }
-    .background { Capsule().fill(.token(.card)).matchedGeometryEffect(id: period, in: selection, isSource: false) }
-    .selectionMotion(period)
-    .padding(4)
-    .background(.token(.fill), in: .capsule)
-  }
-
   private func tile(_ choice: StatsMetric, _ stats: Stats) -> some View {
     let series = choice.series(stats)
+    let isOn = choice == metric
     return Button {
-      metric = choice
+      (metric, hovered) = (choice, nil)
     } label: {
       VStack(alignment: .leading, spacing: 2) {
-        Text(choice.title).font(.plex(13)).foregroundStyle(.token(.muted))
-        Text(series.total?.shown ?? "—").font(.plex(28, .semibold))
-        Text(series.comparison).font(.plex(13)).foregroundStyle(.token(.muted))
+        Text(choice.title).font(.plex(13)).foregroundStyle(.token(isOn ? .fg : .muted))
+        HStack(spacing: 8) {
+          Text(series.total?.shown ?? "—").font(.plex(28, .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+          if let percent = series.percent { TrendChip(percent: percent) }
+        }
+        Text(series.beforeText).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(2).multilineTextAlignment(.leading)
       }
       .foregroundStyle(.token(.fg))
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(14)
-      .background(.token(choice == metric ? .fill : .card), in: .rect(cornerRadius: 14))
-      .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
-      .contentShape(.rect(cornerRadius: 14))
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .padding(16)
+      .background(.token(.card), in: .rect(cornerRadius: 18))
+      .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.token(isOn ? .chart : .border), lineWidth: isOn ? 2 : 1) }
+      .contentShape(.rect(cornerRadius: 18))
     }
-    .buttonStyle(.bare(14))
+    .buttonStyle(.bare(18))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(choice.title): \(series.total?.shown ?? "مش متاح")، \(series.comparison)")
-    .accessibilityAddTraits(choice == metric ? [.isButton, .isSelected] : .isButton)
+    .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
   }
 
-  @ViewBuilder private func chart(_ series: Stats.Series) -> some View {
-    if series.total == nil {
-      Text(Self.nothing(metric, model.numbersProblem))
-        .font(.plex(15)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 24)
-    } else {
-      let shown = series.points.first { $0.date == hovered }
-      HStack(spacing: 16) {
-        key("الفترة دي", dashed: false)
-        if series.totalBefore != nil { key("اللي قبلها", dashed: true) }
-        Spacer()
-        Text(shown.map(detail) ?? "حرّك الماوس على الرسم عشان تشوف كل يوم").font(.plex(13)).foregroundStyle(.token(.fg))
-      }
-      Chart {
-        ForEach(series.points) { beforeMark($0) }
-        // A day that was not measured breaks the line: it is not a day of zero.
-        ForEach(Array(series.stretches.enumerated()), id: \.offset) { index, stretch in
-          ForEach(stretch) { nowMark($0, line: index, isAlone: stretch.count == 1) }
-        }
-        if let hovered { RuleMark(x: .value("اليوم", hovered, unit: .day, calendar: NumberDay.calendar)).foregroundStyle(.token(.border)) }
-      }
-      .chartXSelection(value: Binding(get: { hovered }, set: { hovered = $0.flatMap { series.nearest(to: $0) } }))
-      .chartXAxis {
-        AxisMarks(values: series.ticks) { value in
-          AxisValueLabel {
-            if let date = value.as(Date.self) {
-              Text(ArabicDate.short(date)).font(.plex(13)).foregroundStyle(.token(.muted))
-            }
+  private func chart(_ series: Stats.Series) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 20) {
+        Text("\(metric.title) كل يوم").font(.plex(18, .semibold)).accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 0)
+        if series.total != nil {
+          key(series.days, dotted: false)
+          if series.points.contains(where: { $0.before != nil }) {
+            key(series.totalBefore.map { "الفترة اللي قبلها (\($0.shown))" } ?? "الفترة اللي قبلها", dotted: true)
           }
         }
       }
-      .chartXScale(range: .plotDimension(startPadding: 12, endPadding: 36))  // room for the last day's name
-      .chartYAxis {
-        AxisMarks(values: .automatic(desiredCount: 4)) { value in
-          AxisGridLine().foregroundStyle(.token(.border))
-          AxisValueLabel {
-            if let number = value.as(Int.self) { Text(number.shown).font(.plex(13)).foregroundStyle(.token(.muted)) }
-          }
-        }
+      if series.total == nil {
+        Text(Self.nothing(metric, model.numbersProblem))
+          .font(.plex(15)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
+          .padding(.vertical, 24)
+      } else {
+        TrendChart(series: series, name: metric.title, hovered: $hovered)
       }
-      .frame(height: 260)
-      .environment(\.layoutDirection, .leftToRight)  // time goes left to right, as in every chart people know
-      .accessibilityLabel("رسم \(metric.title)")
     }
-  }
-
-  @ChartContentBuilder private func beforeMark(_ point: Stats.Series.Point) -> some ChartContent {
-    if let before = point.before {
-      LineMark(x: .value("اليوم", point.date, unit: .day, calendar: NumberDay.calendar), y: .value("العدد", before), series: .value("خط", "before"))
-        .foregroundStyle(.token(.muted)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-    }
-  }
-
-  @ChartContentBuilder private func nowMark(_ point: Stats.Series.Point, line: Int, isAlone: Bool) -> some ChartContent {
-    let value = point.value ?? 0
-    LineMark(x: .value("اليوم", point.date, unit: .day, calendar: NumberDay.calendar), y: .value("العدد", value), series: .value("خط", "now\(line)"))
-      .foregroundStyle(.token(.infoInk)).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
-    if isAlone || point.date == hovered {
-      PointMark(x: .value("اليوم", point.date, unit: .day, calendar: NumberDay.calendar), y: .value("العدد", value))
-        .foregroundStyle(.token(.infoInk)).symbolSize(60)
-    }
+    .foregroundStyle(.token(.fg))
+    .padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
   }
 
   static func nothing(_ metric: StatsMetric, _ problem: AppModel.NumbersProblem?) -> String {
     switch (metric, problem) {
     case (.files, _): "أول ما ملف يوصل لحد، الرسم هيبدأ من يومها."
-    case (_, .oldService?): "خدمتك أقدم من الصفحة دي. شغّلها تاني من الإعدادات عشان تبدأ تقيس."
+    case (_, .oldService?): "خدمتك أقدم من الصفحة دي. شغّلها تاني من صفحة الحسابات عشان تبدأ تقيس."
     case (.views, .permission?): "إنستجرام مش سامح للتطبيق يشوف المشاهدات. ضيف صلاحية الأرقام (insights) لتطبيقك عند Meta، واربط من جديد."
     default: "لسه مفيش أرقام. أول ما الخدمة تقيس يومين كاملين ورا بعض، الرسم هيظهر هنا."
     }
   }
 
-  private func key(_ title: String, dashed: Bool) -> some View {
+  private func key(_ title: String, dotted: Bool) -> some View {
     HStack(spacing: 6) {
-      Line().stroke(style: StrokeStyle(lineWidth: 2, dash: dashed ? [4, 4] : []))
-        .foregroundStyle(.token(dashed ? .muted : .infoInk)).frame(width: 20, height: 2)
-      Text(title).font(.plex(13)).foregroundStyle(.token(.muted))
+      LineSample(dotted: dotted)
+      Text(title).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(1)
     }
     .accessibilityHidden(true)
   }
 
-  private func detail(_ point: Stats.Series.Point) -> String {
-    let now = "\(ArabicDate.short(point.date)): \(point.value?.shown ?? "ما اتقاسش")"
-    return point.before.map { "\(now)، وقبلها \($0.shown)" } ?? now
-  }
-
-  @ViewBuilder private func best(_ stats: Stats) -> some View {
-    if stats.best.isEmpty {
-      Text("لما ريل يجيب مشاهدات في الفترة دي، هيظهر هنا.").font(.plex(15)).foregroundStyle(.token(.muted)).padding(.vertical, 8)
-    }
-    ForEach(stats.best.prefix(5)) { item in
-      if item.id != stats.best.first?.id { Rectangle().fill(.token(.border)).frame(height: 1) }
-      HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 0) {
-          Text(item.title).font(.plex(15)).lineLimit(1)
-          Text(item.detail).font(.plex(13)).foregroundStyle(.token(.muted))
-        }
-        .accessibilityElement(children: .combine)
-        Spacer(minLength: 0)
-        if let url = URL(string: item.media.permalink), url.scheme == "https" {
-          Button("شوفه") { NSWorkspace.shared.open(url) }.buttonStyle(QuietButton()).accessibilityLabel("شوف \(item.title)")
+  private func bestCard(_ stats: Stats, _ journey: Journey) -> some View {
+    Card(stats.best.first?.gained == nil && !stats.best.isEmpty ? "أكتر ريلز عليها تفاعل" : "أكتر ريلز اتشافت", .play) {
+      if stats.best.isEmpty {
+        Text("لما ريل يجيب مشاهدات في الفترة دي، هيظهر هنا.").font(.plex(15)).foregroundStyle(.token(.muted)).padding(.vertical, 8)
+      } else {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
+          GridRow {
+            Text("الريل")
+            Text("المشاهدات")
+            Text("الكومنتات")
+            Text("وصلهم الملف")
+          }
+          .font(.plex(13)).foregroundStyle(.token(.muted)).padding(.bottom, 6)
+          ForEach(stats.best.prefix(5)) { item in
+            Rectangle().fill(.token(.border)).frame(height: 1)
+            GridRow {
+              title(item)
+              Text(item.gained?.shown ?? "مش متاح")
+              Text((item.gained == nil ? item.comments : item.gainedComments)?.shown ?? "مش متاح")
+              files(item, journey)
+            }
+            .font(.plex(15)).frame(minHeight: 46)
+          }
         }
       }
-      .frame(minHeight: 56)
     }
+  }
+
+  @ViewBuilder private func title(_ item: Stats.Best) -> some View {
+    let text = Text(item.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+    if let url = URL(string: item.media.permalink), url.scheme == "https" {
+      Button { NSWorkspace.shared.open(url) } label: { text.contentShape(.rect) }
+        .buttonStyle(.bare(8)).help("افتحه على \(item.media.platform.title)")
+        .accessibilityLabel("\(item.title)، افتحه على \(item.media.platform.title)")
+    } else {
+      text
+    }
+  }
+
+  @ViewBuilder private func files(_ item: Stats.Best, _ journey: Journey) -> some View {
+    if let rule = model.replies.rules.first(where: { $0.mediaIDs.contains(item.media.id) }) {
+      Text((journey.files[rule.id] ?? 0).shown)
+    } else {
+      Text("من غير كلمة").foregroundStyle(.token(.muted))
+    }
+  }
+}
+
+/// Buttons of which one is chosen, in one capsule.
+struct Choices<Value: Hashable>: View {
+  let options: [Value]
+  @Binding var choice: Value
+  let title: (Value) -> String
+  @Namespace private var selection
+
+  var body: some View {
+    HStack(spacing: 0) {
+      ForEach(options, id: \.self) { option in
+        Button {
+          choice = option
+        } label: {
+          ChoiceLabel(selected: option == choice) { Text(title(option)).font(.plex(15, $0)) }
+            .padding(.horizontal, 16).frame(minHeight: 44)
+            .matchedGeometryEffect(id: option, in: selection)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.bare(999))
+        .accessibilityAddTraits(option == choice ? .isSelected : [])
+      }
+    }
+    .background { Capsule().fill(.token(.card)).matchedGeometryEffect(id: choice, in: selection, isSource: false) }
+    .selectionMotion(choice)
+    .padding(4)
+    .background(.token(.fill), in: .capsule)
+    .fixedSize()
+  }
+}
+
+/// "↗ 18%". Up is good news; down is only said, not painted red.
+private struct TrendChip: View {
+  let percent: Int
+
+  var body: some View {
+    HStack(spacing: 4) {
+      Arrow(rises: percent >= 0).stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 9, height: 9)
+      Text("\(abs(percent))%").font(.plex(13, .semibold))
+    }
+    .environment(\.layoutDirection, .leftToRight)  // the way the chart goes
+    .foregroundStyle(.token(percent > 0 ? .goodInk : .muted))
+    .padding(.horizontal, 9).padding(.vertical, 2)
+    .background(.token(percent > 0 ? .good : .fill), in: .capsule)
+    .fixedSize()
+  }
+
+  private struct Arrow: Shape {
+    let rises: Bool
+    func path(in rect: CGRect) -> Path {
+      let (from, to) = (rises ? rect.maxY : rect.minY, rises ? rect.minY : rect.maxY)
+      return Path { path in
+        path.move(to: CGPoint(x: rect.minX, y: from))
+        path.addLine(to: CGPoint(x: rect.maxX, y: to))
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.25, y: to))
+        path.addLine(to: CGPoint(x: rect.maxX, y: to))
+        path.addLine(to: CGPoint(x: rect.maxX, y: to + (rises ? 1 : -1) * rect.height * 0.75))
+      }
+    }
+  }
+}
+
+private struct LineSample: View {
+  let dotted: Bool
+  var body: some View {
+    Line().stroke(style: dotted ? TrendChart.dots : TrendChart.solid)
+      .foregroundStyle(.token(.chart)).opacity(dotted ? TrendChart.faint : 1).frame(width: 20, height: 3)
+  }
+}
+
+/// This period as a line over a shade, and the one before it in dots. The day under the pointer says both numbers.
+private struct TrendChart: View {
+  static let solid = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+  static let dots = StrokeStyle(lineWidth: 2, lineCap: .round, dash: [0.1, 5])
+  static let faint = 0.7
+  let series: Stats.Series
+  let name: String
+  @Binding var hovered: Date?
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.appTheme) private var theme
+
+  /// A gradient takes plain colours only.
+  private var shade: Color { Color(nsColor: .token(.chart, dark: scheme == .dark, theme: theme)) }
+
+  var body: some View {
+    Chart {
+      // A day that was not measured breaks the line: it is not a day of zero.
+      ForEach(Array(series.stretches(\.before).enumerated()), id: \.offset) { index, stretch in
+        ForEach(stretch) { before($0, line: index) }
+      }
+      ForEach(Array(series.stretches(\.value).enumerated()), id: \.offset) { index, stretch in
+        ForEach(stretch) { now($0, line: index, isAlone: stretch.count == 1) }
+      }
+      if let hovered { RuleMark(x: day(hovered)).foregroundStyle(.token(.border)).lineStyle(StrokeStyle(lineWidth: 1.5)) }
+      if let point, let value = point.value {
+        PointMark(x: day(point.date), y: .value(name, value)).foregroundStyle(.token(.card)).symbolSize(190)
+        PointMark(x: day(point.date), y: .value(name, value)).foregroundStyle(.token(.chart)).symbolSize(90)
+      }
+    }
+    .chartXSelection(value: Binding(get: { hovered }, set: { hovered = $0.flatMap { series.nearest(to: $0) } }))
+    .chartXAxis {
+      AxisMarks(values: series.ticks) { value in
+        AxisValueLabel {
+          if let date = value.as(Date.self) { Text(ArabicDate.short(date)).font(.plex(13)).foregroundStyle(.token(.muted)) }
+        }
+      }
+    }
+    .chartXScale(range: .plotDimension(startPadding: 12, endPadding: 36))  // room for the last day's name
+    .chartYAxis {
+      AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+        AxisGridLine().foregroundStyle(.token(.border))
+        AxisValueLabel {
+          if let number = value.as(Int.self) { Text(number.short).font(.plex(13)).foregroundStyle(.token(.muted)) }
+        }
+      }
+    }
+    .chartOverlay { proxy in
+      GeometryReader { place in
+        if let point, let plot = proxy.plotFrame, let x = proxy.position(forX: point.date.addingTimeInterval(43200)) {
+          let frame = place[plot]
+          let isLeft = x < frame.width / 2
+          DayCard(point: point)
+            .fixedSize()
+            .alignmentGuide(.leading) { isLeft ? -(frame.minX + x + 14) : $0.width - (frame.minX + x - 14) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .allowsHitTesting(false)
+        }
+      }
+    }
+    .frame(height: 280)
+    .environment(\.layoutDirection, .leftToRight)  // time goes left to right, as in every chart people know
+    .accessibilityLabel("رسم \(name)")
+  }
+
+  private var point: Stats.Series.Point? { series.points.first { $0.date == hovered } }
+  private func day(_ date: Date) -> PlottableValue<Date> { .value("اليوم", date, unit: .day, calendar: NumberDay.calendar) }
+
+  @ChartContentBuilder private func before(_ point: Stats.Series.Point, line: Int) -> some ChartContent {
+    LineMark(x: day(point.date), y: .value(name, point.before ?? 0), series: .value("خط", "before\(line)"))
+      .foregroundStyle(.token(.chart).opacity(Self.faint)).lineStyle(Self.dots).interpolationMethod(.monotone)
+  }
+
+  @ChartContentBuilder private func now(_ point: Stats.Series.Point, line: Int, isAlone: Bool) -> some ChartContent {
+    let value = point.value ?? 0
+    AreaMark(x: day(point.date), y: .value(name, value), series: .value("خط", "shade\(line)"))
+      .foregroundStyle(.linearGradient(colors: [shade.opacity(0.22), shade.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+      .interpolationMethod(.monotone)
+      .accessibilityHidden(true)
+    LineMark(x: day(point.date), y: .value(name, value), series: .value("خط", "now\(line)"))
+      .foregroundStyle(.token(.chart)).lineStyle(Self.solid).interpolationMethod(.monotone)
+    if isAlone { PointMark(x: day(point.date), y: .value(name, value)).foregroundStyle(.token(.chart)).symbolSize(60) }
+  }
+}
+
+/// The day under the pointer.
+private struct DayCard: View {
+  let point: Stats.Series.Point
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(ArabicDate.weekday(point.date, calendar: NumberDay.calendar) + " " + ArabicDate.short(point.date))
+        .font(.plex(13)).foregroundStyle(.token(.muted))
+      row("الفترة دي", point.value?.shown ?? "ما اتقاسش", dotted: false)
+      if let before = point.before { row("اللي قبلها", before.shown, dotted: true) }
+    }
+    .padding(12)
+    .background(.token(.card), in: .rect(cornerRadius: 12))
+    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.token(.border)) }
+    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+    .environment(\.layoutDirection, .rightToLeft)
+  }
+
+  private func row(_ title: String, _ value: String, dotted: Bool) -> some View {
+    HStack(spacing: 8) {
+      LineSample(dotted: dotted)
+      Text(title).font(.plex(13)).foregroundStyle(.token(.muted))
+      Spacer(minLength: 24)
+      Text(value).font(.plex(13, .semibold)).foregroundStyle(.token(.fg))
+    }
+  }
+}
+
+/// How many of those who wrote the word have the file.
+private struct JourneyCard: View {
+  let journey: Journey
+
+  var body: some View {
+    Card("من الكومنت للملف", .reply) {
+      if journey.wrote == 0 {
+        Text("أول ما حد يكتب كلمة من كلماتك، هتشوف هنا كام واحد وصله الملف.")
+          .font(.plex(15)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+      } else {
+        bar("كتبوا الكلمة", journey.wrote)
+        bar("وصلتهم الرسالة", journey.messaged)
+        bar("وصلهم الملف", journey.got)
+        Note(journey.messaged > journey.got ? "\((journey.messaged - journey.got).shown) وصلتهم الرسالة ولسه ما كملوش." : "كل اللي وصلتهم الرسالة خدوا الملف.")
+      }
+    }
+  }
+
+  private func bar(_ title: String, _ count: Int) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Text(title).font(.plex(15))
+        Spacer()
+        Text(count.shown).font(.plex(15, .semibold))
+      }
+      GeometryReader { place in
+        ZStack(alignment: .leading) {
+          Capsule().fill(.token(.fill))
+          Capsule().fill(.token(.chart)).frame(width: count == 0 ? 0 : max(12, place.size.width * Double(count) / Double(journey.wrote)))
+        }
+      }
+      .frame(height: 12)
+    }
+    .padding(.vertical, 4)
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -238,19 +447,13 @@ extension Stats.Best {
   var title: String {
     media.caption.split(whereSeparator: \.isNewline).first.map(String.init) ?? "ريل من غير كابشن"
   }
-  var detail: String {
-    [
-      media.platform.title, gained.map { "+\($0.shown) مشاهدة" }, views.map { "الإجمالي \($0.shown)" }, likes.map { "\($0.shown) لايك" },
-      comments.map { "\($0.shown) كومنت" },
-    ].compactMap(\.self).joined(separator: "، ")
-  }
 }
 
 extension Stats.Series {
   /// Days in a row that were measured.
-  var stretches: [[Point]] {
+  func stretches(_ number: KeyPath<Point, Int?>) -> [[Point]] {
     points.reduce(into: [[]]) { all, point in
-      if point.value == nil { all.append([]) } else { all[all.count - 1].append(point) }
+      if point[keyPath: number] == nil { all.append([]) } else { all[all.count - 1].append(point) }
     }.filter { !$0.isEmpty }
   }
 

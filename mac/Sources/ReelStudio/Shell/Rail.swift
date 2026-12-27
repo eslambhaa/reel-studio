@@ -3,11 +3,12 @@ import SwiftUI
 
 extension Screen {
   var title: String {
-    if self == .setup { return "التجهيز" }
+    if self == .setup { return "اربط حساباتك" }
     return switch tab {
     case .settings: "الإعدادات"
     case .replies: "الردود"
     case .stats: "التحليلات"
+    case .accounts: "الحسابات"
     case .reels: "الريلز"
     default: "الرئيسية"
     }
@@ -18,6 +19,7 @@ extension Screen {
     case .settings: .settings
     case .replies: .reply
     case .stats: .stats
+    case .accounts: .link
     case .reels: .play
     default: .home
     }
@@ -34,6 +36,7 @@ struct Rail: View {
       item(.reels)
       item(.replies)
       item(.stats)
+      item(.accounts)
       Spacer()
       item(.settings)
     }

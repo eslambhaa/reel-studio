@@ -44,7 +44,10 @@ struct SetupView: View {
       }
     }
     if current == nil {
-      Button("ضيف أول ريل") { Task { await model.show(.newReel) } }.buttonStyle(PrimaryButton())
+      HStack(spacing: 12) {
+        Button("ضيف أول ريل") { Task { await model.show(.newReel) } }.buttonStyle(PrimaryButton())
+        Button("اربط فيسبوك ويوتيوب") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton())
+      }
     }
     HelpCard(model: model)
       .task {
@@ -169,15 +172,15 @@ struct SetupCard: View {
   var body: some View {
     if let step = model.setup.current, model.hasReadSetup {
       HStack(spacing: 12) {
-        IconView(.settings)
+        IconView(.link)
         VStack(alignment: .leading, spacing: 0) {
-          Text("كمّل التجهيز: \(step.title)").font(.plex(15, .semibold))
-          Text("خطوة \(model.setup.number) من \(SetupStep.allCases.count). \(step == .test ? "فاضل نتأكد إن الملف بيوصل فعلًا." : "من غيرها مفيش ريل هينزل على إنستجرام ولا رد هيوصل.")")
+          Text(model.setup.done.isEmpty ? "اربط إنستجرام عشان تبدأ" : "كمّل ربط إنستجرام: \(step.title)").font(.plex(15, .semibold))
+          Text("خطوة \(model.setup.number) من \(SetupStep.allCases.count). \(step == .test ? "فاضل نتأكد إن الملف بيوصل فعلًا." : "التطبيق ماشي معاك واحدة واحدة، وبتتعمل مرة واحدة.")")
             .font(.plex(13)).foregroundStyle(.token(.muted))
         }
         .accessibilityElement(children: .combine)
         Spacer(minLength: 0)
-        Button("كمّل") { Task { await model.show(.setup) } }.buttonStyle(PrimaryButton())
+        Button(model.setup.done.isEmpty ? "ابدأ" : "كمّل") { Task { await model.show(.setup) } }.buttonStyle(PrimaryButton())
       }
       .foregroundStyle(.token(.fg))
       .padding(.horizontal, 20).padding(.vertical, 14).card()

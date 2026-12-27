@@ -6,38 +6,14 @@ import SwiftUI
 struct YouTubeForm: View {
   let model: AppModel
   let store: ReelStore
-  @State var isOpen = false
+  var onDone: () -> Void = {}
   @State private var clientID = ""
   @State private var secret = ""
   @State private var failure: String?
   @State private var isWaiting = false
-  @State private var isDropping = false
   @State private var signIn: Task<Void, Never>?
 
-  var body: some View {
-    let channel = model.publisher.channel
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 0) {
-          Text("يوتيوب").font(.plex(15))
-          Note(channel.map { "مربوط بقناة \($0)." } ?? "مش مربوط. اختياري.")
-        }
-        .accessibilityElement(children: .combine)
-        Spacer()
-        if channel != nil { Button("افصله") { isDropping = true }.buttonStyle(QuietButton()) }
-        if !isOpen { Button(channel == nil ? "اربطه" : "اربطه تاني") { isOpen = true }.buttonStyle(QuietButton()) }
-      }
-      .frame(minHeight: 56)
-      if isOpen { form }
-    }
-    .confirmationDialog("تفصل يوتيوب؟", isPresented: $isDropping) {
-      Button("افصل", role: .destructive) {
-        do { try model.publisher.disconnectYouTube() } catch { failure = Failure.youTube(error) }
-      }
-    } message: {
-      Text("اللي اترفع خلاص هينزل في ميعاده من يوتيوب نفسه، ومش هينفع تلغيه من هنا بعد الفصل. اللي لسه ما اترفعش مش هينزل.")
-    }
-  }
+  var body: some View { VStack(alignment: .leading, spacing: 12) { form } }
 
   @ViewBuilder private var form: some View {
     let isAgain = model.publisher.channel != nil
@@ -67,9 +43,9 @@ struct YouTubeForm: View {
         Text("كمّل الدخول في المتصفح، وارجع هنا.").font(.plex(15))
         Button("إلغاء") { signIn?.cancel() }.buttonStyle(QuietButton())
       } else {
-        Button("ادخل بحساب جوجل") { start() }.buttonStyle(QuietButton())
+        Button("ادخل بحساب جوجل") { start() }.buttonStyle(PrimaryButton())
           .disabled(clientID.allSatisfy(\.isWhitespace) != secret.allSatisfy(\.isWhitespace) || (!isAgain && clientID.allSatisfy(\.isWhitespace)))
-        Button("إلغاء") { isOpen = false }.buttonStyle(QuietButton())
+        Button("إلغاء", action: onDone).buttonStyle(QuietButton())
       }
     }
   }
@@ -88,7 +64,8 @@ struct YouTubeForm: View {
         try await model.publisher.connectYouTube(clientID: clientID, clientSecret: secret, in: store) { url in
           Task { @MainActor in NSWorkspace.shared.open(url) }
         }
-        (clientID, secret, isOpen) = ("", "", false)
+        (clientID, secret) = ("", "")
+        onDone()
         model.handOver()
       } catch { if !Task.isCancelled { failure = Failure.youTube(error) } }
       isWaiting = false
