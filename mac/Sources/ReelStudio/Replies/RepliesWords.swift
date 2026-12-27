@@ -122,6 +122,16 @@ extension ReplyTexts.Problem {
 
 extension Failure {
   /// Setting up the service and connecting Instagram.
+  static func facebook(_ error: any Error) -> String {
+    switch error {
+    case ServiceError.refused("expired"): "فيسبوك رفض المفتاح. اعمل واحد جديد وانسخه كامل."
+    case ServiceError.refused("unreachable"): "فيسبوك مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
+    case ServiceError.refused("incomplete"): "رقم الصفحة أرقام بس. راجعه وجرّب تاني."
+    case ServiceError.refused("refused"): "فيسبوك رفض البيانات دي. اتأكد من رقم الصفحة، وإنك اخترت الصفحة وسمحت بالصلاحيات التلاتة."
+    default: setup(error)
+    }
+  }
+
   static func setup(_ error: any Error) -> String {
     switch error {
     case InstallError.badKey: "المفتاح ده مش مظبوط. انسخه تاني من Cloudflare كامل."

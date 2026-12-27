@@ -53,12 +53,14 @@ import Testing
     for state in states {
       let lines = AccountLine.all(state, page: Publisher.Page.none, channel: nil)
       #expect(lines.map(\.platform) == [.instagram, .facebook, .youtube, .tiktok] && lines.allSatisfy { !$0.detail.isEmpty })
-      #expect((lines[0].state == .on) == state.isConnected, "\(state)")
+      if state.isConnected { #expect(lines[0].state == .on) }
+      if [.notInstalled, .notConnected, .stopped(.expired), .stopped(.notOurs)].contains(state) { #expect(lines[0].state != .on, "\(state)") }
       #expect(lines[2].state == .off && lines[3].state == .byHand)
     }
     let new = AccountLine.all(.notInstalled, page: nil, channel: nil)
     #expect(new.map(\.state) == [.off, .off, .off, .byHand], "before the service there is no page to ask about, and its button is there")
     #expect(AccountLine.all(.working(status), page: .expired, channel: "قناتي").map(\.state) == [.on, .broken, .on, .byHand])
+    #expect(AccountLine.all(.working(status), page: .on, channel: "قناتي", isChannelExpired: true)[2].state == .broken)
   }
 
   /// A button that says "connect" opens the way to connect.
@@ -71,6 +73,15 @@ import Testing
     await model.noteSetup()
     await model.open(.connect)
     #expect(model.screen == .setup && model.wantedForm == nil)
+    // The service was there and is lost, before Instagram was ever connected. The guide has passed that step.
+    var over = SetupProgress()
+    over.see(.service)
+    try await model.library?.store.set(over, for: .setup)
+    let later = AppModel(replies: Replies(secrets: secrets, http: FakeHTTP { _, _ in .offline }.http, script: { nil }, pause: {})) { try Library(directory: directory) }
+    await later.load()
+    await later.noteSetup()
+    await later.open(.install)
+    #expect(later.screen == .accounts && later.wantedForm == .install)
     await model.open(.facebook)
     #expect(model.screen == .accounts && model.wantedForm == .facebook)
   }

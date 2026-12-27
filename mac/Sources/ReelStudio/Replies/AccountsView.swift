@@ -19,7 +19,7 @@ struct AccountLine: Equatable {
     }
   }
 
-  static func all(_ replies: Replies.State, page: Publisher.Page?, channel: String?) -> [AccountLine] {
+  static func all(_ replies: Replies.State, page: Publisher.Page?, channel: String?, isChannelExpired: Bool = false) -> [AccountLine] {
     let purpose = "الريلز بتنزل في ميعادها، والكومنتات بيترد عليها بالملف."
     let instagram: (String, State) =
       switch replies {
@@ -30,14 +30,16 @@ struct AccountLine: Equatable {
       case .stopped(.expired): ("الربط انتهى. اربطه تاني.", .broken)
       case .stopped(.permission): ("ناقصه صلاحية عند Meta. اربطه تاني بعد ما تفعّلها.", .broken)
       case .stopped(.wrongSecret): ("المفتاح السري مش مظبوط. اربطه تاني.", .broken)
-      case .stopped(.notOurs), .stopped(.keys): ("خدمتك محتاجة تتشغل تاني الأول.", .broken)
+      case .stopped(.notOurs), .stopped(.keys): ("شغّل خدمتك تاني الأول.", .broken)
+      case .stopped(.silent), .stopped(.broken), .stopped(.notUpdated): ("مربوط، والمشكلة في خدمتك. شوف «فحص الحالة» تحت.", .on)
       case .stopped: ("مربوط، وفيه مشكلة. شوف «فحص الحالة» تحت.", .broken)
       case .unknown: ("مش قادرين نتأكد من غير نت.", .waiting)
       }
     let needsService = [.notInstalled, .stopped(.notOurs), .stopped(.keys)].contains(replies)
     let facebook: (String, State) =
       switch page {
-      case _ where needsService: ("الريلز بتنزل على صفحتك مع إنستجرام. اختياري.", .off)
+      case _ where replies == .notInstalled: ("الريلز بتنزل على صفحتك مع إنستجرام. اختياري.", .off)
+      case _ where needsService: ("شغّل خدمتك تاني الأول.", .off)
       case nil: replies == .loading ? ("بنشوف حالته.", .waiting) : ("مش قادرين نتأكد دلوقتي.", .waiting)
       case Publisher.Page.none?: ("الريلز بتنزل على صفحتك مع إنستجرام. اختياري.", .off)
       case .on?: ("الريلز بتنزل على صفحتك.", .on)
@@ -47,8 +49,8 @@ struct AccountLine: Equatable {
       AccountLine(platform: .instagram, detail: instagram.0, state: instagram.1),
       AccountLine(platform: .facebook, detail: facebook.0, state: facebook.1),
       AccountLine(
-        platform: .youtube, detail: channel.map { "الريلز بتنزل Shorts على قناة \($0)." } ?? "الريلز بتنزل Shorts على قناتك. اختياري.",
-        state: channel == nil ? .off : .on),
+        platform: .youtube, detail: isChannelExpired ? "الربط انتهى، فالريلز مش هتنزل. اربطه تاني." : channel.map { "الريلز بتنزل Shorts على قناة \($0)." } ?? "الريلز بتنزل Shorts على قناتك. اختياري.",
+        state: isChannelExpired ? .broken : channel == nil ? .off : .on),
       AccountLine(platform: .tiktok, detail: "مش محتاج ربط. التطبيق بيجهّز الفيديو والكابشن، وانت تنزّله.", state: .byHand),
     ]
   }
@@ -71,8 +73,11 @@ struct AccountsView: View {
   let store: ReelStore
   @State private var isWorking = false
   @State private var open: Form?
+  /// Whose button opened the service's form, so it shows there. nil: its own.
+  @State private var serviceFor: Platform?
   @State private var pageKey = ""
   @State private var pageID = ""
+  @State private var pageFailure: String?
   @State private var dropping: Platform?
   @State private var failure: String?
 
@@ -85,7 +90,8 @@ struct AccountsView: View {
     SetupCard(model: model)
     if let failure { WarningRow(text: failure, isBad: true) }
     Card("منصاتك", .link) {
-      ForEach(AccountLine.all(replies.state, page: model.publisher.facebook, channel: model.publisher.channel), id: \.platform) { line in
+      ForEach(AccountLine.all(replies.state, page: model.publisher.facebook, channel: model.publisher.channel,
+        isChannelExpired: model.publisher.youTubeProblems.values.contains { [.youTubeExpired, .youTubeUnseen].contains($0) }), id: \.platform) { line in
         if line.platform != .instagram { Rectangle().fill(.token(.border)).frame(height: 1) }
         row(line.platform.icon, line.platform.title, line.detail, line.badge) { actions(line) }
         form(line.platform)
@@ -94,15 +100,16 @@ struct AccountsView: View {
     .disabled(isWorking)
     Card("خدمتك المجانية", .cloud) {
       row(nil, "بتنشر وبترد وجهازك مقفول", "على حسابك انت في Cloudflare، ومن غير فلوس.", serviceBadge) {
-        if open != .service { Button(needsService ? "شغّلها" : "شغّلها تاني") { needsService ? connect(.instagram) : toggle(.service) }.buttonStyle(QuietButton()) }
+        if open != .service { Button(needsService ? "شغّلها" : "شغّلها تاني") { Task { needsService ? await model.open(.install) : toggle(.service) } }.buttonStyle(QuietButton()) }
       }
-      if open == .service { ServiceForm(model: model, store: store, onCancel: { open = nil }) { open = nil } }
+      if open == .service && serviceFor == nil { ServiceForm(model: model, store: store, onCancel: { open = nil }) { open = nil } }
     }
     // Before that there is nothing to check, and it would only say "unknown".
     if ![.notInstalled, .loading].contains(replies.state) { HealthCard(model: model) }
     Color.clear.frame(height: 0)
       .onChange(of: model.wantedForm, initial: true) {
         guard let wanted = model.wantedForm else { return }
+        serviceFor = nil
         open = wanted == .install ? .service : wanted == .connect ? .instagram : .facebook
         model.wantedForm = nil
       }
@@ -135,7 +142,7 @@ struct AccountsView: View {
       let button = Button("اربط") { connect(line.platform) }.accessibilityLabel("اربط \(line.platform.title)")
       if line.platform == .instagram { button.buttonStyle(PrimaryButton()) } else { button.buttonStyle(QuietButton()) }
     case .on, .broken:
-      Button("افصل") { dropping = line.platform }.buttonStyle(QuietButton()).accessibilityLabel("افصل \(line.platform.title)")
+      if !(needsService && line.platform != .youtube) { Button("افصل") { dropping = line.platform }.buttonStyle(QuietButton()).accessibilityLabel("افصل \(line.platform.title)") }
       Button("اربطه تاني") { connect(line.platform) }.buttonStyle(QuietButton()).accessibilityLabel("اربط \(line.platform.title) تاني")
     case .waiting, .byHand: EmptyView()
     }
@@ -144,21 +151,28 @@ struct AccountsView: View {
   /// The first time goes through the guide, which starts with what Instagram and Facebook need first.
   private func connect(_ platform: Platform) {
     if platform == .youtube { return toggle(.youtube) }
-    if !model.setup.done.contains(.instagram) && (needsService || platform == .instagram) {
-      Task { await model.show(.setup) }
+    if needsService || (platform == .instagram && !model.setup.done.contains(.instagram)) {
+      if [.account, .service].contains(model.setup.current) || !needsService {
+        Task { await model.show(.setup) }
+        return
+      }
+      let isOpen = open == .service && serviceFor == platform
+      (open, serviceFor) = isOpen ? (nil, nil) : (.service, platform)
     } else {
-      toggle(needsService ? .service : platform == .instagram ? .instagram : .facebook)
+      toggle(platform == .instagram ? .instagram : .facebook)
     }
   }
 
-  private func toggle(_ form: Form) { open = open == form ? nil : form }
+  private func toggle(_ form: Form) { (open, serviceFor) = (open == form ? nil : form, nil) }
 
   @ViewBuilder private func form(_ platform: Platform) -> some View {
     switch platform {
+    case _ where open == .service && serviceFor == platform:
+      ServiceForm(model: model, store: store, onCancel: { open = nil }) { open = nil }
     case .instagram where open == .instagram && replies.forMeta != nil:
       InstagramForm(model: model, store: store, onCancel: { open = nil }) { open = nil }
     case .facebook where open == .facebook: facebook
-    case .youtube where open == .youtube: YouTubeForm(model: model, store: store) { open = nil }
+    case .youtube where open == .youtube: YouTubeForm(model: model, store: store) { if open == .youtube { open = nil } }
     default: EmptyView()
     }
   }
@@ -170,17 +184,23 @@ struct AccountsView: View {
       "دوس على علامة المعلومات جنب المفتاح، وبعدها Open in Access Token Tool، وبعدها Extend، عشان المفتاح مايخلصش بعد ساعة.",
       "انسخ المفتاح الجديد هنا، ومعاه رقم الصفحة (Page ID) من «حول» في صفحتك.",
     ])
+    if let pageFailure { WarningRow(text: pageFailure, isBad: true) }
     SecretField(title: "مفتاح فيسبوك", text: $pageKey)
     LabeledField(title: "رقم الصفحة", text: $pageID, isLatin: true)
     HStack(spacing: 12) {
       Button("اربط الصفحة") {
-        attempt {
-          try await model.publisher.connectFacebook(token: pageKey, page: pageID, in: store)
-          (pageKey, pageID, open) = ("", "", nil)
+        Task {
+          (pageFailure, isWorking) = (nil, true)
+          do {
+            try await model.publisher.connectFacebook(token: pageKey, page: pageID, in: store)
+            (pageKey, pageID, open) = ("", "", nil)
+          } catch { pageFailure = Failure.facebook(error) }
+          isWorking = false
         }
       }
       .buttonStyle(PrimaryButton()).disabled(pageKey.isEmpty || pageID.isEmpty)
       Button("افتح صفحة Meta") { NSWorkspace.shared.open(SetupLinks.explorer) }.buttonStyle(QuietButton())
+      if isWorking { ProgressView().controlSize(.small).accessibilityLabel("بنربط الصفحة") }
       Button("إلغاء") { (pageKey, pageID, open) = ("", "", nil) }.buttonStyle(QuietButton())
     }
   }

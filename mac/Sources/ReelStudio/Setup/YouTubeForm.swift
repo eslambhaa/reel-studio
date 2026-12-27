@@ -7,15 +7,10 @@ struct YouTubeForm: View {
   let model: AppModel
   let store: ReelStore
   var onDone: () -> Void = {}
-  @State private var clientID = ""
-  @State private var secret = ""
-  @State private var failure: String?
-  @State private var isWaiting = false
-  @State private var signIn: Task<Void, Never>?
-
   var body: some View { VStack(alignment: .leading, spacing: 12) { form } }
 
   @ViewBuilder private var form: some View {
+    @Bindable var signIn = model.youTubeSignIn
     let isAgain = model.publisher.channel != nil
     if isAgain {
       Note("لو نفس مشروع جوجل، سيب الخانتين فاضيين وادخل بحساب القناة على طول.")
@@ -34,17 +29,17 @@ struct YouTubeForm: View {
       }
       .buttonStyle(QuietButton())
     }
-    LabeledField(title: "Client ID", text: $clientID, isLatin: true)
-    SecretField(title: "Client secret", text: $secret)
-    if let failure { WarningRow(text: failure, isBad: true) }
+    LabeledField(title: "Client ID", text: $signIn.clientID, isLatin: true)
+    SecretField(title: "Client secret", text: $signIn.secret)
+    if let failure = signIn.failure { WarningRow(text: failure, isBad: true) }
     HStack(spacing: 12) {
-      if isWaiting {
+      if signIn.isWaiting {
         ProgressView().controlSize(.small)
         Text("كمّل الدخول في المتصفح، وارجع هنا.").font(.plex(15))
-        Button("إلغاء") { signIn?.cancel() }.buttonStyle(QuietButton())
+        Button("إلغاء") { signIn.cancel() }.buttonStyle(QuietButton())
       } else {
-        Button("ادخل بحساب جوجل") { start() }.buttonStyle(PrimaryButton())
-          .disabled(clientID.allSatisfy(\.isWhitespace) != secret.allSatisfy(\.isWhitespace) || (!isAgain && clientID.allSatisfy(\.isWhitespace)))
+        Button("ادخل بحساب جوجل") { signIn.start(model, store, onDone: onDone) }.buttonStyle(PrimaryButton())
+          .disabled(!signIn.isReady(isAgain: isAgain))
         Button("إلغاء", action: onDone).buttonStyle(QuietButton())
       }
     }
@@ -56,10 +51,28 @@ struct YouTubeForm: View {
     (title: "3. شاشة الموافقة", url: "https://console.cloud.google.com/auth/overview"),
     (title: "4. المفتاحين", url: "https://console.cloud.google.com/auth/clients"),
   ]
+}
 
-  private func start() {
+/// What was typed, and the wait for the browser. Not in the form: closing it must not lose either.
+@MainActor @Observable
+final class YouTubeSignIn {
+  var clientID = ""
+  var secret = ""
+  private(set) var failure: String?
+  private(set) var isWaiting = false
+  @ObservationIgnored private var task: Task<Void, Never>?
+
+  func isReady(isAgain: Bool) -> Bool {
+    let (hasID, hasSecret) = (!clientID.allSatisfy(\.isWhitespace), !secret.allSatisfy(\.isWhitespace))
+    return hasID == hasSecret && (isAgain || hasID)
+  }
+
+  func cancel() { task?.cancel() }
+
+  func start(_ model: AppModel, _ store: ReelStore, onDone: @escaping () -> Void) {
+    guard !isWaiting else { return }
     (failure, isWaiting) = (nil, true)
-    signIn = Task {
+    task = Task {
       do {
         try await model.publisher.connectYouTube(clientID: clientID, clientSecret: secret, in: store) { url in
           Task { @MainActor in NSWorkspace.shared.open(url) }

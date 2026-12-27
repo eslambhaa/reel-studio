@@ -192,12 +192,11 @@ async function deliver(env, account, rules, event) {
   const reel = id && rules.reels.find((r) => r.id === id);
   if (!reel || !/^\d{1,40}$/.test(userId)) return null;
   let follows = !reel.followersOnly, username = "";
-  if (reel.followersOnly) {
-    try {
-      const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
-      [follows, username] = [person.is_user_follow_business === true, person.username || ""];
-    } catch { /* counted as not following: asked again, and the link stays safe */ }
-  }
+  try {
+    // The name also when the file is for everyone: the numbers count people, and someone can ask to be forgotten.
+    const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
+    [follows, username] = [follows || person.is_user_follow_business === true, person.username || ""];
+  } catch { /* counted as not following: asked again, and the link stays safe */ }
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
     await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel));

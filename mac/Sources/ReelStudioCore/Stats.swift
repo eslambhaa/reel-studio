@@ -74,7 +74,7 @@ public struct Stats: Sendable {
 
     /// How much more than before, as a part of it.
     public var change: Double? {
-      guard let total, let totalBefore, totalBefore > 0 else { return nil }
+      guard let total, let totalBefore, totalBefore > 0, total >= 0 else { return nil }
       return Double(total - totalBefore) / Double(totalBefore)
     }
   }
@@ -130,7 +130,7 @@ public struct Stats: Sendable {
     let lines = Dictionary(grouping: numbers.numbers, by: \.media).mapValues { $0.sorted { $0.day < $1.day } }
 
     /// What a post had when it was first seen was gained before, unless it had just gone out.
-    func gained(_ count: KeyPath<AccountNumbers.Line, Int?>) -> (series: Series, byMedia: [String: [(day: String, gained: Int)]], last: [String: Int]) {
+    func gained(_ count: KeyPath<AccountNumbers.Line, Int?>, canFall: Bool = false) -> (series: Series, byMedia: [String: [(day: String, gained: Int)]], last: [String: Int]) {
       var gains: [String: Int] = [:]
       var byMedia: [String: [(day: String, gained: Int)]] = [:]
       var latest: [String: Int] = [:]
@@ -151,7 +151,8 @@ public struct Stats: Sendable {
             byMedia[id, default: []].append((line.day, more))
             measured.insert(line.day)
           }
-          last = max(number, last ?? 0)
+          // Comments can be deleted, and the next ones are new all the same. Views only ever grow.
+          last = canFall ? number : max(number, last ?? 0)
         }
         latest[id] = last
       }
@@ -159,7 +160,7 @@ public struct Stats: Sendable {
       if let first = seen.min() { measured.remove(first) }
       return (series(gains, isMeasured: measured.contains, wasSeen: seen.contains), byMedia, latest)
     }
-    let (viewed, commented) = (gained(\.views), gained(\.comments))
+    let (viewed, commented) = (gained(\.views), gained(\.comments, canFall: true))
     (views, comments) = (viewed.series, commented.series)
 
     let fileDays = Dictionary(grouping: files.map(NumberDay.name), by: \.self).mapValues(\.count)
@@ -210,13 +211,17 @@ public struct Journey: Equatable, Sendable {
     let today = NumberDay.calendar.startOfDay(for: now)
     let start = NumberDay.adding(-period.rawValue, to: today)
     // The names of those from long ago are gone, so they cannot be told apart.
-    let visits = Dictionary(grouping: log.filter { $0.at >= start && $0.at < today && !$0.username.isEmpty }) {
+    let recent = log.filter { $0.at >= start && $0.at < today }
+    let visits = Dictionary(grouping: recent.filter { !$0.username.isEmpty }) {
       Visit(rule: $0.ruleID, name: $0.username)
     }.mapValues { Set($0.map(\.result)) }
     wrote = visits.count
     messaged = visits.values.count { $0 != [.failed] }
     let done = visits.filter { $0.value.contains(.fileSent) }.keys
-    (got, files) = (done.count, Dictionary(grouping: done, by: \.rule).mapValues(\.count))
+    // Instagram did not say who pressed: someone who got the file all the same.
+    let unnamed = now.timeIntervalSince(start) <= 91 * 86400 ? recent.filter { $0.username.isEmpty && $0.result == .fileSent } : []
+    got = min(messaged, done.count + unnamed.count)
+    files = Dictionary(grouping: done.map(\.rule) + unnamed.map(\.ruleID), by: \.self).mapValues(\.count)
   }
 }
 

@@ -285,7 +285,7 @@ struct RepliesStatus: View {
       if model.replies.hasNewerService {
         Badge(text: "فيه تحديث للخدمة", icon: .info, ground: .info, ink: .infoInk)
       }
-      if let fix = words.fix ?? (model.replies.hasNewerService ? .install : nil), ![.accounts, .setup].contains(model.screen) {
+      if let fix = words.fix ?? (model.replies.hasNewerService ? .install : nil), model.screen != .accounts {
         Button(fix.title) { Task { await model.open(fix) } }.buttonStyle(QuietButton())
       }
     }
