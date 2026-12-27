@@ -88,6 +88,12 @@ public struct Post: Identifiable, Equatable, Sendable {
     }
   }
 
+  /// The same approval under a new number, for an order that replaces one the service let go of.
+  mutating func renewApproval(at now: Date) {
+    guard status == .scheduled else { return }
+    (approvedAt, delivery) = (now.wholeMilliseconds, Delivery())
+  }
+
   /// A new time is an edit, so an approved post needs approving again.
   public mutating func reschedule(to date: Date, at now: Date) throws(TransitionError) {
     if status != .draft { try apply(.edit, at: now) }
@@ -98,7 +104,7 @@ public struct Post: Identifiable, Equatable, Sendable {
   public var isHandedOver: Bool { status == .scheduled && delivery.sentAt != nil }
 
   /// Which approval an order to the service is for. A newer approval has a higher number.
-  var attempt: Int { Int(((approvedAt?.timeIntervalSince1970 ?? 0) * 1000).rounded()) }
+  public var attempt: Int { Int(((approvedAt?.timeIntervalSince1970 ?? 0) * 1000).rounded()) }
 
   /// Once it starts going out, the reel must stay as it was approved.
   var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }

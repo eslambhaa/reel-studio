@@ -49,7 +49,7 @@ struct AccountsCard: View {
 
   @ViewBuilder private var install: some View {
     SecretField(title: "مفتاح Cloudflare", text: $cloudflareKey)
-    note("بنستخدمه مرة واحدة ومش بنحفظه. محتاج تعديل لـ Workers Scripts وD1.")
+    note("بنستخدمه مرة واحدة ومش بنحفظه. محتاج تعديل لـ Workers Scripts وWorkers KV Storage وD1.")
     HStack(spacing: 12) {
       Button("شغّل الخدمة") {
         attempt {

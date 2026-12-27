@@ -258,3 +258,13 @@ test("stays inside the free limits with many posts due together", async () => {
     assert.ok(calls.length <= 20 && env.DB.queries <= 20, `${m}: ${calls.length} calls, ${env.DB.queries} queries`);
   }
 });
+
+test("an unknown one goes again only after the user looked", async () => {
+  await deliver();
+  await run(-30, -29);
+  env.DB.sqlite.exec("UPDATE posts SET state = 'unknown'");
+  assert.equal(await cancel(), 409);
+  assert.deepEqual(await deliver({ attempt: 11 }), [409, "unknown"]);
+  assert.equal((await send("DELETE", `/posts/${POST}?attempt=10&sure=1`)).status, 200);
+  assert.deepEqual(await deliver({ attempt: 11 }), [200, "waiting"]);
+});

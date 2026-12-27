@@ -26,6 +26,9 @@ public struct MediaStore: Sendable {
   private var root: URL { directory.appending(path: "media") }
   func folder(of reel: UUID) -> URL { root.appending(path: reel.uuidString) }
 
+  /// The converted video, until all of it is at the service.
+  public func outgoing(_ reel: UUID) -> URL { folder(of: reel).appending(path: "outgoing.mp4") }
+
   /// nil for a path that would leave the media folder.
   public func url(_ path: String) -> URL? {
     let parts = path.split(separator: "/", omittingEmptySubsequences: false)

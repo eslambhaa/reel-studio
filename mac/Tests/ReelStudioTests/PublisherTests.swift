@@ -1,0 +1,253 @@
+import Foundation
+import ReelStudioCore
+import Testing
+import os
+
+@testable import ReelStudio
+
+private let piece = Upload.piece
+
+/// Remembers orders and files, as the customer's service does.
+private final class FakeService: Sendable {
+  struct State {
+    var orders: [String: String] = [:]  // id: JSON line
+    var files: [String: Int] = [:]
+    var isOffline = false
+    var losesAnswers = false
+    var facebook = true
+    var cancels: [String: Int] = [:]
+    var stopAtPiece: Int?
+  }
+  let state = OSAllocatedUnfairLock(initialState: State())
+
+  func answer(_ call: FakeHTTP.Call) -> FakeHTTP.Answer {
+    state.withLock { state in
+      if call.path.hasPrefix("/client/v4") {
+        if call.path.contains("d1/database") { return .json(#"{"result": [{"uuid": "d", "name": "reel-studio"}]}"#) }
+        if call.path.contains("kv/namespaces") { return .json(#"{"result": [{"id": "k", "title": "reel-studio"}]}"#) }
+        if call.path.hasSuffix("workers/subdomain") { return .json(#"{"result": {"subdomain": "mine"}}"#) }
+        return .json(#"{"result": [{"id": "acc"}]}"#)
+      }
+      if state.isOffline { return .offline }
+      let id = String(call.path.dropFirst("/posts/".count).prefix(36))
+      switch (call.method, call.path) {
+      case ("GET", "/status"):
+        let page = state.facebook ? #""صفحتي""# : "null"
+        return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "facebook": \#(page), "reels": 0}"#)
+      case ("GET", "/posts"): return .json(#"{"ok": true, "posts": [\#(state.orders.values.joined(separator: ","))]}"#)
+      case ("PUT", let path) where path.hasPrefix("/posts/"):
+        let attempt = call.body.firstMatch(of: /"attempt":(\d+)/).map { String($0.1) } ?? "0"
+        state.orders[id] = #"{"id": "\#(id)", "attempt": \#(attempt), "state": "waiting"}"#
+        return state.losesAnswers ? .offline : .json(#"{"ok": true}"#)
+      case ("DELETE", let path) where path.hasPrefix("/posts/"):
+        if state.orders[id]?.contains("publish") == true { return .json(#"{"ok": false}"#, 409) }
+        state.orders[id] = nil
+        state.cancels[id, default: 0] += 1
+        return .json(#"{"ok": true}"#)
+      case ("PUT", let path) where path.hasPrefix("/files/"):
+        if let stop = state.stopAtPiece, path.hasSuffix("/\(stop)") { return .offline }
+        state.files[path, default: 0] += 1
+        return .json(#"{"ok": true}"#)
+      case ("GET", let path) where path.hasPrefix("/log"): return .json(#"{"ok": true, "rows": []}"#)
+      default: return .json(#"{"ok": true, "bad": []}"#)
+      }
+    }
+  }
+  func say(_ post: Post, _ word: String) {
+    state.withLock { $0.orders[post.id.uuidString] = #"{"id": "\#(post.id)", "attempt": \#(post.attempt), "state": "\#(word)", "url": "https://example.com/r"}"# }
+  }
+}
+
+@MainActor private struct Stage {
+  let publisher: Publisher
+  let library: Library
+  let service: FakeService
+  let conversions: OSAllocatedUnfairLock<Int>
+  let entry: ReelEntry
+
+  func posts() async throws -> [Post] { try await library.store.posts() }
+  func one(_ platform: Platform) async throws -> Post { try #require(try await posts().first { $0.platform == platform }) }
+  func step(at now: Date = .now) async { await publisher.step(in: library, now: now) }
+}
+
+@MainActor private func withStage(
+  on platforms: Set<Platform> = [.instagram, .facebook], due: Date = .now.addingTimeInterval(7200), size: Int = piece * 2 + 10,
+  installed: Bool = true, _ body: (Stage) async throws -> Void
+) async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+  let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.\(UUID())")
+  defer {
+    try? FileManager.default.removeItem(at: directory)
+    for name in SecretName.allCases { try? secrets.remove(name) }
+  }
+  let library = try Library(directory: directory)
+  let id = UUID()
+  let folder = directory.appending(path: "media/\(id)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  try Data("original".utf8).write(to: folder.appending(path: "video.mp4"))
+  try Data("cover".utf8).write(to: folder.appending(path: "cover-1.jpg"))
+  let reel = Reel(id: id, title: "ريل", videoPath: "media/\(id)/video.mp4", coverPath: "media/\(id)/cover-1.jpg", caption: "ك")
+  let start = min(Date.now, due.addingTimeInterval(-60))
+  let draft = try await library.store.save(ReelDraft(reel: reel, platforms: platforms, scheduledAt: due), at: start)
+  let entry = try await library.store.approve(draft, at: start)
+  let service = FakeService()
+  let fake = FakeHTTP { call, _ in service.answer(call) }
+  let replies = Replies(secrets: secrets, http: fake.http, script: { Data("s".utf8) }, pause: {})
+  if installed { try await replies.install(key: "k", in: library.store) }
+  let conversions = OSAllocatedUnfairLock(initialState: 0)
+  let publisher = Publisher(replies: replies) { _, output, _ in
+    conversions.withLock { $0 += 1 }
+    try Data(count: size).write(to: output)
+  }
+  try await body(Stage(publisher: publisher, library: library, service: service, conversions: conversions, entry: entry))
+}
+
+@MainActor @Suite struct PublisherTests {
+  @Test func handsOverBothPlatformsFromOneVideo() async throws {
+    try await withStage { stage in
+      await stage.step()
+      let posts = try await stage.posts()
+      #expect(posts.allSatisfy { $0.isHandedOver && $0.delivery.deliveredAt != nil && $0.status == .scheduled })
+      #expect(stage.conversions.withLock(\.self) == 1)
+      let state = stage.service.state.withLock(\.self)
+      #expect(state.orders.count == 2)
+      #expect(state.files.count == 6 && state.files.values.allSatisfy { $0 == 1 })  // 3 pieces, the cover, and two ends
+      #expect(stage.publisher.steps.isEmpty && stage.publisher.problems.isEmpty)
+      #expect(!FileManager.default.fileExists(atPath: stage.library.media.outgoing(stage.entry.id).path))
+      await stage.step()
+      #expect(stage.service.state.withLock(\.files.count) == 6 && stage.conversions.withLock(\.self) == 1)
+    }
+  }
+
+  @Test func goesOnFromTheLastPiece() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      stage.service.state.withLock { $0.stopAtPiece = 2 }
+      await stage.step()
+      #expect(stage.publisher.problems[stage.entry.id] == .offline)
+      let seen1 = try await stage.one(.instagram)
+      #expect(seen1.delivery.sentAt == nil, "not sent before the whole video is there")
+      stage.service.state.withLock { $0.stopAtPiece = nil }
+      await stage.step()
+      let files = stage.service.state.withLock(\.files).filter { !$0.key.hasSuffix("meta") }
+      #expect(stage.conversions.withLock(\.self) == 1)
+      #expect(files.filter { $0.key.hasSuffix("/1") || $0.key.hasSuffix("/2") }.values.allSatisfy { $0 == 1 })
+      let seen2 = try await stage.one(.instagram)
+      #expect(seen2.delivery.deliveredAt != nil)
+    }
+  }
+
+  /// It arrived, and the answer did not. Days later the service says what happened.
+  @Test func aLostAnswerIsNotAMissedReel() async throws {
+    try await withStage(on: [.instagram], due: .now.addingTimeInterval(60)) { stage in
+      stage.service.state.withLock { $0.losesAnswers = true }
+      await stage.step()
+      let post = try await stage.one(.instagram)
+      #expect(post.isHandedOver && post.delivery.deliveredAt == nil)
+      let late = Date.now.addingTimeInterval(5 * 86400)
+      stage.service.state.withLock { $0.isOffline = true }
+      await stage.step(at: late)
+      let seen3 = try await stage.one(.instagram)
+      #expect(seen3.status == .scheduled)
+      stage.service.state.withLock { $0.isOffline = false }
+      stage.service.say(post, "published")
+      await stage.step(at: late)
+      let after = try await stage.one(.instagram)
+      #expect(after.status == .published && after.delivery.url?.absoluteString == "https://example.com/r")
+    }
+  }
+
+  @Test func aServiceThatNeverGotItMeansMissed() async throws {
+    try await withStage(on: [.instagram], due: .now.addingTimeInterval(60)) { stage in
+      await stage.step()
+      stage.service.state.withLock { $0.orders = [:] }
+      await stage.step()
+      #expect(stage.service.state.withLock(\.orders.count) == 1, "a new service gets it again")
+      stage.service.state.withLock { $0.orders = [:] }
+      await stage.step(at: .now.addingTimeInterval(3 * 3600))
+      let seen4 = try await stage.one(.instagram)
+      #expect(seen4.status == .missed)
+    }
+  }
+
+  @Test func recallingLetsTheReelBeChanged() async throws {
+    try await withStage { stage in
+      await stage.step()
+      let entry = stage.entry
+      try await stage.publisher.recall(entry, in: stage.library)
+      #expect(stage.service.state.withLock(\.cancels.count) == 2)
+      let open = try await stage.library.store.cancelApproval(entry.id, at: .now)
+      #expect(open.posts.allSatisfy { $0.status == .awaitingApproval })
+      let upload = try await stage.library.store.upload(of: entry.id)
+      #expect(upload == nil)
+    }
+  }
+
+  @Test func withoutInternetNothingIsRecalled() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      await stage.step()
+      stage.service.state.withLock { $0.isOffline = true }
+      await #expect(throws: ServiceError.offline) { try await stage.publisher.recall(stage.entry, in: stage.library) }
+      let seen5 = try await stage.one(.instagram)
+      #expect(seen5.isHandedOver)
+    }
+  }
+
+  /// Instagram has started. Facebook was taken back a moment ago, and must still go out.
+  @Test func recallingTooLateSaysSoAndKeepsTheRest() async throws {
+    try await withStage { stage in
+      await stage.step()
+      let sent = try await stage.posts()
+      stage.service.say(sent[1], "publishing")
+      await #expect(throws: StoreError.notEditable) { try await stage.publisher.recall(stage.entry, in: stage.library) }
+      let after = try await stage.posts()
+      #expect(after.first { $0.id == sent[1].id }?.status == .publishing)
+      let other = try #require(after.first { $0.id == sent[0].id })
+      #expect(other.status == .scheduled && other.attempt > sent[0].attempt)
+      await stage.step()
+      let last = try await stage.posts()
+      #expect(last.first { $0.id == other.id }?.delivery.deliveredAt != nil)
+    }
+  }
+
+  @Test func saysWhatIsMissing() async throws {
+    try await withStage(installed: false) { stage in
+      await stage.step()
+      #expect(stage.publisher.problems[stage.entry.id] == .noService)
+    }
+    try await withStage { stage in
+      stage.service.state.withLock { $0.facebook = false }
+      await stage.step()
+      #expect(stage.publisher.problems[stage.entry.id] == .notConnected(.facebook))
+      let seen6 = try await stage.one(.instagram)
+      #expect(seen6.delivery.deliveredAt != nil, "Instagram does not wait for Facebook")
+    }
+    try await withStage(due: .now.addingTimeInterval(45 * 86400)) { stage in
+      await stage.step()
+      #expect(stage.publisher.problems[stage.entry.id] == .tooEarly)
+      #expect(stage.conversions.withLock(\.self) == 0)
+    }
+  }
+
+  @Test func theUserSettlesWhatNobodyKnows() async throws {
+    for wasPublished in [true, false] {
+      try await withStage(on: [.instagram]) { stage in
+        await stage.step()
+        stage.service.say(try await stage.one(.instagram), "unknown")
+        await stage.step()
+        let post = try await stage.one(.instagram)
+        #expect(post.status == .unknown)
+        try await stage.publisher.settle(post, wasPublished: wasPublished, in: stage.library)
+        let after = try await stage.one(.instagram)
+        #expect(after.status == (wasPublished ? .published : .failed))
+        #expect(stage.service.state.withLock(\.cancels.count) == (wasPublished ? 0 : 1))
+      }
+    }
+  }
+
+  @Test func tiktokIsLeftToTheUser() async throws {
+    try await withStage(on: [.tiktok]) { stage in
+      await stage.step()
+      #expect(stage.service.state.withLock(\.orders.isEmpty) && stage.publisher.problems.isEmpty)
+    }
+  }
+}

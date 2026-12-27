@@ -14,6 +14,9 @@ public struct RemotePost: Decodable, Equatable, Sendable {
   public var publishedAt: String?
 
   public init(id: UUID, attempt: Int, state: State) { (self.id, self.attempt, self.state) = (id, attempt, state) }
+
+  public static func taken(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .waiting) }
+  public static func missed(_ post: Post) -> RemotePost { RemotePost(id: post.id, attempt: post.attempt, state: .missed) }
 }
 
 /// What the service needs to publish one post.
@@ -160,6 +163,10 @@ extension ReelStore {
         try write(post)
       }
     }
+  }
+
+  public func approveAgain(_ ids: [UUID], at now: Date) throws {
+    for id in ids { try change(id) { $0.renewApproval(at: now) } }
   }
 
   /// Approves for right now. The few seconds keep it from being late before it is saved.

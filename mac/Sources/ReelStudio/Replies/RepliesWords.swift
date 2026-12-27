@@ -114,7 +114,7 @@ extension Failure {
   static func setup(_ error: any Error) -> String {
     switch error {
     case InstallError.badKey: "المفتاح ده مش مظبوط. انسخه تاني من Cloudflare كامل."
-    case InstallError.missingPermission: "المفتاح ناقصه صلاحية. لازم يكون فيه تعديل لـ Workers Scripts وD1."
+    case InstallError.missingPermission: "المفتاح ناقصه صلاحية. لازم يكون فيه تعديل لـ Workers Scripts وWorkers KV Storage وD1."
     case InstallError.noAccount: "المفتاح مش مربوط بحساب. اعمل واحد جديد واختار حسابك فيه."
     case InstallError.severalAccounts: "المفتاح بيفتح أكتر من حساب. اعمل واحد لحساب واحد بس."
     case InstallError.notReady: "الخدمة اتركبت، ولسه العنوان بيشتغل. استنى دقيقة ودوس تاني."

@@ -74,7 +74,7 @@ public struct Cloudflare: Sendable {
   }
 
   private struct Named: Decodable {
-    var id, uuid, name, subdomain: String?
+    var id, uuid, name, subdomain, title: String?
   }
   private struct Reply<Result: Decodable>: Decodable { let result: Result? }
 
@@ -93,6 +93,15 @@ public struct Cloudflare: Sendable {
     }
     guard let database else { throw .refused }
 
+    // Videos wait here until they are out.
+    let spaces: [Named] = try await call("GET", "/\(account)/storage/kv/namespaces?per_page=100") ?? []
+    var space = spaces.first { $0.title == Self.name }?.id
+    if space == nil {
+      let new: Named? = try await call("POST", "/\(account)/storage/kv/namespaces", ["title": Self.name])
+      space = new?.id
+    }
+    guard let space else { throw .refused }
+
     let current: Named? = try await call("GET", "/\(account)/workers/subdomain", missingIsNil: true)
     var subdomain = current?.subdomain ?? ""
     if subdomain.isEmpty {
@@ -102,12 +111,20 @@ public struct Cloudflare: Sendable {
       let _: Named? = try await call("PUT", "/\(account)/workers/subdomain", ["subdomain": subdomain])
     }
 
+    guard let url = URL(string: "https://\(Self.name).\(subdomain).workers.dev") else { throw .refused }
     let place = "/\(account)/workers/scripts/\(Self.name)"
-    try await upload(script, to: place, database: database, keys: keys)
+    try await upload(
+      script, to: place,
+      bindings: [
+        .init(type: "d1", name: "DB", id: database), .init(type: "kv_namespace", name: "VIDEOS", namespace_id: space),
+        .init(type: "plain_text", name: "ADDRESS", text: url.absoluteString),
+        .init(type: "secret_text", name: "SYNC_KEY", text: keys.sync),
+        .init(type: "secret_text", name: "TOKEN_KEY", text: keys.token),
+        .init(type: "secret_text", name: "VERIFY_TOKEN", text: keys.verify),
+      ])
     let _: Ignored? = try await call("PUT", "\(place)/schedules", [["cron": "* * * * *"]])
     let _: Ignored? = try await call("POST", "\(place)/subdomain", ["enabled": true])
 
-    guard let url = URL(string: "https://\(Self.name).\(subdomain).workers.dev") else { throw .refused }
     let service = ReplyService(url: url, syncKey: keys.sync, http: http)
     for attempt in 0..<20 {  // a new address takes a while to work everywhere
       if attempt > 0 { do { try await pause() } catch { throw .notReady } }
@@ -121,19 +138,15 @@ public struct Cloudflare: Sendable {
   private struct Metadata: Encodable {
     struct Binding: Encodable {
       let type, name: String
-      var id, text: String?
+      var id, namespace_id, text: String?
     }
     let main_module = "worker.js"
     let compatibility_date = "2026-12-01"
     let bindings: [Binding]
   }
 
-  private func upload(_ script: Data, to place: String, database: String, keys: ServiceKeys) async throws(InstallError) {
-    let metadata = Metadata(bindings: [
-      .init(type: "d1", name: "DB", id: database), .init(type: "secret_text", name: "SYNC_KEY", text: keys.sync),
-      .init(type: "secret_text", name: "TOKEN_KEY", text: keys.token),
-      .init(type: "secret_text", name: "VERIFY_TOKEN", text: keys.verify),
-    ])
+  private func upload(_ script: Data, to place: String, bindings: [Metadata.Binding]) async throws(InstallError) {
+    let metadata = Metadata(bindings: bindings)
     let boundary = "reel-studio-\(UUID().uuidString)"
     var body = Data()
     func part(_ name: String, _ type: String, _ data: Data) {

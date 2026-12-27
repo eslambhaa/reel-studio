@@ -39,6 +39,7 @@ import Testing
         case let name where name.hasPrefix("GET /log"): .json(#"{"rows": []}"#)
         case "GET /client/v4/accounts?per_page=5": .json(#"{"result": [{"id": "a"}]}"#)
         case let name where name.contains("d1/database"): .json(#"{"result": [{"uuid": "d", "name": "reel-studio"}]}"#)
+        case let name where name.contains("kv/namespaces"): .json(#"{"result": [{"id": "k", "title": "reel-studio"}]}"#)
         case let name where name.hasSuffix("workers/subdomain") && name.hasPrefix("GET"):
           .json(#"{"result": {"subdomain": "sample"}}"#)
         default: .json(#"{"ok": true, "bad": [], "result": {}}"#)

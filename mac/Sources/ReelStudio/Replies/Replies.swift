@@ -112,7 +112,8 @@ final class Replies {
     log = try await store.replyLog(limit: Self.logOnScreen)
   }
 
-  private func service(_ store: ReelStore) async throws -> ReplyService? {
+  /// nil: not installed.
+  func service(_ store: ReelStore) async throws -> ReplyService? {
     guard let url = try await store.setting(.serviceAddress, as: URL.self) else { return nil }
     guard let keys = try keys() else { throw SecretError(status: errSecItemNotFound) }
     let address = url.absoluteString

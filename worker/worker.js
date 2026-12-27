@@ -582,8 +582,8 @@ const named = [
     await db.prepare(
       `INSERT INTO posts (id, reel, platform, attempt, due, state, touched) VALUES (?, '', '', ?, 0, 'cancelled', ?)
        ON CONFLICT (id) DO UPDATE SET state = 'cancelled', attempt = MAX(posts.attempt, excluded.attempt), touched = excluded.touched
-       WHERE posts.state IN ('waiting', 'preparing', 'ready', 'failed', 'missed', 'cancelled')`,
-    ).bind(id, attempt, new Date().toISOString()).run();
+       WHERE posts.state IN ('waiting', 'preparing', 'ready', 'failed', 'missed', 'cancelled') OR (posts.state = 'unknown' AND ?)`,
+    ).bind(id, attempt, new Date().toISOString(), new URL(req.url).searchParams.get("sure") === "1" ? 1 : 0).run();
     const now = await db.prepare("SELECT state, attempt, video, cover FROM posts WHERE id = ?").bind(id).first();
     if (now.state !== "cancelled") return json({ ok: false, state: now.state, attempt: now.attempt }, 409);
     await dropFiles(env, now);
