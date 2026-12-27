@@ -89,6 +89,7 @@ struct StatsView: View {
       cards(stats, journey)
     }
     BestTimeCard(time: model.bestTime)
+    if let online = OnlineHours(model.numbers.online ?? []) { OnlineCard(online: online) }
     AuditCard(audit: Audit(model.numbers, now: model.now))
     LabCard(model: model)
     Card("سجل النشر", .upload) { PublishHistory(model: model) }

@@ -462,3 +462,62 @@ test("a name stuck in a message that never ended goes too, also with nothing con
   await sweep(env, new Date(Date.now() + 86400_000 * 2));
   assert.equal(left(), 0);
 });
+
+const auto = (patch = {}) => ({ messages: false, comments: false, commentReplies: ["نورتنا"], since: "2026-12-01T00:00:00.000Z", ...patch });
+const withAuto = async (patch, reels = [reel()]) => {
+  await ready();
+  assert.equal((await send("PUT", "/rules", { texts, reels, auto: auto(patch) })).status, 200);
+};
+const wrote = (text, mid = "m1", patch = {}) => ({ entry: [{ id: "100", messaging: [{ sender: { id: "7" }, message: { mid, text, ...patch } }] }] });
+const under = () => calls.filter((c) => c.path.endsWith("/replies"));
+
+test("the word in a private message brings the file, with the same condition", async () => {
+  await withAuto({ messages: true });
+  await event(wrote("عايز الإضاءة"));
+  assert.ok(!JSON.stringify(messages()).includes(LINK), "not a follower yet");
+  ig.follows = true;
+  await event(wrote("إضاءة", "m2"));
+  assert.ok(JSON.stringify(messages().at(-1).body).includes(LINK));
+  assert.deepEqual(await results(), ["asked_to_follow", "file_sent"]);
+  // Meta sends a slow one twice, and people write twice.
+  await event(wrote("إضاءة", "m2"));
+  await event(wrote("إضاءة", "m3"));
+  assert.equal(messages().length, 2);
+});
+
+test("private messages without the word, from ourselves, or with it turned off, get nothing", async () => {
+  await withAuto({ messages: true });
+  for (const body of [wrote("سلام"), wrote("إضاءة", "e", { is_echo: true }), wrote("إضاءة", "d", { is_deleted: true })]) await event(body);
+  await withAuto({ messages: true }, [reel({ on: false })]);
+  await event(wrote("إضاءة", "x"));
+  await withAuto({ messages: false });
+  await event(wrote("إضاءة", "y"));
+  await ready();
+  await event(wrote("إضاءة", "z"));
+  assert.equal(messages().length, 0);
+});
+
+test("other comments get one of the customer's answers, once, and never each other", async () => {
+  await withAuto({ comments: true });
+  await event(comment("c1", "جميل أوي"));
+  await event(comment("c1", "جميل أوي"));
+  assert.deepEqual(under().map((c) => c.body.message), ["نورتنا"]);
+  await event(comment("own", "نورتنا", "17900000000000001", { id: "100", username: "creator" }));
+  const inThread = comment("t", "تسلم");
+  inThread.entry[0].changes[0].value.parent_id = "c1";
+  await event(inThread);
+  assert.equal(under().length, 1);
+  assert.deepEqual(await results(), ["answered"]);
+  await event(comment("c2"));
+  assert.equal(messages().length, 1, "the word still brings the file");
+  await withAuto({ comments: false });
+  await event(comment("c3", "حلو"));
+  assert.equal(under().filter((c) => c.path.startsWith("c3")).length, 0);
+});
+
+test("the numbers have a name also when the file is for everyone", async () => {
+  await ready([reel({ followersOnly: false })]);
+  await event(tap());
+  const { rows } = await read("GET", "/log?after=0");
+  assert.deepEqual(rows.map((r) => [r.username, r.result]), [["fan", "file_sent"]]);
+});

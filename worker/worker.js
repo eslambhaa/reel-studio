@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 4;
+const VERSION = 5;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -147,7 +147,7 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   if (String(comment.from?.id) === account.userId || username === account.username) return null;
   const reel = rules.reels.find((r) => r.on && r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)
     && !(comment.timestamp && new Date(comment.timestamp) < new Date(r.since)));
-  if (!reel) return null;
+  if (!reel) return rules.reels.some((r) => r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)) ? null : thank(env, account, rules, comment, username, now);
 
   const db = await database(env), at = now.toISOString();
   const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
@@ -185,12 +185,49 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   return result;
 }
 
+const NO_REEL = "00000000-0000-0000-0000-000000000000";
+
+/// A comment without any word gets one of the customer's own answers under it, if they turned that on. Once, whatever
+/// comes back: a second one would be seen by everyone.
+async function thank(env, account, { auto }, comment, username, now) {
+  if (!auto?.comments || !auto.commentReplies.length || comment.parent_id || !String(comment.text || "").trim()) return null;
+  if (comment.timestamp && new Date(comment.timestamp) < new Date(auto.since)) return null;
+  const db = await database(env), id = String(comment.id);
+  if ((await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at) VALUES (?, 'answered', ?)").bind(id, now.toISOString()).run()).meta.changes !== 1) return null;
+  const message = auto.commentReplies[Math.floor(Math.random() * auto.commentReplies.length)];
+  try { await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }); } catch { return "answered"; }
+  await logged(db, NO_REEL, username, comment.text, "answered", now).run();
+  return "answered";
+}
+
+/// Someone wrote the word in a private message: the same as pressing the button.
+async function hear(env, account, rules, event) {
+  const { mid, text, is_echo: isEcho, is_deleted: isDeleted } = event.message;
+  if (!rules.auto?.messages || !mid || isEcho || isDeleted || String(event.sender?.id) === account.userId) return null;
+  const reel = rules.reels.filter((r) => r.on && matches(r.keyword, text)).sort((a, b) => b.since.localeCompare(a.since))[0];
+  if (!reel) return null;
+  const db = await database(env), at = new Date();
+  const take = async (id) => (await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at) VALUES (?, 'sent', ?)").bind(id, at.toISOString()).run()).meta.changes === 1;
+  if (!(await take(`m:${String(mid).slice(0, 250)}`))) return null;
+  // Who got it an hour ago has it.
+  const had = `f:${event.sender?.id}:${reel.id}`;
+  const before = await db.prepare("SELECT at FROM claims WHERE comment_id = ?").bind(had).first("at");
+  if (before && at - new Date(before) < HOUR) return null;
+  const result = await give(env, account, rules, reel, String(event.sender?.id || ""));
+  if (result === "file_sent") await db.prepare("INSERT OR REPLACE INTO claims (comment_id, state, at) VALUES (?, 'sent', ?)").bind(had, at.toISOString()).run();
+  return result;
+}
+
 /// Someone pressed the button in our message.
 async function deliver(env, account, rules, event) {
-  const userId = String(event.sender?.id || "");
   const id = /^R:([0-9A-Fa-f-]{36})$/.exec(String(event.postback?.payload || ""))?.[1];
   const reel = id && rules.reels.find((r) => r.id === id);
-  if (!reel || !/^\d{1,40}$/.test(userId)) return null;
+  return reel ? give(env, account, rules, reel, String(event.sender?.id || "")) : null;
+}
+
+/// The file, or the request to follow first.
+async function give(env, account, rules, reel, userId) {
+  if (!/^\d{1,40}$/.test(userId)) return null;
   let follows = !reel.followersOnly, username = "";
   try {
     // The name also when the file is for everyone: the numbers count people, and someone can ask to be forgotten.
@@ -213,7 +250,8 @@ async function webhook(env, body, account, rules) {
       if (await answer(env, account, rules, { ...value, id: value.id || value.comment_id }, String(value.media?.id || ""))) left--;
     }
     for (const event of entry.messaging || []) {
-      if (event.postback && left > 0 && await deliver(env, account, rules, event)) left--;
+      if (left <= 0) continue;
+      if (event.postback ? await deliver(env, account, rules, event) : event.message && await hear(env, account, rules, event)) left--;
     }
   }
 }
@@ -597,8 +635,8 @@ export async function measure(env, now = new Date()) {
   const state = saved || { next: null, left: [], refused: false, account: null };
   if (account && state.account && state.account !== account.userId) {
     // These are somebody else's numbers now, and a mix of the two would be nobody's.
-    await (await database(env)).batch(["DELETE FROM numbers WHERE media IN (SELECT id FROM media WHERE platform = 'instagram')", "DELETE FROM media WHERE platform = 'instagram'", "DELETE FROM days"].map((sql) => env.DB.prepare(sql)));
-    [state.left, state.next] = [[], null];
+    await (await database(env)).batch(["DELETE FROM numbers WHERE media IN (SELECT id FROM media WHERE platform = 'instagram')", "DELETE FROM media WHERE platform = 'instagram'", "DELETE FROM days", "DELETE FROM settings WHERE key = 'online'"].map((sql) => env.DB.prepare(sql)));
+    [state.left, state.next, state.onlineDay] = [[], null, null];
   }
   if (account) state.account = account.userId;
   if (!state.left.length && state.next && now < new Date(state.next)) return;
@@ -623,6 +661,7 @@ export async function measure(env, now = new Date()) {
           ...data.flatMap((m) => [about(String(m.id), "instagram", m.caption, m.permalink, new Date(m.timestamp).toISOString()), write(String(m.id), { likes: whole(m.like_count), comments: whole(m.comments_count) })]),
         ]);
         todo.push(...data.map((m) => ["instagram", String(m.id)]));
+        if (state.onlineDay !== day) { state.onlineDay = day; await online(env, account, now); }
       }
       if (facebook) {
         const { results } = await db.prepare("SELECT external_id, caption, url, published_at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL ORDER BY published_at DESC LIMIT 20").all();
@@ -644,6 +683,17 @@ export async function measure(env, now = new Date()) {
     [state.left, state.next] = [[], new Date(+now + HOUR / 2).toISOString()];
   }
   await setSetting(env, "measure", state);
+}
+
+/// How many followers were online, hour by hour, for the last month. Small accounts are refused, and then nothing changes.
+/// Without a range Instagram gives only the last two days, which are still empty. Its days are Pacific, and end at `end_time`.
+async function online(env, account, now) {
+  try {
+    const { data = [] } = await graph(account, "GET", `${account.userId}/insights`, { query: { metric: "online_followers", period: "lifetime", since: String(Math.floor(+now / 1000) - 29 * 86400), until: String(Math.floor(+now / 1000)) } });
+    const hours = (data[0]?.values || []).flatMap(({ value, end_time: end }) => Object.entries(value || {})
+      .map(([hour, n]) => [Math.round((Date.parse(end) - DAY) / HOUR) + Number(hour), whole(n)])).filter(([at, n]) => Number.isFinite(at) && n !== null);
+    if (hours.length) await setSetting(env, "online", hours);
+  } catch (error) { if (!(error instanceof GraphError)) throw error; }
 }
 
 /// null when Instagram gives nothing for this post, for example without the permission for numbers.
@@ -673,6 +723,9 @@ const text = (s, longest) => typeof s === "string" && s.trim().length > 0 && [..
 const LIMITS = { opening: 640, openingButton: 20, gate: 640, gateButton: 20, final: 640, finalButton: 20 };
 const goodTexts = (t) => !!t && Object.entries(LIMITS).every(([k, longest]) => text(t[k], longest))
   && Array.isArray(t.publicReplies) && t.publicReplies.length <= 5 && t.publicReplies.every((s) => text(s, 300));
+
+const goodAuto = (a) => a == null || (typeof a.messages === "boolean" && typeof a.comments === "boolean" && !Number.isNaN(Date.parse(a.since))
+  && Array.isArray(a.commentReplies) && a.commentReplies.length <= 5 && a.commentReplies.every((s) => text(s, 300)));
 
 function goodLink(value) {
   if (typeof value !== "string" || value.length > 1000) return false;
@@ -771,8 +824,8 @@ const routes = {
     if (more) { const cut = numbers.at(-1).day; numbers = numbers.filter((n) => n.day !== cut); }
     const { results: days } = await db.prepare("SELECT day, followers FROM days WHERE day >= ? ORDER BY day LIMIT 400").bind(since).all();
     const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 500").all();
-    const [state] = await settings(env, "measure");
-    return json({ ok: true, more, account: state?.account ?? null, refused: !!state?.refused, days, media, numbers });
+    const [state, online] = await settings(env, "measure", "online");
+    return json({ ok: true, more, online, account: state?.account ?? null, refused: !!state?.refused, days, media, numbers });
   },
   async "GET /posts"(env) {
     const db = await database(env);
@@ -801,7 +854,7 @@ const routes = {
     return json({ ok: true });
   },
   async "PUT /rules"(env, body) {
-    if (!goodTexts(body?.texts)) return refuse("texts");
+    if (!goodTexts(body?.texts) || !goodAuto(body.auto)) return refuse("texts");
     if (!Array.isArray(body.reels) || body.reels.length > 1000) return refuse("reels");
     // One bad line must not stop the others, or keep a reel that was just turned off answering.
     const [reels, bad] = [body.reels.filter(goodReel), body.reels.filter((r) => !goodReel(r))];
@@ -811,7 +864,7 @@ const routes = {
       const rule = reels.find((r) => r.id === reel);
       if (rule && !rule.mediaIds.includes(id)) rule.mediaIds.push(id);
     }
-    await setSetting(env, "rules", { at: crypto.randomUUID(), texts: body.texts, reels });
+    await setSetting(env, "rules", { at: crypto.randomUUID(), texts: body.texts, auto: body.auto ?? null, reels });
     return json({ ok: true, reels: reels.length, bad: bad.map((r) => String(r?.id ?? "").slice(0, 36)) });
   },
   async "PUT /connection"(env, body) {

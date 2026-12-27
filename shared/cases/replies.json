@@ -10,6 +10,7 @@
   "texts": {"publicReplies": 300, "opening": 640, "openingButton": 20, "gate": 640, "gateButton": 20, "final": 640, "finalButton": 20},
   "mostPublicReplies": 5,
   "rules": {
+    "auto": {"messages": true, "comments": true, "commentReplies": ["نورتنا"], "since": "2026-12-01T00:00:00.000Z"},
     "texts": {
       "publicReplies": ["بعتلك رسالة خاصة"], "opening": "أهلا بيك. اضغط على الزرار والملف يوصلك هنا.", "openingButton": "ابعتلي الملف",
       "gate": "الملف للمتابعين بس. تابع الحساب، وبعدها اضغط تاني.", "gateButton": "تابعت", "final": "اتفضل الملف.", "finalButton": "افتح الملف"

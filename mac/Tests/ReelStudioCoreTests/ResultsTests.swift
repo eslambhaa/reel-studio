@@ -53,6 +53,17 @@ private func account(_ count: Int, platform: Platform = .instagram, hour: (Int) 
     #expect(BestTime(both, now: now, calendar: cairo).reels == 10 && Audit(both, now: now).count == 20)
   }
 
+  @Test func followersOnlineAreShownInTheUsersOwnHours() throws {
+    let start = Int(now.timeIntervalSince1970) / 3600 - 14 * 24
+    let hours = (0..<14 * 24).map { offset -> [Int] in
+      let hour = cairo.component(.hour, from: Date(timeIntervalSince1970: Double(start + offset) * 3600))
+      return [start + offset, hour == 21 ? 500 : 100]
+    }
+    let online = try #require(OnlineHours(hours, calendar: cairo))
+    #expect(online.peak.hour == 21 && online.most == 500 && online.grid.allSatisfy { $0[21] == 500 && $0[9] == 100 })
+    #expect(OnlineHours(Array(hours.prefix(48)), calendar: cairo) == nil && OnlineHours([], calendar: cairo) == nil)
+  }
+
   @Test func theAuditComparesWithTheUsual() throws {
     var numbers = account(12) { $0 == 0 ? 5000 : $0 == 11 ? 100 : 1000 }
     numbers.numbers[0].shares = 1  // seen by many, sent by nobody

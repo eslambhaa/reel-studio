@@ -166,6 +166,35 @@ public struct Audit: Equatable, Sendable {
   }
 }
 
+/// How many followers are online, by the user's own day and hour.
+public struct OnlineHours: Equatable, Sendable {
+  /// Seven days from Sunday, 24 hours each. nil: not measured.
+  public let grid: [[Double?]]
+  public let most: Double
+  /// 1 is Sunday.
+  public let peak: (day: Int, hour: Int)
+
+  /// nil until a whole week is known.
+  public init?(_ hours: [[Int]], calendar: Calendar = .current) {
+    var sums = Array(repeating: Array(repeating: (sum: 0, count: 0), count: 24), count: 7)
+    for pair in hours where pair.count == 2 {
+      let parts = calendar.dateComponents([.weekday, .hour], from: Date(timeIntervalSince1970: Double(pair[0]) * 3600))
+      guard let day = parts.weekday, let hour = parts.hour else { continue }
+      sums[day - 1][hour] = (sums[day - 1][hour].sum + pair[1], sums[day - 1][hour].count + 1)
+    }
+    grid = sums.map { $0.map { $0.count == 0 ? nil : Double($0.sum) / Double($0.count) } }
+    guard grid.joined().count(where: { $0 != nil }) >= 150 else { return nil }
+    var best = (day: 1, hour: 0, value: 0.0)
+    for (day, row) in grid.enumerated() {
+      for (hour, value) in row.enumerated() { if let value, value > best.value { best = (day + 1, hour, value) } }
+    }
+    guard best.value > 0 else { return nil }
+    (most, peak) = (best.value, (best.day, best.hour))
+  }
+
+  public static func == (a: Self, b: Self) -> Bool { a.grid == b.grid }
+}
+
 /// Times for many reels at once: the same hour, every so many days.
 public enum Batch {
   public static func dates(from start: Date, everyDays: Int, count: Int, calendar: Calendar = .current) -> [Date] {

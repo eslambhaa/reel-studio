@@ -89,6 +89,7 @@ extension ReplyResult {
   var badge: Badge {
     switch self {
     case .sent: Badge(text: "الرسالة اتبعتت", icon: .check, ground: .info, ink: .infoInk)
+    case .answered: Badge(text: "رد عام", icon: .reply, ground: .fill, ink: .muted)
     case .askedToFollow: Badge(text: "طلبنا يتابع", icon: .clock, ground: .warn, ink: .warnInk)
     case .fileSent: Badge(text: "الملف وصل", icon: .check, ground: .good, ink: .goodInk)
     case .failed: Badge(text: "ما اتأكدش الإرسال", icon: .alert, ground: .bad, ink: .badInk)

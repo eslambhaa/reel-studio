@@ -33,6 +33,8 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
   public var days: [Day]
   public var media: [Media]
   public var numbers: [Line]
+  /// Pairs: an hour, counted from 1970, and how many followers were online in it.
+  public var online: [[Int]]?
 
   public init(more: Bool = false, days: [Day] = [], media: [Media] = [], numbers: [Line] = []) {
     (self.more, self.days, self.media, self.numbers) = (more, days, media, numbers)
@@ -211,7 +213,7 @@ public struct Journey: Equatable, Sendable {
     let today = NumberDay.calendar.startOfDay(for: now)
     let start = NumberDay.adding(-period.rawValue, to: today)
     // The names of those from long ago are gone, so they cannot be told apart.
-    let recent = log.filter { $0.at >= start && $0.at < today }
+    let recent = log.filter { $0.at >= start && $0.at < today && $0.result != .answered }
     let visits = Dictionary(grouping: recent.filter { !$0.username.isEmpty }) {
       Visit(rule: $0.ruleID, name: $0.username)
     }.mapValues { Set($0.map(\.result)) }
@@ -228,6 +230,7 @@ public struct Journey: Equatable, Sendable {
 extension ReelStore {
   public func absorb(_ numbers: AccountNumbers) throws {
     try database.transaction {
+      if let online = numbers.online { try set(online, for: .online) }
       for day in numbers.days {
         try database.run(
           "INSERT OR REPLACE INTO account_days (day, followers) VALUES (?, ?)", [.text(day.day), SQLValue(day.followers)])
@@ -258,6 +261,7 @@ extension ReelStore {
       if known != nil {
         for table in ["account_days", "account_media", "media_numbers"] { try database.execute("DELETE FROM \(table)") }
       }
+      try set([[Int]]?.none, for: .online)
       try set(account, for: .numbersAccount)
     }
     return known != nil
@@ -271,7 +275,7 @@ extension ReelStore {
   /// Enough for the longest period, the one before it, and the day before that.
   public func numbers(at now: Date) throws -> AccountNumbers {
     let since = NumberDay.name(NumberDay.adding(-Stats.Period.quarter.rawValue * 2 - 1, to: now))
-    return AccountNumbers(
+    var all = AccountNumbers(
       days: try database.query("SELECT day, followers FROM account_days WHERE day >= ? ORDER BY day", [.text(since)]) {
         AccountNumbers.Day(day: try $0.requiredText(0), followers: $0.optionalInteger(1))
       },
@@ -294,6 +298,8 @@ extension ReelStore {
           (row.optionalInteger(3), row.optionalInteger(4), row.optionalInteger(5), row.optionalInteger(6))
         return line
       })
+    all.online = try setting(.online, as: [[Int]].self)
+    return all
   }
 
   public func filesSent(since: Date) throws -> [Date] {

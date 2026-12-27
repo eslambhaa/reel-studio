@@ -138,7 +138,7 @@ struct SetupView: View {
 
   static func waiting(_ last: ReplyResult?) -> String {
     switch last {
-    case nil: "مستنيين الكومنت. ممكن ياخد لحد 10 دقايق."
+    case nil, .answered: "مستنيين الكومنت. ممكن ياخد لحد 10 دقايق."
     case .sent: "الكومنت وصل والرسالة اتبعتت. فاضل يدوس الزرار."
     case .askedToFollow: "داس الزرار، وطلبنا منه يتابع. يتابع ويدوس تاني."
     case .failed: "الكومنت وصل، والرسالة ما اتأكدش إرسالها. جرّب كومنت جديد من حساب تاني."

@@ -75,6 +75,39 @@ struct BestTimeCard: View {
   }
 }
 
+/// A week of hours: the darker, the more followers are online.
+struct OnlineCard: View {
+  let online: OnlineHours
+
+  var body: some View {
+    Card("متابعينك أونلاين إمتى", .eye) {
+      Text("أكتر وقت: يوم \(BestTime.dayName(online.peak.day)) الساعة \(Self.hour(online.peak.hour)).").font(.plex(15))
+      Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+        ForEach(0..<7, id: \.self) { day in
+          GridRow {
+            Text(BestTime.dayName(day + 1)).font(.plex(12)).foregroundStyle(.token(.muted)).gridColumnAlignment(.leading)
+            ForEach(0..<24, id: \.self) { hour in
+              let value = online.grid[day][hour]
+              RoundedRectangle(cornerRadius: 4).fill(.token(.chart)).opacity(value.map { 0.08 + 0.92 * $0 / online.most } ?? 0)
+                .frame(height: 22)
+                .help("\(BestTime.dayName(day + 1)) \(Self.hour(hour)): \(value.map { Int($0).shown } ?? "ما اتقاسش")")
+            }
+          }
+        }
+        GridRow {
+          Color.clear.frame(width: 1, height: 1)
+          ForEach(0..<24, id: \.self) { hour in
+            Text(hour % 6 == 0 ? Self.hour(hour) : "").font(.plex(12)).foregroundStyle(.token(.muted)).fixedSize().frame(maxWidth: .infinity)
+          }
+        }
+      }
+      .accessibilityHidden(true)  // the line above says what it shows
+    }
+  }
+
+  private static func hour(_ hour: Int) -> String { ArabicDate.hour(MonthGrid.setting(hour: hour, minute: 0, of: .now)) }
+}
+
 extension Audit.Item {
   var title: String { media.caption.split(whereSeparator: \.isNewline).first.map(String.init) ?? "ريل من غير كابشن" }
 }

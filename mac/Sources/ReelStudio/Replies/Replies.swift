@@ -56,6 +56,7 @@ final class Replies {
   private(set) var state = State.loading
   private(set) var rules: [ReplyRule] = []
   private(set) var texts = ReplyTexts()
+  private(set) var auto = AutoReplies()
   /// Newest first.
   private(set) var log: [ReplyLogEntry] = []
   /// Rules the service does not have: it would not take the word or the link.
@@ -122,6 +123,7 @@ final class Replies {
   private func read(_ store: ReelStore) async throws {
     rules = try await store.replyRules()
     texts = try await store.setting(.replyTexts, as: ReplyTexts.self) ?? ReplyTexts()
+    auto = try await store.setting(.autoReplies, as: AutoReplies.self) ?? AutoReplies()
     log = try await store.replyLog(limit: Self.logOnScreen)
   }
 
@@ -142,7 +144,7 @@ final class Replies {
   private func check(_ store: ReelStore, now: Date) async -> State {
     // Without our own words, "none" would be sent and every reply would stop.
     do { try await read(store) } catch { return state == .loading ? .stopped(.notUpdated) : state }
-    let wanted = RulesPayload(texts: texts, rules: rules)
+    let wanted = RulesPayload(texts: texts, auto: auto, rules: rules)
     var sent = try? await store.setting(.sentRules, as: SentRules.self)
     do {
       guard let service = try await service(store) else { return .notInstalled }
@@ -228,6 +230,12 @@ final class Replies {
     guard texts.problems.isEmpty else { throw StoreError.changed }
     try await store.set(texts, for: .replyTexts)
     typed = nil
+    try await changed(store)
+  }
+
+  func save(_ auto: AutoReplies, in store: ReelStore) async throws {
+    guard auto.isGood else { throw StoreError.changed }
+    try await store.set(auto, for: .autoReplies)
     try await changed(store)
   }
 

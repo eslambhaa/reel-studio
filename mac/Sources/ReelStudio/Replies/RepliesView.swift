@@ -33,6 +33,7 @@ struct RepliesView: View {
     RepliesStatus(model: model)
     if form != nil { formCard }
     Card("الكلمات", .reply) { rules }
+    Card("ردود لوحدها", .bell) { AutoRepliesFields(replies: replies, store: store) }
     Card("نص الرسايل", .edit) { textFields }
     Card("آخر الردود", .clock) { log }
       .task {
