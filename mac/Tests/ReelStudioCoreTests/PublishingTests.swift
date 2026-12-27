@@ -13,7 +13,7 @@ private func withApproved(
     let store = try ReelStore(directory: directory)
     var entry = try await store.save(ReelDraft(reel: sampleReel(), platforms: platforms, scheduledAt: due), at: now)
     entry = try await store.approve(entry, at: now)
-    if sent { for post in entry.posts { try await store.markSent(post.id, at: now) } }
+    if sent { for post in entry.posts { try await store.markSent(post, at: now) } }
     try await body(store, entry)
   }
 }
@@ -177,6 +177,56 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
       #expect(Set(json.keys) == ["reel", "platform", "attempt", "due", "caption", "video", "cover"])
       #expect(json["cover"] is NSNull && json["platform"] as? String == "instagram")
       #expect(json["due"] as? String == "2027-01-15T09:00:00.000Z" && json["attempt"] as? Int == 1_800_000_000_000)
+    }
+  }
+
+  @Test func theNumberGoesUpEvenWhenTheClockGoesBack() async throws {
+    try await withApproved(sent: false) { store, entry in
+      let open = try await store.cancelApproval(entry.id, at: now)
+      let again = try await store.approve(open, at: now.addingTimeInterval(-600))
+      #expect(again.posts[0].attempt > entry.posts[0].attempt)
+      let read = try await store.posts()
+      #expect(read[0].attempt == again.posts[0].attempt)
+      await #expect(throws: StoreError.changed) { try await store.markSent(entry.posts[0], at: now) }
+    }
+  }
+
+  /// The cancel arrived and its answer did not, so here it is still approved.
+  @Test func aCancelledOneThatIsStillWantedGetsANewNumber() async throws {
+    try await withApproved { store, entry in
+      let isNew = try await store.absorb([answer(entry.posts[0], .cancelled)], at: now)
+      let after = try await store.posts()
+      #expect(isNew && after[0].status == .scheduled && !after[0].isHandedOver)
+      #expect(after[0].attempt > entry.posts[0].attempt)
+    }
+  }
+
+  @Test func onePlatformCanLeaveAReelThatIsOutElsewhere() async throws {
+    try await withApproved(on: [.instagram, .facebook]) { store, entry in
+      let facebook = try #require(entry.posts.first { $0.platform == .facebook })
+      let instagram = try #require(entry.posts.first { $0.platform == .instagram })
+      try await store.absorb([answer(instagram, .published)], at: due)
+      await #expect(throws: StoreError.handedOver) { try await store.dropPost(facebook.id) }
+      await #expect(throws: StoreError.notEditable) { try await store.dropPost(instagram.id) }
+      try await store.markRecalled([facebook.id])
+      try await store.dropPost(facebook.id)
+      #expect(try await store.posts().map(\.platform) == [.instagram])
+    }
+  }
+
+  @Test func anOldFileWithAnApprovedReelGetsANumber() async throws {
+    try await withTemporaryDirectory { directory in
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let old = try Database(file: databaseFile(directory))
+      for sql in Schema.migrations.prefix(3) { try old.execute(sql) }
+      try old.execute("PRAGMA user_version = 3")
+      let id = UUID()
+      try old.execute(
+        "INSERT INTO reels (id, title, video_path, caption, followers_only, created_at) VALUES ('\(id)', 'ق', 'v', '', 1, '2026-12-25T00:00:00.000Z')")
+      try old.execute(
+        "INSERT INTO posts (id, reel_id, platform, status, scheduled_at) VALUES ('\(UUID())', '\(id)', 'instagram', 'scheduled', '2027-01-15T09:00:00.000Z')")
+      let posts = try await ReelStore(directory: directory).posts()
+      #expect(posts.map(\.attempt) == [1])
     }
   }
 }

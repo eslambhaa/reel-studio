@@ -68,6 +68,30 @@ final class AppModel {
     self.publisher = publisher ?? Publisher(replies: replies)
   }
 
+  /// Every minute for as long as the app is open, and right after the Mac wakes: this clock keeps counting during sleep.
+  /// Apart from each other, because a slow line must not hold the lists.
+  func keepUp() {
+    func every(_ time: Duration, _ work: @escaping @MainActor (AppModel) async -> Void) {
+      Task {
+        while !Task.isCancelled {
+          await work(self)
+          try? await Task.sleep(for: time, clock: .continuous)
+        }
+      }
+    }
+    every(.seconds(60)) { await $0.load() }
+    every(.seconds(60)) { model in
+      while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
+      guard let library = model.library else { return }
+      await model.publisher.step(in: library)
+      await model.load()
+    }
+    every(.seconds(60)) { model in
+      while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
+      if let store = model.library?.store { await model.replies.refresh(in: store) }
+    }
+  }
+
   /// Without waiting: it can take many minutes.
   func handOver() {
     guard let library else { return }

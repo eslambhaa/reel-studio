@@ -211,11 +211,11 @@ public actor ReelStore {
     try database.run(
       """
       INSERT INTO posts (id, reel_id, platform, status, scheduled_at, approved_at, sent_at, delivered_at, published_at,
-        external_id, external_url, last_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        external_id, external_url, last_error, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET status = excluded.status, scheduled_at = excluded.scheduled_at,
         approved_at = excluded.approved_at, sent_at = excluded.sent_at, delivered_at = excluded.delivered_at,
         published_at = excluded.published_at, external_id = excluded.external_id, external_url = excluded.external_url,
-        last_error = excluded.last_error
+        last_error = excluded.last_error, attempt = excluded.attempt
       """,
       [
         .text(post.id.uuidString), .text(post.reelID.uuidString), .text(post.platform.rawValue),
@@ -224,6 +224,7 @@ public actor ReelStore {
         SQLValue(post.delivery.deliveredAt.map(StoredDate.text)),
         SQLValue(post.delivery.publishedAt.map(StoredDate.text)), SQLValue(post.delivery.externalID),
         SQLValue(post.delivery.url?.absoluteString), SQLValue(post.delivery.failure),
+        .integer(Int64(post.attempt)),
       ])
   }
 
@@ -231,7 +232,7 @@ public actor ReelStore {
     try database.query(
       """
       SELECT id, reel_id, platform, status, scheduled_at, approved_at, sent_at, delivered_at, published_at, external_id,
-        external_url, last_error
+        external_url, last_error, attempt
       FROM posts ORDER BY id
       """
     ) { row in
@@ -248,6 +249,7 @@ public actor ReelStore {
       post.delivery = Delivery(
         sentAt: sent, deliveredAt: delivered, publishedAt: published, externalID: row.text(9),
         url: row.text(10).flatMap(URL.init(string:)), failure: row.text(11))
+      post.attempt = Int(row.integer(12))
       return post
     }
   }

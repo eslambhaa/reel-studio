@@ -67,9 +67,9 @@ struct PlatformRows: View {
   @Binding var draft: ReelDraft
 
   var body: some View {
-    ForEach(Platform.allCases, id: \.self) { platform in
+    ForEach(Platform.offered, id: \.self) { platform in
       SwitchRow(title: platform.title, detail: platform.limit, isOn: $draft.platform(platform))
-      if platform != Platform.allCases.last { Rectangle().fill(.token(.border)).frame(height: 1) }
+      if platform != Platform.offered.last { Rectangle().fill(.token(.border)).frame(height: 1) }
     }
   }
 }

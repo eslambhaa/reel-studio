@@ -50,6 +50,8 @@ public struct Post: Identifiable, Equatable, Sendable {
   public private(set) var approvedAt: Date?
   public private(set) var scheduledAt: Date?
   public internal(set) var delivery = Delivery()
+  /// Which approval an order to the service is for. A newer one always has a higher number: the clock can go back.
+  public internal(set) var attempt = 0
 
   public init(reelID: UUID, platform: Platform, scheduledAt: Date? = nil) {
     self.init(reelID: reelID, platform: platform, status: .draft, scheduledAt: scheduledAt, approvedAt: nil)
@@ -74,6 +76,7 @@ public struct Post: Identifiable, Equatable, Sendable {
       guard scheduledAt != nil else { throw refused }
       status = .scheduled
       approvedAt = now.wholeMilliseconds
+      attempt = nextAttempt(at: now)
     case (.awaitingApproval, .edit), (.scheduled, .edit), (.failed, .edit), (.missed, .edit):
       status = .awaitingApproval
       (approvedAt, delivery) = (nil, Delivery())
@@ -91,8 +94,10 @@ public struct Post: Identifiable, Equatable, Sendable {
   /// The same approval under a new number, for an order that replaces one the service let go of.
   mutating func renewApproval(at now: Date) {
     guard status == .scheduled else { return }
-    (approvedAt, delivery) = (now.wholeMilliseconds, Delivery())
+    (approvedAt, delivery, attempt) = (now.wholeMilliseconds, Delivery(), nextAttempt(at: now))
   }
+
+  private func nextAttempt(at now: Date) -> Int { max(attempt + 1, Int((now.timeIntervalSince1970 * 1000).rounded())) }
 
   /// A new time is an edit, so an approved post needs approving again.
   public mutating func reschedule(to date: Date, at now: Date) throws(TransitionError) {
@@ -102,9 +107,6 @@ public struct Post: Identifiable, Equatable, Sendable {
 
   /// The service may publish it at any moment, so nothing here changes it before the service lets go of it.
   public var isHandedOver: Bool { status == .scheduled && delivery.sentAt != nil }
-
-  /// Which approval an order to the service is for. A newer approval has a higher number.
-  public var attempt: Int { Int(((approvedAt?.timeIntervalSince1970 ?? 0) * 1000).rounded()) }
 
   /// Once it starts going out, the reel must stay as it was approved.
   var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }

@@ -152,6 +152,8 @@ public enum SettingKey: String, Sendable {
   case serviceAddress
   /// The rules the service last said it took.
   case sentRules
+  /// Which database the service had the last time.
+  case serviceStore
 }
 
 extension ReelStore {

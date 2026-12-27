@@ -10,7 +10,46 @@ struct PublishRows: View {
   let library: Library
   @State private var failure: String?
   @State private var isBusy = false
-  @State private var isSaving = false
+  @State private var asking: Question?
+
+  /// What cannot be taken back is asked about first.
+  private enum Question {
+    case retry(Post), stop(Post), notThere(Post), posted(Post)
+
+    var post: Post {
+      switch self {
+      case .retry(let post), .stop(let post), .notThere(let post), .posted(let post): post
+      }
+    }
+    var title: String {
+      let name = post.platform.title
+      return switch self {
+      case .retry: "تنشره على \(name) دلوقتي؟"
+      case .stop: "تشيل \(name) من الريل ده؟"
+      case .notThere: "متأكد إنه مانزلش على \(name)؟"
+      case .posted: "نزّلته على تيك توك خلاص؟"
+      }
+    }
+    var button: String {
+      switch self {
+      case .retry: "انشره"
+      case .stop: "شيله"
+      case .notThere: "أيوه، مش موجود"
+      case .posted: "أيوه، نزل"
+      }
+    }
+    var message: String {
+      switch self {
+      case .retry: "هينزل للناس خلال كام دقيقة، ومش هينفع يترجع من هنا."
+      case .stop: "مش هينزل عليها. باقي المنصات زي ما هي."
+      case .notThere: "لو كان موجود ونشرته تاني، الناس هتشوفه مرتين."
+      case .posted: "هيتعلّم منشور، ومش هنفكّرك بيه تاني."
+      }
+    }
+  }
+
+  /// Out on one platform, so the reel itself can no longer change, and each of the others is on its own.
+  private var isPartlyOut: Bool { entry.posts.contains { [.published, .publishing, .unknown].contains($0.status) } }
 
   var body: some View {
     if let failure { WarningRow(text: failure, isBad: true) }
@@ -43,21 +82,49 @@ struct PublishRows: View {
       }
     }
     .disabled(isBusy)
+    .confirmationDialog(
+      asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking
+    ) { question in
+      Button(question.button) { answer(question) }
+      Button("إلغاء", role: .cancel) {}
+    } message: { question in
+      Text(question.message)
+    }
+  }
+
+  private func answer(_ question: Question) {
+    let post = question.post
+    act {
+      switch question {
+      case .retry: try await library.store.retry(post.id, at: .now)
+      case .stop: try await model.publisher.stop(post, in: library)
+      case .notThere: try await model.publisher.settle(post, wasPublished: false, in: library)
+      case .posted: try await library.store.postedByHand(post.id, at: .now)
+      }
+    }
   }
 
   @ViewBuilder private func actions(_ post: Post) -> some View {
     switch post.status {
     case .failed, .missed:
-      Button("انشره دلوقتي على \(post.platform.title)") { act { try await library.store.retry(post.id, at: .now) } }
-        .buttonStyle(QuietButton())
+      HStack(spacing: 12) {
+        if post.platform.isPublishedByService { Button("انشره دلوقتي على \(post.platform.title)") { asking = .retry(post) } }
+        if isPartlyOut { Button("مش عايزه على \(post.platform.title)") { asking = .stop(post) } }
+      }
+      .buttonStyle(QuietButton())
+    case .unknown where !post.canBeSettled(at: model.now):
+      Text("الرد من \(post.platform.title) ضاع في النص. بنتأكد لوحدنا نزل ولا لأ. استنى ربع ساعة.")
+        .font(.plex(13)).foregroundStyle(.token(.muted))
     case .unknown:
-      Text("الرد ضاع في النص. افتح \(post.platform.title) وشوف الريل نزل ولا لأ، عشان ما ينزلش مرتين.")
+      Text("مش قادرين نتأكد لوحدنا. افتح \(post.platform.title) وشوف الريل نزل ولا لأ، عشان ما ينزلش مرتين.")
         .font(.plex(13)).foregroundStyle(.token(.muted))
       HStack(spacing: 12) {
         Button("نزل") { act { try await model.publisher.settle(post, wasPublished: true, in: library) } }
-        Button("مانزلش") { act { try await model.publisher.settle(post, wasPublished: false, in: library) } }
+        Button("مانزلش") { asking = .notThere(post) }
       }
       .buttonStyle(QuietButton())
+    case .scheduled where post.platform.isPublishedByService && isPartlyOut:
+      Button("ماتنزّلوش على \(post.platform.title)") { asking = .stop(post) }.buttonStyle(QuietButton())
     case .scheduled where post.platform == .tiktok: tiktok(post)
     default: EmptyView()
     }
@@ -75,7 +142,7 @@ struct PublishRows: View {
       }
     }
     .buttonStyle(QuietButton())
-    Button("نزّلته على تيك توك") { act { try await library.store.postedByHand(post.id, at: .now) } }
+    Button("نزّلته على تيك توك") { asking = .posted(post) }
       .buttonStyle(QuietButton())
   }
 

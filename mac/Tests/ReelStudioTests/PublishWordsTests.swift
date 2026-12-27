@@ -21,11 +21,11 @@ import Testing
     try await withApproved([.instagram, .facebook]) { store, entry in
       let promise = PostStatus.scheduled.badge.text
       #expect(entry.posts.badge.text != promise)
-      try await store.markSent(entry.posts[0].id, at: now)
+      try await store.markSent(entry.posts[0], at: now)
       try await store.absorb([.taken(entry.posts[0])], at: now)
       var posts = try await store.posts()
       #expect(posts.badge.text != promise)
-      try await store.markSent(entry.posts[1].id, at: now)
+      try await store.markSent(entry.posts[1], at: now)
       try await store.absorb([.taken(entry.posts[1])], at: now)
       posts = try await store.posts()
       #expect(posts.badge.text == promise)
@@ -39,9 +39,9 @@ import Testing
   }
 
   @Test func everyFailureSaysWhatToDo() async throws {
-    for code in ["expired", "not connected", "video", "not published", "9007"] {
+    for code in ["expired", "not connected", "video", "not published", "other account", "9007"] {
       try await withApproved([.instagram]) { store, entry in
-        try await store.markSent(entry.posts[0].id, at: now)
+        try await store.markSent(entry.posts[0], at: now)
         var remote = RemotePost(id: entry.posts[0].id, attempt: entry.posts[0].attempt, state: .failed)
         remote.error = code
         try await store.absorb([remote], at: now)
@@ -62,7 +62,7 @@ import Testing
         reel: Reel(title: "ر", videoPath: "media/x/v.mp4"), platforms: [.instagram], scheduledAt: now.addingTimeInterval(60))
       let store = library.store
       let entry = try await store.approve(try await store.save(draft, at: now), at: now)
-      try await store.markSent(entry.posts[0].id, at: now)
+      try await store.markSent(entry.posts[0], at: now)
       let editor = ReelEditor(entry, in: library) { entry in
         guard allowed else { throw ServiceError.offline }
         try await store.markRecalled(entry.posts.map(\.id))

@@ -17,6 +17,15 @@ private final class FakeService: Sendable {
     var facebook = true
     var cancels: [String: Int] = [:]
     var stopAtPiece: Int?
+    var store = "one"
+    var hasNoFile = false
+    var isFull = false
+    var losesCancels = false
+    var isGone = false
+    var address = "mine"
+    var isOldOffline = false
+    var disconnects = 0
+    var drops: [String] = []
   }
   let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -25,27 +34,37 @@ private final class FakeService: Sendable {
       if call.path.hasPrefix("/client/v4") {
         if call.path.contains("d1/database") { return .json(#"{"result": [{"uuid": "d", "name": "reel-studio"}]}"#) }
         if call.path.contains("kv/namespaces") { return .json(#"{"result": [{"id": "k", "title": "reel-studio"}]}"#) }
-        if call.path.hasSuffix("workers/subdomain") { return .json(#"{"result": {"subdomain": "mine"}}"#) }
+        if call.path.hasSuffix("workers/subdomain") { return .json(#"{"result": {"subdomain": "\#(state.address)"}}"#) }
         return .json(#"{"result": [{"id": "acc"}]}"#)
       }
-      if state.isOffline { return .offline }
+      if state.isOffline || (state.isOldOffline && call.host.contains("mine")) { return .offline }
+      if state.isGone { return .json("", 404) }
       let id = String(call.path.dropFirst("/posts/".count).prefix(36))
       switch (call.method, call.path) {
       case ("GET", "/status"):
         let page = state.facebook ? #""صفحتي""# : "null"
         return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "facebook": \#(page), "reels": 0}"#)
-      case ("GET", "/posts"): return .json(#"{"ok": true, "posts": [\#(state.orders.values.joined(separator: ","))]}"#)
+      case ("GET", "/posts"): return .json(#"{"ok": true, "store": "\#(state.store)", "posts": [\#(state.orders.values.joined(separator: ","))]}"#)
       case ("PUT", let path) where path.hasPrefix("/posts/"):
+        if state.hasNoFile { return .json(#"{"ok": false, "error": "no file"}"#, 400) }
         let attempt = call.body.firstMatch(of: /"attempt":(\d+)/).map { String($0.1) } ?? "0"
         state.orders[id] = #"{"id": "\#(id)", "attempt": \#(attempt), "state": "waiting"}"#
         return state.losesAnswers ? .offline : .json(#"{"ok": true}"#)
       case ("DELETE", let path) where path.hasPrefix("/posts/"):
         if state.orders[id]?.contains("publish") == true { return .json(#"{"ok": false}"#, 409) }
-        state.orders[id] = nil
+        let attempt = call.path.firstMatch(of: /attempt=(\d+)/).map { String($0.1) } ?? "0"
+        state.orders[id] = #"{"id": "\#(id)", "attempt": \#(attempt), "state": "cancelled"}"#
         state.cancels[id, default: 0] += 1
+        return state.losesCancels ? .offline : .json(#"{"ok": true}"#)
+      case ("DELETE", let path) where path.hasPrefix("/files/"):
+        state.drops.append(path)
+        return .json(#"{"ok": true}"#)
+      case ("DELETE", "/connection"):
+        state.disconnects += 1
         return .json(#"{"ok": true}"#)
       case ("PUT", let path) where path.hasPrefix("/files/"):
         if let stop = state.stopAtPiece, path.hasSuffix("/\(stop)") { return .offline }
+        if state.isFull { return .json(#"{"ok": false, "error": "full"}"#, 507) }
         state.files[path, default: 0] += 1
         return .json(#"{"ok": true}"#)
       case ("GET", let path) where path.hasPrefix("/log"): return .json(#"{"ok": true, "rows": []}"#)
@@ -60,6 +79,7 @@ private final class FakeService: Sendable {
 
 @MainActor private struct Stage {
   let publisher: Publisher
+  let replies: Replies
   let library: Library
   let service: FakeService
   let conversions: OSAllocatedUnfairLock<Int>
@@ -99,7 +119,7 @@ private final class FakeService: Sendable {
     conversions.withLock { $0 += 1 }
     try Data(count: size).write(to: output)
   }
-  try await body(Stage(publisher: publisher, library: library, service: service, conversions: conversions, entry: entry))
+  try await body(Stage(publisher: publisher, replies: replies, library: library, service: service, conversions: conversions, entry: entry))
 }
 
 @MainActor @Suite struct PublisherTests {
@@ -248,6 +268,95 @@ private final class FakeService: Sendable {
     try await withStage(on: [.tiktok]) { stage in
       await stage.step()
       #expect(stage.service.state.withLock(\.orders.isEmpty) && stage.publisher.problems.isEmpty)
+    }
+  }
+
+  /// The service's database is a new one, and the time has passed. It may be out, so nothing goes again by itself.
+  @Test func aServiceThatForgotIsNotTakenAsANo() async throws {
+    try await withStage(on: [.instagram], due: .now.addingTimeInterval(60)) { stage in
+      await stage.step()
+      stage.service.state.withLock { ($0.orders, $0.store) = ([:], "two") }
+      await stage.step(at: .now.addingTimeInterval(300))
+      let post = try await stage.one(.instagram)
+      #expect(post.status == .unknown)
+      let orders = stage.service.state.withLock(\.orders)
+      #expect(orders.isEmpty)
+    }
+  }
+
+  @Test func filesThatAreGoneAreSentAgainButNotAtTheFirstWord() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      stage.service.state.withLock { $0.hasNoFile = true }
+      for _ in 0..<3 { await stage.step() }
+      #expect(stage.conversions.withLock(\.self) == 1)
+      stage.service.state.withLock { $0.hasNoFile = false }
+      await stage.step()
+      #expect(stage.conversions.withLock(\.self) == 2)
+      let post = try await stage.one(.instagram)
+      #expect(post.delivery.deliveredAt != nil)
+    }
+  }
+
+  @Test func aLostAnswerToACancelIsOrderedAgain() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      await stage.step()
+      stage.service.state.withLock { $0.losesCancels = true }
+      await #expect(throws: ServiceError.offline) { try await stage.publisher.recall(stage.entry, in: stage.library) }
+      stage.service.state.withLock { $0.losesCancels = false }
+      await stage.step()
+      let post = try await stage.one(.instagram)
+      #expect(post.delivery.deliveredAt != nil && post.attempt > stage.entry.posts[0].attempt)
+      let orders = stage.service.state.withLock(\.orders)
+      #expect(orders.values.allSatisfy { $0.contains("waiting") })
+    }
+  }
+
+  @Test func onePlatformIsStoppedAndTheOtherStays() async throws {
+    try await withStage { stage in
+      await stage.step()
+      let out = try await stage.one(.instagram)
+      stage.service.say(out, "published")
+      await stage.step()
+      let other = try await stage.one(.facebook)
+      try await stage.publisher.stop(other, in: stage.library)
+      let left = try await stage.posts()
+      #expect(left.map(\.platform) == [.instagram] && left[0].status == .published)
+    }
+  }
+
+  @Test func aFullServiceIsNamedAndUnfinishedFilesAreDropped() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      stage.service.state.withLock { $0.stopAtPiece = 1 }
+      await stage.step()
+      stage.service.state.withLock { ($0.stopAtPiece, $0.isFull) = (nil, true) }
+      await stage.step()
+      #expect(stage.publisher.problems[stage.entry.id] == .full)
+      try await stage.publisher.recall(stage.entry, in: stage.library)
+      let drops = stage.service.state.withLock(\.drops)
+      #expect(drops.contains { $0.contains("pieces=3") })
+    }
+  }
+
+  /// Two services would answer everyone twice, and the old one would publish what was changed since.
+  @Test func movingToAnotherAccountStopsTheOldServiceFirst() async throws {
+    for isReachable in [true, false] {
+      try await withStage(on: [.instagram]) { stage in
+        await stage.step()
+        stage.service.state.withLock { ($0.address, $0.isOldOffline) = ("other", !isReachable) }
+        let store = stage.library.store
+        if isReachable {
+          try await stage.replies.install(key: "k2", in: store)
+          #expect(stage.service.state.withLock(\.disconnects) == 1)
+          let post = try await stage.one(.instagram)
+          #expect(!post.isHandedOver && post.status == .scheduled && post.attempt > stage.entry.posts[0].attempt)
+          let upload = try await store.upload(of: stage.entry.id)
+          #expect(upload == nil)
+        } else {
+          await #expect(throws: InstallError.oldServiceStillOn) { try await stage.replies.install(key: "k2", in: store) }
+        }
+        let address = try await store.setting(.serviceAddress, as: URL.self)
+        #expect(address?.host()?.contains(isReachable ? "other" : "mine") == true)
+      }
     }
   }
 }
