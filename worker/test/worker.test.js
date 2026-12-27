@@ -521,3 +521,46 @@ test("the numbers have a name also when the file is for everyone", async () => {
   const { rows } = await read("GET", "/log?after=0");
   assert.deepEqual(rows.map((r) => [r.username, r.result]), [["fan", "file_sent"]]);
 });
+
+test("the word never brings the file of a reel that is not out", async () => {
+  ig.follows = true;
+  await withAuto({ messages: true }, [reel(), reel({ id: ID2, link: "https://example.com/next", since: "2026-12-20T00:00:00.000Z", mediaIds: [] })]);
+  await event(wrote("إضاءة"));
+  assert.ok(JSON.stringify(messages()).includes(LINK) && !JSON.stringify(messages()).includes("next"));
+});
+
+test("one file and one request to follow for a person, however fast they write or press", async () => {
+  await withAuto({ messages: true });
+  for (const n of [1, 2, 3]) await event(wrote("إضاءة", `g${n}`));
+  assert.equal(messages().length, 1, "asked to follow once");
+  ig.follows = true;
+  await Promise.all([event(wrote("إضاءة", "p1")), event(wrote("إضاءة", "p2")), event(tap())]);
+  assert.equal(messages().filter((c) => JSON.stringify(c.body).includes(LINK)).length, 1);
+});
+
+test("one public answer for a person on a post", async () => {
+  await withAuto({ comments: true });
+  for (const n of [1, 2, 3]) await event(comment(`x${n}`, "جميل"));
+  assert.equal(under().length, 1);
+  await event(comment("y", "جميل", "17900000000000001", { id: "8", username: "other" }));
+  assert.equal(under().length, 2);
+});
+
+test("a permission that is missing is not hidden by the other answers", async () => {
+  await withAuto({ comments: true });
+  ig.answer = (c) => (c.path.endsWith("/replies") ? refusal(10, 403) : null);
+  await event(comment("n1", "جميل"));
+  assert.deepEqual(await results(), []);
+  await sweep(env, new Date());
+  assert.equal((await read("GET", "/status")).problem, "permission");
+});
+
+test("whoever is forgotten leaves nothing behind, not even their number", async () => {
+  ig.follows = true;
+  await withAuto({ messages: true, comments: true });
+  await event(wrote("إضاءة"));
+  await event(comment("z", "جميل"));
+  await send("DELETE", "/person?username=fan");
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE comment_id LIKE '%:7:%'").get().n, 0);
+  assert.ok(!env.DB.dump().includes('"fan"'));
+});

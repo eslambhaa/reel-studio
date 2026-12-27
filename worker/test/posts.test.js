@@ -498,3 +498,23 @@ test("an order has a video or from two to ten pictures, on Instagram", async () 
   assert.equal(await cancel(), 200);
   assert.equal(await env.VIDEOS.get(`${SLIDES[2]}:meta`), null, "cancelled, so the pictures go");
 });
+
+test("a database from an older service takes new orders", async () => {
+  const old = new D1();
+  old.sqlite.exec("CREATE TABLE posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0)");
+  env = { ...env, DB: old };
+  await send("PUT", "/connection", { host: "graph.instagram.com", token: "IGTOKEN", appSecret: "s" });
+  assert.deepEqual(await deliver(), [200, "waiting"]);
+  assert.equal(await cancel(), 200);
+});
+
+test("only one carousel is prepared in a run", async () => {
+  meta.answer = (c) => (c.body?.is_carousel_item ? Response.json({ id: "9001" }) : null);
+  await carousel();
+  await carousel({}); 
+  for (const n of [5, 6]) await env.DB.sqlite.prepare("INSERT INTO posts (id, reel, platform, attempt, due, state, touched, images, account) SELECT ?, reel, platform, attempt, due, state, touched, images, account FROM posts WHERE id = ?").run(`1111111${n}-0000-4000-8000-000000000001`, POST);
+  await run(-30);
+  assert.equal(calls.filter((c) => c.body?.is_carousel_item).length, 3);
+  await run(-29);
+  assert.equal(calls.filter((c) => c.body?.is_carousel_item).length, 6);
+});

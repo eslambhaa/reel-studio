@@ -34,7 +34,12 @@ const SCHEMA = [
 const prepared = new WeakMap();
 async function database(env) {
   if (!prepared.has(env.DB)) {
-    const work = env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+    const work = env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql))).then(async () => {
+      // What came after the first version: the table of an older service is still there.
+      for (const column of ["account", "images"]) {
+        try { await env.DB.prepare(`ALTER TABLE posts ADD COLUMN ${column} TEXT`).run(); } catch (error) { if (!/duplicate column/i.test(error.message)) throw error; }
+      }
+    });
     prepared.set(env.DB, work);
     work.catch(() => prepared.delete(env.DB));  // tried again next time, not remembered
   }
@@ -147,7 +152,7 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   if (String(comment.from?.id) === account.userId || username === account.username) return null;
   const reel = rules.reels.find((r) => r.on && r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)
     && !(comment.timestamp && new Date(comment.timestamp) < new Date(r.since)));
-  if (!reel) return rules.reels.some((r) => r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)) ? null : thank(env, account, rules, comment, username, now);
+  if (!reel) return rules.reels.some((r) => r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)) ? null : thank(env, account, rules, comment, mediaId, username, now);
 
   const db = await database(env), at = now.toISOString();
   const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
@@ -187,35 +192,41 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
 
 const NO_REEL = "00000000-0000-0000-0000-000000000000";
 
-/// A comment without any word gets one of the customer's own answers under it, if they turned that on. Once, whatever
-/// comes back: a second one would be seen by everyone.
-async function thank(env, account, { auto }, comment, username, now) {
+/// Takes a turn that nobody else has taken since `since`. One statement, so of two at once only one gets it. The name is
+/// kept with it for when the person asks to be forgotten.
+async function turn(db, key, now, since, username) {
+  return (await db.prepare(`INSERT INTO claims (comment_id, state, at, about) VALUES (?, 'answered', ?, ?)
+    ON CONFLICT (comment_id) DO UPDATE SET at = excluded.at, about = excluded.about WHERE claims.at < ?`)
+    .bind(key, now.toISOString(), JSON.stringify({ username: username || "" }), since).run()).meta.changes === 1;
+}
+const giveBack = (db, ...keys) => db.prepare("DELETE FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keys)).run();
+
+/// A comment without any word gets one of the customer's own answers under it, if they turned that on. One for each
+/// person on each post, whatever comes back: everyone sees them.
+async function thank(env, account, { auto }, comment, mediaId, username, now) {
   if (!auto?.comments || !auto.commentReplies.length || comment.parent_id || !String(comment.text || "").trim()) return null;
   if (comment.timestamp && new Date(comment.timestamp) < new Date(auto.since)) return null;
-  const db = await database(env), id = String(comment.id);
-  if ((await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at) VALUES (?, 'answered', ?)").bind(id, now.toISOString()).run()).meta.changes !== 1) return null;
+  const db = await database(env), id = String(comment.id), person = `t:${comment.from?.id || username}:${mediaId}`;
+  if (!(await turn(db, id, now, "", username)) || !(await turn(db, person, now, "", username))) return null;
   const message = auto.commentReplies[Math.floor(Math.random() * auto.commentReplies.length)];
-  try { await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }); } catch { return "answered"; }
+  try { await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }); } catch (error) {
+    if (error.notSent || error.expired) await giveBack(db, id, person);
+    // Said in the app: without this permission the word does not work either.
+    if (error.forbidden) await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(id).run();
+    return null;
+  }
   await logged(db, NO_REEL, username, comment.text, "answered", now).run();
   return "answered";
 }
 
-/// Someone wrote the word in a private message: the same as pressing the button.
+/// Someone wrote the word in a private message: the same as pressing the button. Only for a reel that is out: the file
+/// of one still being prepared was approved by nobody.
 async function hear(env, account, rules, event) {
   const { mid, text, is_echo: isEcho, is_deleted: isDeleted } = event.message;
   if (!rules.auto?.messages || !mid || isEcho || isDeleted || String(event.sender?.id) === account.userId) return null;
-  const reel = rules.reels.filter((r) => r.on && matches(r.keyword, text)).sort((a, b) => b.since.localeCompare(a.since))[0];
-  if (!reel) return null;
-  const db = await database(env), at = new Date();
-  const take = async (id) => (await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at) VALUES (?, 'sent', ?)").bind(id, at.toISOString()).run()).meta.changes === 1;
-  if (!(await take(`m:${String(mid).slice(0, 250)}`))) return null;
-  // Who got it an hour ago has it.
-  const had = `f:${event.sender?.id}:${reel.id}`;
-  const before = await db.prepare("SELECT at FROM claims WHERE comment_id = ?").bind(had).first("at");
-  if (before && at - new Date(before) < HOUR) return null;
-  const result = await give(env, account, rules, reel, String(event.sender?.id || ""));
-  if (result === "file_sent") await db.prepare("INSERT OR REPLACE INTO claims (comment_id, state, at) VALUES (?, 'sent', ?)").bind(had, at.toISOString()).run();
-  return result;
+  const reel = rules.reels.filter((r) => r.on && r.mediaIds.length && matches(r.keyword, text)).sort((a, b) => b.since.localeCompare(a.since))[0];
+  if (!reel || !(await turn(await database(env), `m:${String(mid).slice(0, 250)}`, new Date(), "", ""))) return null;
+  return give(env, account, rules, reel, String(event.sender?.id || ""), true);
 }
 
 /// Someone pressed the button in our message.
@@ -225,8 +236,9 @@ async function deliver(env, account, rules, event) {
   return reel ? give(env, account, rules, reel, String(event.sender?.id || "")) : null;
 }
 
-/// The file, or the request to follow first.
-async function give(env, account, rules, reel, userId) {
+/// The file, or the request to follow first. The file once an hour for a person. `wrote`: they did not press, so the
+/// request comes once an hour too: another account's automatic answer would go on forever.
+async function give(env, account, rules, reel, userId, wrote = false) {
   if (!/^\d{1,40}$/.test(userId)) return null;
   let follows = !reel.followersOnly, username = "";
   try {
@@ -234,11 +246,16 @@ async function give(env, account, rules, reel, userId) {
     const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
     [follows, username] = [follows || person.is_user_follow_business === true, person.username || ""];
   } catch { /* counted as not following: asked again, and the link stays safe */ }
+  const db = await database(env), now = new Date(), key = `${follows ? "f" : "g"}:${userId}:${reel.id}`;
+  if ((follows || wrote) && !(await turn(db, key, now, new Date(+now - HOUR).toISOString(), username))) return null;
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
     await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel));
-  } catch { result = "failed"; }
-  await logged(await database(env), reel.id, username, "", result).run();
+  } catch (error) {
+    result = "failed";
+    if (error.notSent || error.forbidden || error.expired) await giveBack(db, key);  // it did not arrive, so they may ask again
+  }
+  await logged(db, reel.id, username, "", result).run();
   return result;
 }
 
@@ -297,7 +314,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
         if (error.forbidden) forbidden = true; else if (!error.code || error.status >= 500) silent++;
       }
     }
-    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state != 'sending' ORDER BY at DESC LIMIT 1").first("state");
+    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state NOT IN ('sending', 'answered') ORDER BY at DESC LIMIT 1").first("state");
     state.lastCheck = now.toISOString();
     state.problem = forbidden || last === "refused" ? "permission" : silent && silent === turn.length ? "unreachable" : null;
   } catch (error) {
@@ -351,6 +368,7 @@ async function clean(env, now) {
   await tidy(env, now);  // it runs here too, because without a connection nothing else does
   const db = await database(env), old = new Date(+now - KEEP).toISOString();
   await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old),
+    db.prepare("DELETE FROM claims WHERE at < ? AND substr(comment_id, 1, 2) IN ('f:', 'g:', 'm:')").bind(new Date(+now - 2 * DAY).toISOString()),
     db.prepare("DELETE FROM numbers WHERE day < ?").bind(new Date(+now - 2 * KEEP).toISOString().slice(0, 10))]);
   await setSetting(env, "cleaned", now.toISOString().slice(0, 10));
 }
@@ -481,10 +499,12 @@ export async function publish(env, now = new Date()) {
   if (!posts.length) return 0;
   await db.prepare("UPDATE posts SET looked = ? WHERE id IN (SELECT value FROM json_each(?))").bind(+now, JSON.stringify(posts.map((p) => p.id))).run();
   const accounts = await connected(env);
+  let isHeavy = false;  // a carousel takes up to eleven requests to prepare: one a run, and nothing else beside it
   for (const post of posts) {
+    if (post.images && post.state === "waiting") { if (isHeavy) continue; isHeavy = true; }
     try { await step(env, accounts[post.platform], platforms[post.platform], post, now); } catch (error) { console.log(`post: ${error.message}`); }
   }
-  return posts.length;
+  return isHeavy ? Infinity : posts.length;
 }
 
 /// Whose account or page this is.
@@ -926,7 +946,10 @@ const routes = {
     const username = url.searchParams.get("username");
     if (!text(username, 100)) return refuse("username");
     const db = await database(env);
-    await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
+    await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), 
+      // Those with a person's number in them go whole. The rest only lose the name: a comment is not answered twice.
+      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('f:', 'g:', 't:')").bind(username),
+      db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
     return json({ ok: true });
   },
   async "GET /media"(env) {
@@ -942,7 +965,7 @@ const routes = {
 const PRIVACY = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>سياسة الخصوصية</title>
 <h1>سياسة الخصوصية</h1>
 <p>الخدمة دي بيشغلها صاحب حساب إنستجرام اللي علّقت عنده، عشان ترد على التعليقات وتبعت الملف المطلوب.</p>
-<p>بنحفظ اسم المستخدم ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
+<p>بنحفظ اسم المستخدم ورقم حسابه عند إنستجرام ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. الرسايل الخاصة بنقراها عشان نعرف طلبت ملف ولا لأ، ومش بنحفظ نصها. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
 <p>لو عايز بياناتك تتمسح قبل كده، ابعت رسالة خاصة لصاحب الحساب واطلب ده، وهو يقدر يمسحها.</p></html>`;
 
 const nothing = (status) => new Response(null, { status });
@@ -978,6 +1001,7 @@ export default {
     // Posts first. The two share one run's limits, so fewer comments are answered when there are posts.
     ctx.waitUntil((async () => {
       const busy = await publish(env).catch((error) => { console.log(`posts: ${error.message}`); return 1; });
+      if (busy === Infinity) return;
       const looked = await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => { console.log(`check: ${error.message}`); return []; });
       // Numbers can wait for a minute with nothing else in it.
       if (!looked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
