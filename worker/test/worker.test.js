@@ -53,7 +53,7 @@ async function event(body, secret = APP_SECRET) {
   const raw = JSON.stringify(body);
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw))).toString("hex");
-  const res = await service.fetch(new Request("https://s/webhook", { method: "POST", headers: { "x-hub-signature-256": `sha256=${sig}` }, body: raw }), env, ctx);
+  const res = await service.fetch(new Request("https://s/webhook", { method: "POST", headers: { "x-hub-signature-256": `sha256=${sig}`, "content-length": String(Buffer.byteLength(raw)) }, body: raw }), env, ctx);
   await Promise.all(waiting.splice(0));
   return res.status;
 }
@@ -432,4 +432,19 @@ test("a person can be forgotten, and everyone is after three months", async () =
   assert.equal(messages().filter((c) => c.body.recipient.comment_id === "c1").length, 1, "still answered once");
   await sweep(env, new Date(Date.now() + 91 * 86400_000));
   assert.deepEqual((await read("GET", "/log?after=0")).rows, []);
+});
+
+test("what people wrote goes after three months, connected or not", async () => {
+  await ready();
+  await event(comment("c1"));
+  await send("DELETE", "/connection");
+  await sweep(env, new Date(Date.now() + 91 * 86400_000));
+  assert.deepEqual((await read("GET", "/log?after=0")).rows, []);
+});
+
+test("a message of unknown length is not read", async () => {
+  await ready();
+  const body = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(10)); c.close(); } });
+  const res = await service.fetch(new Request("https://s/webhook", { method: "POST", body, duplex: "half" }), env, ctx);
+  assert.equal(res.status, 411);
 });

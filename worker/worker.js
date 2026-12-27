@@ -26,7 +26,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS claims (comment_id TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL, about TEXT)",
   "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT)",
   "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, platform TEXT NOT NULL, caption TEXT NOT NULL, permalink TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS numbers (day TEXT NOT NULL, media TEXT NOT NULL, views INTEGER, reach INTEGER, saves INTEGER, shares INTEGER, likes INTEGER, comments INTEGER, PRIMARY KEY (day, media))",
   "CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, followers INTEGER)",
@@ -222,7 +222,9 @@ async function webhook(env, body, account, rules) {
 /// Meta does not always tell us about a comment, so this looks for the ones nobody answered. It cannot see who pressed
 /// a button: that comes by webhook only. null: it is not time yet.
 export async function sweep(env, now = new Date(), sends = SENDS) {
-  const [sealed, rules, saved] = await settings(env, "connection", "rules", "check");
+  const [sealed, rules, saved, cleaned] = await settings(env, "connection", "rules", "check", "cleaned");
+  // Every day, connected or not: the privacy page promises it.
+  if (cleaned !== now.toISOString().slice(0, 10)) await clean(env, now);
   let account = await unseal(env, sealed);
   if (!account || !sealed) return [];
   const state = saved || { tried: null, lastCheck: null, problem: null, more: false, rules: null, counts: {}, read: {}, deep: {} };
@@ -299,17 +301,20 @@ async function sweepReel(env, account, rules, mediaId, start, now, results, send
   return { done: false, deep: after };
 }
 
-/// Runs that stopped halfway are written down as not sure, and what is old goes.
+/// Runs that stopped halfway are written down as not sure.
 async function tidy(env, now) {
   const db = await database(env), ago = (ms) => new Date(+now - ms).toISOString();
   await db.batch([
     db.prepare(`INSERT INTO log (reel, username, text, result, at) SELECT json_extract(about, '$.reel'), json_extract(about, '$.username'), json_extract(about, '$.text'), 'failed', at
       FROM claims WHERE state = 'sending' AND at < ? AND about IS NOT NULL`).bind(ago(10 * MINUTE)),
     db.prepare("UPDATE claims SET state = 'failed', about = NULL WHERE state = 'sending' AND at < ?").bind(ago(10 * MINUTE)),
-    db.prepare("DELETE FROM log WHERE at < ?").bind(ago(KEEP)),
-    db.prepare("DELETE FROM numbers WHERE day < ?").bind(ago(2 * KEEP).slice(0, 10)),
-    db.prepare("DELETE FROM claims WHERE at < ? AND state != 'refused'").bind(ago(KEEP)),
   ]);
+}
+async function clean(env, now) {
+  const db = await database(env), old = new Date(+now - KEEP).toISOString();
+  await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old),
+    db.prepare("DELETE FROM numbers WHERE day < ?").bind(new Date(+now - 2 * KEEP).toISOString().slice(0, 10))]);
+  await setSetting(env, "cleaned", now.toISOString().slice(0, 10));
 }
 
 /// Long-lived tokens last about 60 days, so a weekly renewal leaves many chances. When it fails the old one goes on.
@@ -437,6 +442,8 @@ export async function publish(env, now = new Date()) {
   return posts.length;
 }
 
+/// Whose account or page this is.
+const idOf = (account) => (account ? String(account.pageId || account.userId) : null);
 const early = (post) => ["waiting", "preparing", "ready"].includes(post.state);
 
 async function step(env, account, platform, post, now) {
@@ -444,11 +451,13 @@ async function step(env, account, platform, post, now) {
   if (post.state === "publishing") { if (quiet > LOST) await move(env, post, "unknown", new Date(post.touched)); return; }
   if (early(post) && now - post.due > LATEST) return move(env, post, "missed", now);
   if (!account) { if (early(post)) await move(env, post, "failed", now, { error: "not connected" }); return; }
+  // Approved for one account, and another is connected now.
+  if (early(post) && post.account && post.account !== idOf(account)) return move(env, post, "failed", now, { error: "other account" });
   try {
     if (post.state === "waiting") {
       const { id, next } = await platform.prepare(env, account, post);
       // The name first: if the rest is slow, it is looked at next time and not started again.
-      if (await move(env, post, "preparing", now, { container: String(id) })) await next?.();
+      if (await move(env, post, "preparing", now, { container: String(id), account: idOf(account) })) await next?.();
     } else if (post.state !== "ready") {
       const is = await platform.check(account, post);
       if (post.state === "preparing") {
@@ -462,6 +471,9 @@ async function step(env, account, platform, post, now) {
       } else if (post.state === "confirming") {
         if (quiet > DAY) await move(env, post, "unknown", now);
       } else if (is === "ready" && platform.knows && quiet > LOST) {
+        // One more look, among the posts themselves: "it is not there" makes the user publish it again.
+        const there = await platform.find(env, account, post);
+        if (there) return out(env, account, platform, post, now, there);
         await move(env, post, "failed", now, { error: post.error || "not published" });
       }
     }
@@ -703,13 +715,14 @@ const named = [
       const files = await Promise.all([p.video, p.cover].map((f) => !f || env.VIDEOS.get(`${f}:meta`, "json")));
       if (!files.every(Boolean)) return refuse("no file");
     }
+    const account = idOf((await connected(env))[p.platform]);
     // A newer order takes the place of an older one, but never of one that has started.
     await db.prepare(
-      `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)
+      `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover, account) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET reel = excluded.reel, platform = excluded.platform, attempt = excluded.attempt, due = excluded.due, state = 'waiting',
-         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0
+         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0, account = excluded.account
        WHERE excluded.attempt > posts.attempt AND posts.state NOT IN ('publishing', 'confirming', 'published', 'unknown')`,
-    ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video, p.cover).run();
+    ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video, p.cover, account).run();
     const now = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
     const taken = now.attempt === p.attempt && now.state !== "cancelled";
     return json({ ok: taken, state: now.state, attempt: now.attempt }, taken ? 200 : 409);
@@ -870,6 +883,8 @@ async function receive(req, env, ctx, url) {
     return ok ? new Response(url.searchParams.get("hub.challenge") || "", { headers: { "Content-Type": "text/plain" } }) : nothing(403);
   }
   if (req.method !== "POST") return nothing(405);
+  // Anyone can call this address, so nothing is read before its size is known.
+  if (!/^\d+$/.test(req.headers.get("content-length") || "")) return nothing(411);
   if (Number(req.headers.get("content-length")) > 256 * 1024) return nothing(413);
   const raw = await req.arrayBuffer();
   if (raw.byteLength > 256 * 1024) return nothing(413);

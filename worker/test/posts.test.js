@@ -26,6 +26,7 @@ beforeEach(async () => {
     switch (call.name) {
       case "GET me": return Response.json({ user_id: "100", username: "creator" });
       case "POST 100/subscribed_apps": return Response.json({ success: true });
+      case "GET 100/media": return Response.json({ data: [] });
       case "POST 100/media": return Response.json({ id: "555" });
       case "GET 555": return Response.json({ status_code: meta.container });
       case "POST 100/media_publish": return Response.json({ id: "777" });
@@ -422,4 +423,30 @@ test("two reels with the same words are told apart after a lost answer", async (
   meta.answer = (c) => (c.name === "GET 100/media" ? Response.json({ data: [line("777", 2.5), line("779", 2.4)] }) : null);
   await run(4);
   assert.equal((await post()).externalId, "779");
+});
+
+for (const straight of [true, false]) {
+  test(`a reel approved for one account never goes out on another, ${straight ? "switched" : "disconnected first"}`, async () => {
+    await deliver();
+    const other = "11111111-0000-4000-8000-000000000009";
+    await deliver({ platform: "facebook" }, other);
+    if (!straight) { await send("DELETE", "/connection"); await send("DELETE", "/facebook"); }
+    meta.answer = (c) => (c.name === "GET me" ? Response.json({ user_id: "200", username: "other" }) : c.name === "GET 901" ? Response.json({ name: "تانية", access_token: "P2" }) : null);
+    await send("PUT", "/connection", { host: "graph.instagram.com", token: "IGTOKEN2", appSecret: "s" });
+    await send("PUT", "/facebook", { token: "EAUSER", pageId: "901" });
+    calls.length = 0;
+    await run(-30, -29, 0, 1);
+    assert.deepEqual([(await post()).error, (await post(other)).error], ["other account", "other account"]);
+    assert.equal(calls.length, 0);
+  });
+}
+
+test("before it says a reel is not there, it looks for it", async () => {
+  await deliver();
+  await run(-30, -29);
+  meta.answer = (c) => { if (c.path === "100/media_publish") throw new TypeError("lost"); };
+  await run(0);
+  meta.answer = (c) => (c.name === "GET 100/media" ? Response.json({ data: [{ id: "780", caption: "كابشن", timestamp: at(0).toISOString(), permalink: "https://www.instagram.com/reel/y/" }] }) : null);
+  await run(7);  // the container still says it is only ready
+  assert.deepEqual([(await post()).state, (await post()).externalId], ["published", "780"]);
 });

@@ -24,6 +24,8 @@ private final class FakeService: Sendable {
     var isGone = false
     var address = "mine"
     var isOldOffline = false
+    var isOldGone = false
+    var failsStatus = false
     var disconnects = 0
     var drops: [String] = []
   }
@@ -38,7 +40,8 @@ private final class FakeService: Sendable {
         return .json(#"{"result": [{"id": "acc"}]}"#)
       }
       if state.isOffline || (state.isOldOffline && call.host.contains("mine")) { return .offline }
-      if state.isGone { return .json("", 404) }
+      if state.isGone || (state.isOldGone && call.host.contains("mine")) { return .json("", 404) }
+      if state.failsStatus && call.path == "/status" { return .json("", 500) }
       let id = String(call.path.dropFirst("/posts/".count).prefix(36))
       switch (call.method, call.path) {
       case ("GET", "/status"):
@@ -357,6 +360,34 @@ private final class FakeService: Sendable {
         let address = try await store.setting(.serviceAddress, as: URL.self)
         #expect(address?.host()?.contains(isReachable ? "other" : "mine") == true)
       }
+    }
+  }
+
+  /// The first look at the new database failed halfway. The second must not take it for the old one.
+  @Test func aNewDatabaseIsNoticedEvenWhenThatLookFails() async throws {
+    try await withStage(on: [.instagram], due: .now.addingTimeInterval(60)) { stage in
+      await stage.step()
+      stage.service.state.withLock { ($0.orders, $0.store, $0.failsStatus) = ([:], "two", true) }
+      await stage.step(at: .now.addingTimeInterval(300))
+      stage.service.state.withLock { $0.failsStatus = false }
+      await stage.step(at: .now.addingTimeInterval(360))
+      let post = try await stage.one(.instagram)
+      let orders = stage.service.state.withLock(\.orders)
+      #expect(post.status == .unknown && orders.isEmpty)
+    }
+  }
+
+  /// The user deleted the old service, as we tell them to, after the reel's time.
+  @Test func aDeletedServiceMayHavePublishedWhatWasDue() async throws {
+    try await withStage(on: [.instagram], due: .now.addingTimeInterval(1)) { stage in
+      await stage.step()
+      try await Task.sleep(for: .seconds(1.1))
+      stage.service.state.withLock { ($0.address, $0.isOldGone, $0.orders) = ("other", true, [:]) }
+      try await stage.replies.install(key: "k2", in: stage.library.store)
+      await stage.step()
+      let post = try await stage.one(.instagram)
+      let orders = stage.service.state.withLock(\.orders)
+      #expect(post.status == .unknown && orders.isEmpty)
     }
   }
 }
