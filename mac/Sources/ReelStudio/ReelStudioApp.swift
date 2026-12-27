@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if model.leave == nil && model.newReel.isUntouched && !model.publisher.isUploading { return .terminateNow }
+    if model.leave == nil && model.newReel.isUntouched && model.batch.isUntouched && !model.publisher.isUploading { return .terminateNow }
     Task { sender.reply(toApplicationShouldTerminate: await model.canQuit(ask: Self.ask)) }
     return .terminateLater
   }
@@ -80,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case .uploading:
       alert.messageText = "فيه ريل بيترفع دلوقتي"
       (anyway, why) = ("اقفل برضه", "لو قفلت، الرفع هيقف ويكمّل لما تفتح التطبيق تاني. لو ميعاده عدّى قبلها بأكتر من ساعتين، مش هينزل.")
+    case .unsavedBatch:
+      alert.messageText = "فيه فيديوهات اخترتها ولسه ما اتحفظتش"
     case .unsavedReel:
       alert.messageText = "الريل الجديد لسه ما اتحفظش"
       alert.addButton(withTitle: "احفظ مسودة")

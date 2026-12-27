@@ -13,12 +13,15 @@ final class NewReel {
   private(set) var isSaving = false
   /// Reading a video that was just picked. A large one takes a while.
   private(set) var isChoosing = false
+  /// The idea it started from. It names the reel, and is done once the reel is saved.
+  private(set) var idea: Idea?
   @ObservationIgnored private var choice = 0
 
-  init(defaults: UserDefaults = .standard) {
+  init(from idea: Idea? = nil, defaults: UserDefaults = .standard) {
+    self.idea = idea
     func isOn(_ key: String, at first: Bool) -> Bool { defaults.object(forKey: "newReel.\(key)") as? Bool ?? first }
     draft = ReelDraft(
-      reel: Reel(title: "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
+      reel: Reel(title: idea?.title ?? "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
       platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
   }
 
@@ -37,7 +40,7 @@ final class NewReel {
       guard mine == choice else { return media.unstage(file) }  // another file was picked meanwhile
       if let video { media.unstage(video) }
       (video, self.info, failure) = (file, info, nil)
-      draft.reel.title = file.deletingPathExtension().lastPathComponent
+      draft.reel.title = idea?.title ?? file.deletingPathExtension().lastPathComponent
     } catch {
       media.unstage(file)
       if mine == choice { failure = Failure.text(error) }
@@ -73,6 +76,10 @@ final class NewReel {
         throw error
       }
       library.media.keep(id)
+      if var idea {
+        idea.isDone = true
+        try? await library.store.save(idea)
+      }
       library.media.unstage(video)
       return id
     } catch {

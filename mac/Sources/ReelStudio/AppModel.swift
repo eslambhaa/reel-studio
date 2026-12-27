@@ -3,7 +3,7 @@ import Observation
 import ReelStudioCore
 
 enum Screen: Hashable {
-  case home, reels, newReel
+  case home, reels, newReel, batch
   case reel(UUID)
   case replies, stats, accounts, settings, setup
 
@@ -11,7 +11,7 @@ enum Screen: Hashable {
 
   var tab: Screen {
     switch self {
-    case .newReel, .reel: .reels
+    case .newReel, .batch, .reel: .reels
     case .setup: .accounts
     default: self
     }
@@ -21,7 +21,7 @@ enum Screen: Hashable {
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 
 /// `uploading`: a reel is on its way, and stops with the app. `unfinishedReel` has no video yet, so it cannot be saved.
-enum QuitQuestion { case uploading, unsavedReel, unfinishedReel, saveFailed }
+enum QuitQuestion { case uploading, unsavedBatch, unsavedReel, unfinishedReel, saveFailed }
 /// `save` also means "try again" when a save has failed.
 enum QuitAnswer { case save, discard, cancel }
 
@@ -40,6 +40,10 @@ final class AppModel {
   private(set) var now = Date.now
   /// Kept while the user looks at other pages, until it is saved.
   private(set) var newReel = NewReel()
+  /// The same for many at once.
+  private(set) var batch = BatchForm()
+  /// Which side of the reels page is open.
+  var reelsWay = ReelsView.Way.list
   let replies: Replies
   let publisher: Publisher
   let licensing: Licensing
@@ -286,7 +290,7 @@ final class AppModel {
     if let leave, await !leave() { return }
     leave = nil
     openEditor = nil
-    if next == .newReel && newReel.isUntouched { newReel = NewReel() }  // settings may have changed
+    if next == .newReel && newReel.isUntouched && newReel.idea == nil { newReel = NewReel() }  // settings may have changed
     if next == .newReel && publisher.channel == nil { newReel.draft.platforms.remove(.youtube) }
     screen = next
   }
@@ -302,6 +306,40 @@ final class AppModel {
     await show(thenReview ? .reel(id) : .reels)
   }
 
+  func startReel(from idea: Idea) async {
+    // One that is being written stays: it is shown instead.
+    if newReel.isUntouched { newReel = NewReel(from: idea) }
+    await show(.newReel)
+  }
+
+  func saveBatch() async {
+    guard let library else { return }
+    await batch.save(in: library, at: .now)
+    await load()
+    guard batch.isUntouched else { return }  // what could not be saved stays, with its reason
+    batch = BatchForm()
+    reelsWay = .list
+    await show(.reels)
+  }
+
+  /// Exactly the ones that were shown. Returns those that could not be approved, and why.
+  func approveAll(_ seen: [ReelEntry]) async -> [String] {
+    guard let library else { return [] }
+    var left: [String] = []
+    for entry in seen {
+      var info: VideoInfo?
+      if let file = library.media.url(entry.reel.videoPath) { info = try? await MediaStore.info(of: file) }
+      if let problem = entry.draft.problems(video: info, now: .now).first(where: \.blocks) {
+        left.append("«\(entry.reel.title)»: \(problem.text)")
+        continue
+      }
+      do { _ = try await library.store.approve(entry, at: .now) } catch { left.append("«\(entry.reel.title)»: \(Failure.text(error))") }
+    }
+    await load()
+    handOver()
+    return left
+  }
+
   /// Nothing the user typed is lost without asking.
   func canQuit(ask: (QuitQuestion) async -> QuitAnswer) async -> Bool {
     if publisher.isUploading, await ask(.uploading) != .discard { return false }
@@ -311,6 +349,10 @@ final class AppModel {
       case .cancel: return false
       case .discard: self.leave = nil
       }
+    }
+    if !batch.isUntouched {
+      await show(.batch)
+      guard await ask(.unsavedBatch) == .discard else { return false }
     }
     while newReel.isSaving { try? await Task.sleep(for: .milliseconds(20)) }
     if newReel.video == nil && !newReel.isUntouched {

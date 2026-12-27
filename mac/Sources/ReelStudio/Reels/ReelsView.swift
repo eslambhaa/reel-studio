@@ -12,7 +12,13 @@ extension ReelFilter {
 }
 
 struct ReelsView: View {
-  let model: AppModel
+  enum Way: CaseIterable {
+    case list, profile, ideas
+    var title: String { [.list: "الريلز", .profile: "شكل البروفايل", .ideas: "الأفكار"][self]! }
+  }
+  @Bindable var model: AppModel
+  @State private var isApproving = false
+  @State private var notApproved: [String] = []
   @State private var filter = ReelFilter.all
   @Namespace private var selection
 
@@ -20,8 +26,41 @@ struct ReelsView: View {
     HStack {
       PageHeader(Screen.reels.title)
       Spacer()
+      Button("كذا ريل مرة واحدة") { Task { await model.show(.batch) } }.buttonStyle(QuietButton())
       NewReelButton(model: model)
     }
+    Choices(options: Way.allCases, choice: $model.reelsWay, title: \.title)
+    switch model.reelsWay {
+    case .list: list
+    case .profile: ProfileGrid(model: model)
+    case .ideas: if let store = model.library?.store { IdeasView(model: model, store: store) }
+    }
+  }
+
+  /// Each is named with its time before the one button that approves them.
+  @ViewBuilder private var waiting: some View {
+    let ready = model.entries.filter { $0.status == .awaitingApproval && $0.draft.scheduledAt.map { $0 > model.now } ?? false }
+      .sorted { $0.draft.scheduledAt! < $1.draft.scheduledAt! }
+    if ready.count > 1 {
+      HStack(spacing: 12) {
+        IconView(.eye)
+        Text("\(ready.count) ريلز مستنية موافقتك.").font(.plex(15, .semibold))
+        Spacer()
+        Button("وافق عليهم مرة واحدة") { isApproving = true }.buttonStyle(PrimaryButton())
+      }
+      .foregroundStyle(.token(.fg)).padding(.horizontal, 20).padding(.vertical, 14).card()
+      .confirmationDialog("توافق على \(ready.count) ريلز؟", isPresented: $isApproving) {
+        Button("وافق وجدولهم") { Task { notApproved = await model.approveAll(ready) } }
+        Button("إلغاء", role: .cancel) {}
+      } message: {
+        Text(ready.map { "«\($0.reel.title)» على \($0.draft.platforms.names)، \(ArabicDate.text($0.draft.scheduledAt!, now: model.now))" }.joined(separator: "\n"))
+      }
+    }
+    ForEach(notApproved, id: \.self) { WarningRow(text: $0) }
+  }
+
+  @ViewBuilder private var list: some View {
+    waiting
     if model.entries.isEmpty {
       Text("ريلزك هتظهر هنا.").font(.plex(15)).foregroundStyle(.token(.muted)).padding(.horizontal, 4)
     } else {
