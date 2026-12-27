@@ -7,6 +7,7 @@
   {"from": "missed", "event": "edit", "to": "awaitingApproval"},
   {"from": "scheduled", "event": "start", "to": "publishing"},
   {"from": "scheduled", "event": "expire", "to": "missed"},
+  {"from": "scheduled", "event": "postByHand", "to": "published"},
   {"from": "publishing", "event": "succeed", "to": "published"},
   {"from": "publishing", "event": "failBeforeSend", "to": "failed"},
   {"from": "publishing", "event": "loseTrack", "to": "unknown"},

@@ -7,6 +7,7 @@ actor FakeHTTP {
   struct Call: Sendable {
     let method: String
     let path: String
+    let host: String
     let headers: [String: String]
     let body: String
     var name: String { "\(method) \(path)" }
@@ -27,7 +28,7 @@ actor FakeHTTP {
     let url = request.url!
     let query = url.query().map { "?\($0)" } ?? ""
     let call = Call(
-      method: request.httpMethod ?? "GET", path: url.path() + query, headers: request.allHTTPHeaderFields ?? [:],
+      method: request.httpMethod ?? "GET", path: url.path() + query, host: url.host() ?? "", headers: request.allHTTPHeaderFields ?? [:],
       body: String(decoding: request.httpBody ?? Data(), as: UTF8.self))
     calls.append(call)
     switch answer(call, calls.count { $0.name == call.name }) {

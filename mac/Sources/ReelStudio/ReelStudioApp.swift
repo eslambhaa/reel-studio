@@ -14,20 +14,6 @@ struct ReelStudioApp: App {
       RootView(model: model)
         .modifier(WindowOpener { delegate.openWindow = $0 })
         .frame(minWidth: 1000, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
-        .task {
-          // Every minute, and right after the Mac wakes: this clock keeps counting during sleep.
-          while !Task.isCancelled {
-            await model.load()
-            try? await Task.sleep(for: .seconds(60), clock: .continuous)
-          }
-        }
-        .task(id: model.library == nil) {
-          // Apart from the lists: a slow line must not hold them.
-          while !Task.isCancelled, let store = model.library?.store {
-            await model.replies.refresh(in: store)
-            try? await Task.sleep(for: .seconds(60), clock: .continuous)
-          }
-        }
     }
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1280, height: 860)
@@ -60,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// Closing the window is not quitting: nothing typed is lost, and scheduled reels need the app open.
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+  /// Not from the window: closing it must not stop a reel on its way to the service.
+  func applicationDidFinishLaunching(_ notification: Notification) { model.keepUp() }
 
   /// From the page: SwiftUI does not bring back a closed window by itself.
   var openWindow: (() -> Void)?

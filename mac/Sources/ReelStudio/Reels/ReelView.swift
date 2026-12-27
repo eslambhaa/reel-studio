@@ -10,6 +10,7 @@ struct ReelView: View {
   @State private var titleHasFocus = false
   @State private var time = Date.now
   @State private var isDeleting = false
+  @State private var isPublishing = false
   @State private var isChoosingCover = false
 
   init(model: AppModel, entry: ReelEntry, library: Library) {
@@ -22,8 +23,8 @@ struct ReelView: View {
     StepPage {
       header
       if let failure = editor.failure { WarningRow(text: failure, isBad: true) }
-      if editor.entry.status == .missed {
-        WarningRow(text: "الميعاد عدّى والريل مانزلش. اختار ميعاد جديد ووافق تاني.", isBad: true)
+      if editor.entry.status == .missed && !editor.isLocked {
+        WarningRow(text: "الميعاد عدّى بأكتر من ساعتين والريل مانزلش. اختار ميعاد جديد ووافق، أو انشره دلوقتي.", isBad: true)
       }
       if editor.canUnlock && problems.contains(.noVideo) {
         WarningRow(text: "نسخة الفيديو مش موجودة، فالريل مش هينزل. امسحه وضيفه تاني.", isBad: true)
@@ -50,6 +51,7 @@ struct ReelView: View {
         }
         .frame(width: 300)
         VStack(spacing: 16) {
+          Group {
           Card("الكابشن", .edit) {
             LabeledField(
               title: "الكابشن", text: $editor.draft.reel.caption, prompt: "اكتب الكلام اللي هينزل مع الريل", lines: 5,
@@ -66,32 +68,21 @@ struct ReelView: View {
               title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول",
               isOn: $editor.draft.reel.followersOnly)
           }
+          }
+          .disabled(editor.isLocked)
           Card("ينزل فين", .upload) {
             if editor.isLocked {
-              ForEach(editor.entry.posts) { post in
-                HStack {
-                  Text(post.platform.title).font(.plex(15))
-                  Spacer()
-                  post.status.badge
-                }
-                .frame(minHeight: 44)
-                .accessibilityElement(children: .combine)
-              }
+              PublishRows(model: model, entry: editor.entry, library: editor.library)
             } else {
+              ForEach(editor.entry.posts.compactMap(\.failureText), id: \.self) { WarningRow(text: $0, isBad: true) }
               PlatformRows(draft: $editor.draft)
             }
           }
         }
-        .disabled(editor.isLocked)
       }
     } bar: {
       IconView(editor.isLocked ? .lock : .clock)
-      VStack(alignment: .leading, spacing: 0) {
-        Text(barText)
-        Text("النشر لسه مش شغال في النسخة دي. الميعاد هيتحفظ، ومفيش حاجة هتنزل.")
-          .font(.plex(13)).foregroundStyle(.token(.muted))
-      }
-      .accessibilityElement(children: .combine)
+      Text(barText)
       Spacer()
       if editor.canUnlock {
         Button("عدّل") { act { await editor.unlock(at: .now) } }.buttonStyle(QuietButton())
@@ -105,6 +96,8 @@ struct ReelView: View {
         .popover(isPresented: $isPickingTime) {
           TimePicker(date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime)
         }
+        Button("انشر دلوقتي") { isPublishing = true }.buttonStyle(QuietButton())
+          .disabled(!editor.canPublishNow(at: model.now) || !editor.draft.platforms.contains(where: \.isPublishedByService))
         Button("وافق وجدول") { act { await editor.approve(at: .now) } }
           .buttonStyle(PrimaryButton())
           .disabled(!editor.canApprove(at: model.now))
@@ -120,6 +113,12 @@ struct ReelView: View {
     }
     .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
+    .confirmationDialog("تنشر «\(editor.entry.reel.title)» دلوقتي؟", isPresented: $isPublishing) {
+      Button("انشر على \(editor.draft.platforms.filter(\.isPublishedByService).names)") { act { await editor.approve(at: .now, immediately: true) } }
+      Button("إلغاء", role: .cancel) {}
+    } message: {
+      Text("هينزل للناس خلال كام دقيقة، ومش هينفع يترجع من هنا.")
+    }
     .confirmationDialog("تمسح «\(editor.entry.reel.title)»؟", isPresented: $isDeleting) {
       Button("امسح الريل", role: .destructive) {
         Task { if await editor.delete() { await model.load() } }
@@ -150,7 +149,7 @@ struct ReelView: View {
       }
       .foregroundStyle(.token(.fg))
       Spacer()
-      editor.entry.status.badge
+      editor.entry.posts.badge
       if !editor.isLocked || editor.canUnlock {
         Button {
           isDeleting = true
@@ -175,7 +174,7 @@ struct ReelView: View {
     guard let time = editor.draft.scheduledAt else { return "لسه ما اخترتش الميعاد." }
     let text = ArabicDate.text(time, now: model.now)
     if editor.canUnlock { return "متوافق عليه لميعاد \(text). لو عدّلت هتحتاج توافق تاني." }
-    if editor.isLocked { return "الميعاد كان \(text)." }
+    if editor.isLocked { return editor.entry.posts.contains { $0.status == .scheduled } ? "نزل على منصة، والباقي ميعاده \(text)." : "الميعاد كان \(text)." }
     return "الميعاد: \(text)\(platforms.isEmpty ? "" : "، على \(platforms)")."
   }
 
@@ -183,6 +182,7 @@ struct ReelView: View {
     Task {
       await action()
       await model.load()
+      model.handOver()
     }
   }
 }

@@ -41,6 +41,7 @@ final class AppModel {
   /// Kept while the user looks at other pages, until it is saved.
   private(set) var newReel = NewReel()
   let replies: Replies
+  let publisher: Publisher
   /// Set by a page with something to save. false: the save failed, so stay.
   @ObservationIgnored var leave: (() async -> Bool)?
 
@@ -49,7 +50,7 @@ final class AppModel {
   /// Kept while its reel is on screen, even if the window is closed and opened again.
   func editor(for entry: ReelEntry, in library: Library) -> ReelEditor {
     if let openEditor, openEditor.entry.id == entry.id { return openEditor }
-    let editor = ReelEditor(entry, in: library)
+    let editor = ReelEditor(entry, in: library) { [publisher] in try await publisher.recall($0, in: library) }
     openEditor = editor
     return editor
   }
@@ -60,8 +61,44 @@ final class AppModel {
   @ObservationIgnored private let open: @Sendable () async throws -> Library
   @ObservationIgnored private var opening: Task<Library, any Error>?
 
-  init(replies: Replies = Replies(), open: @escaping @Sendable () async throws -> Library) {
+  init(
+    replies: Replies = Replies(), publisher: Publisher? = nil, open: @escaping @Sendable () async throws -> Library
+  ) {
     (self.replies, self.open) = (replies, open)
+    self.publisher = publisher ?? Publisher(replies: replies)
+  }
+
+  /// Every minute for as long as the app is open, and right after the Mac wakes: this clock keeps counting during sleep.
+  /// Apart from each other, because a slow line must not hold the lists.
+  func keepUp() {
+    func every(_ time: Duration, _ work: @escaping @MainActor (AppModel) async -> Void) {
+      Task {
+        while !Task.isCancelled {
+          await work(self)
+          try? await Task.sleep(for: time, clock: .continuous)
+        }
+      }
+    }
+    every(.seconds(60)) { await $0.load() }
+    every(.seconds(60)) { model in
+      while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
+      guard let library = model.library else { return }
+      await model.publisher.step(in: library)
+      await model.load()
+    }
+    every(.seconds(60)) { model in
+      while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
+      if let store = model.library?.store { await model.replies.refresh(in: store) }
+    }
+  }
+
+  /// Without waiting: it can take many minutes.
+  func handOver() {
+    guard let library else { return }
+    Task {
+      await publisher.step(in: library)
+      await load()
+    }
   }
 
   func load(at now: Date = .now) async {

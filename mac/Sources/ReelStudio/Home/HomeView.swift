@@ -24,6 +24,9 @@ struct HomeView: View {
           }
         }
       }
+      ForEach(Array(Set(model.publisher.problems.values)).sorted { $0.text < $1.text }, id: \.self) { problem in
+        WarningRow(text: problem.text)
+      }
       // Silent stops are how a customer loses people, so it is on the first page.
       if !model.replies.rules.isEmpty { RepliesStatus(model: model) }
       Card("الـ 7 أيام الجاية", .calendar) { Week(model: model, days: summary.week(now: now)) }
@@ -53,7 +56,7 @@ private struct PostRows: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            item.status.badge
+            item.posts.badge
           }
           .padding(.vertical, 10)
           .contentShape(.rect)

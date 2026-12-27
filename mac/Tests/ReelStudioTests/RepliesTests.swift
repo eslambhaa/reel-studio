@@ -24,6 +24,7 @@ private func service(
     case "GET /client/v4/accounts?per_page=5": return .json(#"{"result": [{"id": "acc"}]}"#)
     case let name where name.hasPrefix("GET /client/v4/accounts/acc/d1"):
       return .json(#"{"result": [{"uuid": "db", "name": "reel-studio"}]}"#)
+    case let name where name.contains("kv/namespaces"): return .json(#"{"result": [{"id": "kv", "title": "reel-studio"}]}"#)
     case "GET /client/v4/accounts/acc/workers/subdomain": return .json(#"{"result": {"subdomain": "mine"}}"#)
     default: return .json(#"{"ok": true, "reels": 1, "bad": [], "result": {}}"#)
     }

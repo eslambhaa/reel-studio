@@ -19,6 +19,8 @@ private func account(
     case "GET /accounts?per_page=5": return .json(accounts)
     case "GET /accounts/acc/d1/database?name=reel-studio": return .json(#"{"result": []}"#)
     case "POST /accounts/acc/d1/database": return .json(#"{"result": {"uuid": "db-1"}}"#)
+    case "GET /accounts/acc/storage/kv/namespaces?per_page=100": return .json(#"{"result": []}"#)
+    case "POST /accounts/acc/storage/kv/namespaces": return .json(#"{"result": {"id": "kv-1"}}"#)
     case "GET /accounts/acc/workers/subdomain":
       return .json(#"{"result": null, "errors": [{"code": 10007}]}"#, 404)
     case "GET /status": return .json(status)
@@ -39,19 +41,20 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
     #expect(
       calls.map { $0.name.replacingOccurrences(of: "/client/v4/accounts", with: "") } == [
         "GET ?per_page=5", "GET /acc/d1/database?name=reel-studio", "POST /acc/d1/database",
+        "GET /acc/storage/kv/namespaces?per_page=100", "POST /acc/storage/kv/namespaces",
         "GET /acc/workers/subdomain", "PUT /acc/workers/subdomain", "PUT /acc/workers/scripts/reel-studio",
         "PUT /acc/workers/scripts/reel-studio/schedules", "POST /acc/workers/scripts/reel-studio/subdomain",
         "GET /status",
       ])
     let host = try #require(url.host())
     #expect(host.hasPrefix("reel-studio.reels-") && host.hasSuffix(".workers.dev"))
-    #expect(calls[4].body.contains(host.split(separator: ".")[1]))
-    let script = calls[5].body
+    #expect(calls[6].body.contains(host.split(separator: ".")[1]))
+    let script = calls[7].body
     for part in [
-      "the script", #""id":"db-1""#, "sync-secret", "token-secret", "verify-secret", #""main_module":"worker.js""#,
+      "the script", #""id":"db-1""#, #""namespace_id":"kv-1""#, "\"ADDRESS\"", "sync-secret", "token-secret", "verify-secret", #""main_module":"worker.js""#,
       "application/javascript+module",
     ] { #expect(script.contains(part), "\(part)") }
-    #expect(calls[6].body.contains("* * * * *"))
+    #expect(calls[8].body.contains("* * * * *"))
     #expect(calls.dropLast().allSatisfy { $0.headers["Authorization"] == "Bearer \(token)" })
     // The service gets its own key, never Cloudflare's.
     #expect(calls.last?.headers["Authorization"] == nil && calls.last?.headers["x-sync-key"] == "sync-secret")
@@ -63,6 +66,7 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
       if call.path.hasSuffix("d1/database?name=reel-studio") {
         return .json(#"{"result": [{"uuid": "other", "name": "reel-studio-2"}, {"uuid": "db-0", "name": "reel-studio"}]}"#)
       }
+      if call.path.contains("kv/namespaces") { return .json(#"{"result": [{"id": "kv-0", "title": "reel-studio"}]}"#) }
       return call.name.hasSuffix("GET /client/v4/accounts/acc/workers/subdomain")
         ? .json(#"{"result": {"subdomain": "mine"}}"#) : nil
     }
@@ -70,6 +74,7 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
     let calls = await fake.calls
     #expect(!calls.contains { $0.name.hasPrefix("POST") && $0.path.hasSuffix("d1/database") })
     #expect(!calls.contains { $0.name.hasPrefix("PUT") && $0.path.hasSuffix("workers/subdomain") })
+    #expect(!calls.contains { $0.name.hasPrefix("POST") && $0.path.hasSuffix("kv/namespaces") })
     #expect(calls.first { $0.path.hasSuffix("scripts/reel-studio") }?.body.contains("db-0") == true)
   }
 

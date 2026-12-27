@@ -42,13 +42,13 @@ struct ReelsView: View {
               CoverTile(picture: model.library?.media.picture(of: entry.reel), icon: 40, radius: 20, fill: .card)
                 .frame(height: 250)
               Text(entry.reel.title).font(.plex(15)).foregroundStyle(.token(.fg)).lineLimit(1)
-              entry.status.badge
+              entry.posts.badge
             }
             .contentShape(.rect)
           }
           .buttonStyle(.bare(20))
           .help(entry.reel.title)
-          .accessibilityLabel("\(entry.reel.title)، \(entry.status.badge.text)")
+          .accessibilityLabel("\(entry.reel.title)، \(entry.posts.badge.text)")
         }
       }
     }

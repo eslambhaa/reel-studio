@@ -51,7 +51,7 @@ extension Replies.State {
     case .stopped(.permission):
       return stopped("إنستجرام رافض الصلاحية. افتح تطبيقك عند Meta، وفعّل صلاحيات الكومنتات والرسايل، وبعدها اربط تاني. الكومنتات محفوظة يوم كامل.", .connect)
     case .stopped(.wrongSecret):
-      return stopped("المفتاح السري للتطبيق مش مطابق، فالإشعارات بتترفض. انسخه تاني من Meta واربط من جديد.", .connect)
+      return stopped("فيه إشعارات بتترفض، وغالبًا المفتاح السري للتطبيق اتنسخ غلط. انسخه تاني من Meta واربط من جديد.", .connect)
     case .stopped(.broken): return stopped("الخدمة بترد بخطأ. لو فضلت كده كام دقيقة، شغّلها تاني.", .install)
     case .stopped(.keys): return stopped("مش قادرين نقرا مفاتيح الخدمة من الجهاز. شغّل الخدمة واربط إنستجرام من جديد.", .install)
     case .stopped(.instagram):
@@ -114,14 +114,17 @@ extension Failure {
   static func setup(_ error: any Error) -> String {
     switch error {
     case InstallError.badKey: "المفتاح ده مش مظبوط. انسخه تاني من Cloudflare كامل."
-    case InstallError.missingPermission: "المفتاح ناقصه صلاحية. لازم يكون فيه تعديل لـ Workers Scripts وD1."
+    case InstallError.missingPermission: "المفتاح ناقصه صلاحية. لازم يكون فيه تعديل لـ Workers Scripts وWorkers KV Storage وD1."
     case InstallError.noAccount: "المفتاح مش مربوط بحساب. اعمل واحد جديد واختار حسابك فيه."
     case InstallError.severalAccounts: "المفتاح بيفتح أكتر من حساب. اعمل واحد لحساب واحد بس."
     case InstallError.notReady: "الخدمة اتركبت، ولسه العنوان بيشتغل. استنى دقيقة ودوس تاني."
+    case InstallError.oldServiceStillOn: "خدمتك القديمة على حساب Cloudflare التاني لسه شغالة، ومش قادرين نوقفها. لو شغّلنا اتنين، الناس هيوصلها الرد مرتين. ادخل الحساب القديم وامسح reel-studio، وبعدها جرّب تاني."
     case InstallError.refused: "Cloudflare رفض الخطوة دي. جرّب تاني بعد دقيقة."
     case InstallError.offline, ServiceError.offline: "مش قادرين نوصل. اتأكد من النت وجرّب تاني."
     case ServiceError.broken: "الخدمة بترد بخطأ. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني."
-    case ServiceError.wrongKey, ServiceError.notOurs: "الخدمة اتغيرت أو اتمسحت من حسابك. شغّلها تاني الأول."
+    case ServiceError.full: "مساحة خدمتك المجانية مليانة. استنى ريل ينزل وجرّب تاني."
+    case ServiceError.refused("short"): "المفتاح ده مؤقت وبيخلص بعد ساعات. اعمل مفتاح طويل المدة من Meta وجرّب تاني."
+    case ServiceError.wrongKey, ServiceError.notOurs, ServiceError.missing: "الخدمة اتغيرت أو اتمسحت من حسابك. شغّلها تاني الأول."
     case ServiceError.refused("expired"): "إنستجرام رفض المفتاح. اعمل واحد جديد وانسخه كامل."
     case ServiceError.refused("unreachable"): "إنستجرام مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
     case ServiceError.refused: "إنستجرام رفض البيانات دي. راجع كل خانة وجرّب تاني."

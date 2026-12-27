@@ -24,10 +24,13 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   public let lastEvent: Date?
   /// Someone called with a wrong signature. With no good one at all, the app's secret was copied wrong.
   public let badSignature: Date?
+  /// The Facebook page it publishes on.
+  public let facebook: String?
+  public let isFacebookExpired: Bool
   /// How many words it answers.
   public let reels: Int
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -36,6 +39,8 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     }
     version = try values.decode(Int.self, forKey: .version)
     isConnected = try values.decode(Bool.self, forKey: .connected)
+    isFacebookExpired = try values.decodeIfPresent(Bool.self, forKey: .facebookExpired) ?? false
+    facebook = try values.decodeIfPresent(String.self, forKey: .facebook)
     username = try values.decodeIfPresent(String.self, forKey: .username)
     (lastEvent, badSignature) = (try date(.lastEvent), try date(.badSignature))
     (lastCheck, lastReply, connectedAt) = (try date(.lastCheck), try date(.lastReply), try date(.connectedAt))
@@ -84,10 +89,16 @@ public enum ServiceError: Error, Equatable, Sendable {
   case broken
   /// It was installed again with other keys.
   case wrongKey
+  /// Nothing answers there: it was deleted.
+  case missing
+  /// The free space at Cloudflare, or the writes of the day, are used up.
+  case full
   /// Something else answers at that address.
   case notOurs
   /// With the service's own word for why.
   case refused(String)
+  /// It has something newer, or has already started.
+  case conflict
 }
 
 /// Talks to the customer's own service.
@@ -147,17 +158,74 @@ public struct ReplyService: Sendable {
     return (entries, page.rows.last?.id ?? after)
   }
 
+  // MARK: Publishing
+
+  /// Returns the name of the page.
+  public func connectFacebook(token: String, page: String) async throws(ServiceError) -> String {
+    struct Connected: Decodable { let name: String }
+    let trim = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    let connected: Connected = try await call("PUT", "facebook", ["token": trim(token), "pageId": trim(page)])
+    return connected.name
+  }
+
+  public func disconnectFacebook() async throws(ServiceError) { let _: Fine = try await call("DELETE", "facebook") }
+
+  /// What it has, and what came of it.
+  public func orders() async throws(ServiceError) -> (store: String, posts: [RemotePost]) {
+    struct Page: Decodable {
+      let store: String
+      let posts: [RemotePost]
+    }
+    let page: Page = try await call("GET", "posts")
+    return (page.store, page.posts)
+  }
+
+  public func deliver(_ id: UUID, _ order: PostOrder) async throws(ServiceError) {
+    let _: Fine = try await call("PUT", "posts/\(id.uuidString)", order)
+  }
+
+  /// Returning means it will not go out. `sure`: also when nobody knew whether it went out, and the user looked.
+  public func cancel(_ id: UUID, attempt: Int, sure: Bool = false) async throws(ServiceError) {
+    let query = [URLQueryItem(name: "attempt", value: "\(attempt)")] + (sure ? [URLQueryItem(name: "sure", value: "1")] : [])
+    let _: Fine = try await call("DELETE", "posts/\(id.uuidString)", query: query)
+  }
+
+  public func put(_ piece: Data, _ number: Int, of file: String, until: Date) async throws(ServiceError) {
+    let _: Fine = try await call("PUT", "files/\(file)/\(number)", data: piece, until: until)
+  }
+
+  /// The last step: before it, the file does not exist for anyone.
+  public func finish(_ file: String, size: Int, type: String, until: Date) async throws(ServiceError) {
+    struct Meta: Encodable {
+      let size, piece: Int
+      let type: String
+    }
+    let meta = try? JSONEncoder().encode(Meta(size: size, piece: Upload.piece, type: type))
+    let _: Fine = try await call("PUT", "files/\(file)/meta", data: meta ?? Data(), until: until)
+  }
+
+  /// `pieces`: for a file that was never finished, which the service does not know the size of.
+  public func drop(_ file: String, pieces: Int) async throws(ServiceError) {
+    let _: Fine = try await call("DELETE", "files/\(file)", query: [URLQueryItem(name: "pieces", value: "\(pieces)")])
+  }
+
   private struct Fine: Decodable { let ok: Bool }
   private struct Refusal: Decodable { let error: String }
 
   private func call<Result: Decodable>(
-    _ method: String, _ path: String, _ json: (any Encodable)? = nil, query: [URLQueryItem] = []
+    _ method: String, _ path: String, _ json: (any Encodable)? = nil, query: [URLQueryItem] = [],
+    data body: Data? = nil, until: Date? = nil
   ) async throws(ServiceError) -> Result {
     let address = url.appending(path: path).appending(queryItems: query)
     guard
-      let request = try? Web.request(
+      var request = try? Web.request(
         method, query.isEmpty ? url.appending(path: path) : address, headers: ["x-sync-key": syncKey], json: json)
     else { throw .notOurs }
+    if let body {
+      request.httpBody = body
+      request.timeoutInterval = 180  // two megabytes on a slow line
+    }
+    if let until { request.setValue("\(Int(until.timeIntervalSince1970))", forHTTPHeaderField: "x-until") }
     let (data, response): (Data, HTTPURLResponse)
     do { (data, response) = try await http(request) } catch { throw .offline }
     switch response.statusCode {
@@ -168,6 +236,9 @@ public struct ReplyService: Sendable {
       guard let refusal = try? JSONDecoder().decode(Refusal.self, from: data) else { throw .notOurs }
       throw .refused(refusal.error)
     case 403: throw .wrongKey
+    case 404: throw .missing
+    case 409: throw .conflict
+    case 507: throw .full
     case 500...: throw .broken
     default: throw .notOurs
     }

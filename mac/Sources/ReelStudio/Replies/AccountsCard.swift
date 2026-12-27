@@ -9,6 +9,10 @@ struct AccountsCard: View {
   @State private var cloudflareKey = ""
   @State private var keys = InstagramKeys()
   @State private var isWorking = false
+  @State private var isAddingPage = false
+  @State private var isDroppingPage = false
+  @State private var pageKey = ""
+  @State private var pageID = ""
   @State private var isInstalling = false
   @State private var isConnecting = false
   @State private var isDisconnecting = false
@@ -28,6 +32,8 @@ struct AccountsCard: View {
         if replies.forMeta != nil {
           Rectangle().fill(.token(.border)).frame(height: 1)
           if needsConnecting || isConnecting { connect } else { connected }
+          Rectangle().fill(.token(.border)).frame(height: 1)
+          facebook
         }
       }
       .disabled(isWorking)
@@ -41,7 +47,12 @@ struct AccountsCard: View {
     .confirmationDialog("تفصل إنستجرام؟", isPresented: $isDisconnecting) {
       Button("افصل", role: .destructive) { attempt { try await replies.disconnect(in: store) } }
     } message: {
-      Text("الردود هتقف لحد ما تربطه تاني. الكلمات والسجل مش هيتمسحوا.")
+      Text("الردود هتقف، والريلز المجدولة على إنستجرام مش هتنزل، لحد ما تربطه تاني. الكلمات والسجل مش هيتمسحوا.")
+    }
+    .confirmationDialog("تفصل صفحة فيسبوك؟", isPresented: $isDroppingPage) {
+      Button("افصل", role: .destructive) { attempt { try await model.publisher.disconnectFacebook(in: store) } }
+    } message: {
+      Text("الريلز المجدولة على فيسبوك مش هتنزل لحد ما تربطها تاني.")
     }
   }
 
@@ -49,7 +60,7 @@ struct AccountsCard: View {
 
   @ViewBuilder private var install: some View {
     SecretField(title: "مفتاح Cloudflare", text: $cloudflareKey)
-    note("بنستخدمه مرة واحدة ومش بنحفظه. محتاج تعديل لـ Workers Scripts وD1.")
+    note("بنستخدمه مرة واحدة ومش بنحفظه. محتاج تعديل لـ Workers Scripts وWorkers KV Storage وD1.")
     HStack(spacing: 12) {
       Button("شغّل الخدمة") {
         attempt {
@@ -101,6 +112,42 @@ struct AccountsCard: View {
     row("إنستجرام", "الحساب اللي بنرد عليه") {
       Button("اربطه تاني") { isConnecting = true }.buttonStyle(QuietButton())
       Button("افصله") { isDisconnecting = true }.buttonStyle(QuietButton())
+    }
+  }
+
+  // MARK: Facebook
+
+  private static func detail(_ page: Publisher.Page?) -> String {
+    switch page {
+    case nil: "بنشوف حالتها."
+    case Publisher.Page.none?: "مش مربوطة. إنستجرام مش محتاجها."
+    case .on?: "مربوطة، والريلز بتنزل عليها."
+    case .expired?: "الربط انتهى، فالريلز مش هتنزل عليها. اربطها تاني."
+    }
+  }
+
+  @ViewBuilder private var facebook: some View {
+    let page = model.publisher.facebook
+    let isOn = page == .on
+    row("صفحة فيسبوك", Self.detail(page)) {
+      if isOn || page == .expired { Button("افصلها") { isDroppingPage = true }.buttonStyle(QuietButton()) }
+      if !isOn && page != nil && !isAddingPage {
+        Button("اربطها") { isAddingPage = true }.buttonStyle(QuietButton())
+      }
+    }
+    if isAddingPage && !isOn {
+      SecretField(title: "مفتاح فيسبوك", text: $pageKey)
+      LabeledField(title: "رقم الصفحة", text: $pageID, isLatin: true)
+      HStack(spacing: 12) {
+        Button("اربط الصفحة") {
+          attempt {
+            try await model.publisher.connectFacebook(token: pageKey, page: pageID, in: store)
+            (pageKey, pageID, isAddingPage) = ("", "", false)
+          }
+        }
+        .buttonStyle(QuietButton()).disabled(pageKey.isEmpty || pageID.isEmpty)
+        Button("إلغاء") { (pageKey, pageID, isAddingPage) = ("", "", false) }.buttonStyle(QuietButton())
+      }
     }
   }
 

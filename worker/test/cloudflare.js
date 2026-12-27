@@ -33,3 +33,20 @@ export class D1 {
 }
 
 export const refusal = (code, status = 400) => Response.json({ error: { code, message: "refused" } }, { status });
+
+export class KV {
+  map = new Map();
+  async put(key, body, options) {
+    if (options?.expirationTtl < 60) throw new Error("KV keeps at least 60 seconds");
+    this.map.set(key, new Uint8Array(await new Response(body).arrayBuffer()));
+  }
+  async delete(key) { this.map.delete(key); }
+  async get(key, type) {
+    const bytes = this.map.get(key);
+    if (!bytes) return null;
+    if (type === "json") return JSON.parse(new TextDecoder().decode(bytes));
+    return type === "stream" ? new Response(bytes).body : bytes.slice().buffer;
+  }
+}
+/// Only Cloudflare has it.
+globalThis.FixedLengthStream ??= class extends TransformStream { constructor() { super(); } };

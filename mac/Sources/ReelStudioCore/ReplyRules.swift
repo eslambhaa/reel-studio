@@ -152,6 +152,8 @@ public enum SettingKey: String, Sendable {
   case serviceAddress
   /// The rules the service last said it took.
   case sentRules
+  /// Which database the service had the last time.
+  case serviceStore
 }
 
 extension ReelStore {
@@ -227,6 +229,13 @@ extension ReelStore {
 
   public func lastReplyNumber() throws -> Int {
     Int(try database.query("SELECT COALESCE(MAX(id), 0) FROM reply_log") { $0.integer(0) }.first ?? 0)
+  }
+
+  /// After three months only what happened and when stays, for the numbers. Who it was and what they wrote goes.
+  public func forgetOldPeople(at now: Date) throws {
+    try database.run(
+      "UPDATE reply_log SET username = '', comment = '' WHERE at < ? AND username != ''",
+      [.text(StoredDate.text(now.addingTimeInterval(-90 * 86400)))])
   }
 
   public func add(_ entries: [ReplyLogEntry]) throws {

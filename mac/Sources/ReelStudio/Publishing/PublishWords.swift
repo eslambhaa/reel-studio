@@ -1,0 +1,80 @@
+import Foundation
+import ReelStudioCore
+
+extension Post {
+  /// "Scheduled" is said only once the service has it.
+  var badge: Badge {
+    let isWaiting = status == .scheduled && platform.isPublishedByService && delivery.deliveredAt == nil
+    if isWaiting { return Badge(text: "لسه ما اتسلّمش", icon: .upload, ground: .warn, ink: .warnInk) }
+    if status == .scheduled && platform == .tiktok {
+      return Badge(text: "جاهز تنزّله", icon: .clock, ground: .info, ink: .infoInk)
+    }
+    return status.badge
+  }
+
+  /// Why it did not go out, and what to do.
+  var failureText: String? {
+    guard status == .failed else { return nil }
+    let name = platform.title
+    return switch delivery.failure {
+    case "expired": "\(name): الربط انتهى. اربط الحساب تاني من الإعدادات، وبعدها حاول تاني."
+    case "not connected": "\(name): الحساب مش مربوط. اربطه من الإعدادات، وبعدها حاول تاني."
+    case "video": "\(name): رفض الفيديو بعد 3 محاولات. جرّب تاني، ولو اتكرر جرّب فيديو تاني."
+    case "other account": "\(name): ربطت حساب تاني بعد الموافقة، فوقفناه. لو عايزه على الحساب الجديد، حاول تاني."
+    case "not published": "\(name): الرد ضاع، واتأكدنا إنه مانزلش. تقدر تحاول تاني."
+    case let code?: "\(name): رفض النشر (رقم \(code)). راجع صلاحيات التطبيق عند Meta وحاول تاني."
+    case nil: "\(name): مانزلش. حاول تاني."
+    }
+  }
+}
+
+extension Collection<Post> {
+  /// One for the whole reel: the post that needs attention first, then one still waiting to be handed over.
+  var badge: Badge {
+    let leading = PostStatus.leading(map(\.status))
+    let same = filter { $0.status == leading }
+    return (same.first { $0.delivery.deliveredAt == nil } ?? same.first)?.badge ?? leading.badge
+  }
+}
+
+extension Platform {
+  /// What a reel can go to in this version. YouTube joins when it can publish.
+  static let offered: [Platform] = [.instagram, .facebook, .tiktok]
+}
+
+extension Post {
+  /// The platform needs a few minutes before a look at it means anything.
+  func canBeSettled(at now: Date) -> Bool { now.timeIntervalSince(scheduledAt ?? now) > 15 * 60 }
+}
+
+extension Publisher.Step {
+  var text: String {
+    switch self {
+    case .converting(let done): "بنجهّز الفيديو، \(Int(done * 100))%. سيب التطبيق مفتوح."
+    case .uploading(let done): "بيترفع على خدمتك، \(Int(done * 100))%. سيب التطبيق مفتوح."
+    }
+  }
+}
+
+extension Publisher.Problem {
+  var text: String {
+    switch self {
+    case .noService: "متوافق عليه، ومش هينزل لحد ما تشغّل الخدمة وتربط حساباتك."
+    case .notConnected(let platform): "\(platform.title) مش مربوط، فالريل مش هينزل عليه لحد ما تربطه."
+    case .offline: "مستني النت عشان يتسلّم. سيب التطبيق مفتوح لحد ما يخلص."
+    case .service: "الخدمة مش راضية تستلم الريل. بنحاول تاني كل دقيقة، ولو طوّلت شغّلها تاني من الإعدادات."
+    case .full: "المساحة المجانية لخدمتك مليانة بالريلز المستنية. هنكمّل لوحدنا أول ما ريل ينزل ويفضّي مكان."
+    case .noSpace: "مفيش مساحة كفاية على الجهاز لتجهيز الفيديو. فضّي مساحة وهنكمّل لوحدنا."
+    case .video: "مش قادرين نجهّز الفيديو ده للنشر. دوس «عدّل»، وجرّب فيديو تاني."
+    case .tooEarly: "الميعاد بعد أكتر من شهر. هنسلّمه قبلها بـ 30 يوم، فلازم تفتح التطبيق وقتها."
+    }
+  }
+
+  /// The way out is on the settings page.
+  var isAboutAccounts: Bool {
+    switch self {
+    case .noService, .notConnected, .service: true
+    default: false
+    }
+  }
+}
