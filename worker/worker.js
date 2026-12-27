@@ -293,7 +293,7 @@ const routes = {
     const own = host === HOSTS[0];  // an Instagram token knows its own account
     if (!HOSTS.includes(host) || !(own || /^\d{1,40}$/.test(userId)) || !text(token, 2000) || !text(appSecret, 200) || !/^\d{0,40}$/.test(appId)) return refuse("incomplete");
     const at = new Date().toISOString();
-    const account = { host, userId, token, appSecret, appId, renewedAt: at };
+    const account = { host, userId, token, appSecret, appId, connectedAt: at, renewedAt: at };
     try {
       const found = await graph(account, "GET", own ? "me" : userId, { query: { fields: own ? "user_id,username" : "username" } });
       if (own) account.userId = String(found.user_id || "");
@@ -316,7 +316,7 @@ const routes = {
     const account = sealed && await connection(env, sealed);
     const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
     return json({
-      ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, lastCheck: check?.lastCheck ?? null,
+      ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
     });
   },

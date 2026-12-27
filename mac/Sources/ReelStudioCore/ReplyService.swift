@@ -13,13 +13,15 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   public let username: String?
   /// The last time it looked for comments and Instagram answered.
   public let lastCheck: Date?
+  /// When Instagram was connected: a new service has not looked for comments yet.
+  public let connectedAt: Date?
   /// The last time a file went out.
   public let lastReply: Date?
   public let problem: ReplyProblem?
   /// How many words it answers.
   public let reels: Int
 
-  private enum Key: String, CodingKey { case version, connected, username, lastCheck, lastReply, problem, reels }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -29,7 +31,7 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     version = try values.decode(Int.self, forKey: .version)
     isConnected = try values.decode(Bool.self, forKey: .connected)
     username = try values.decodeIfPresent(String.self, forKey: .username)
-    (lastCheck, lastReply) = (try date(.lastCheck), try date(.lastReply))
+    (lastCheck, lastReply, connectedAt) = (try date(.lastCheck), try date(.lastReply), try date(.connectedAt))
     // A newer service can have a problem this app has no name for. It is still a problem.
     problem = try values.decodeIfPresent(String.self, forKey: .problem).map { ReplyProblem(rawValue: $0) ?? .unreachable }
     reels = try values.decode(Int.self, forKey: .reels)

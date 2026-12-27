@@ -138,6 +138,8 @@ public enum SettingKey: String, Sendable {
   case replyTexts
   /// Where the customer's service answers.
   case serviceAddress
+  /// The rules the service last said it took.
+  case sentRules
 }
 
 extension ReelStore {

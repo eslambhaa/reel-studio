@@ -239,6 +239,7 @@ test("connecting checks the account first, and a refused one changes nothing", a
 test("a refused token is reported as expired in the status", async () => {
   await ready();
   assert.equal((await read("GET", "/status")).problem, null);
+  assert.ok(Date.now() - new Date((await read("GET", "/status")).connectedAt) < 60_000);
   ig.answer = () => refusal(190, 401);
   await sweep(env, now);
   assert.deepEqual(await read("GET", "/status").then((s) => [s.problem, s.lastCheck]), ["expired", null]);
