@@ -3,7 +3,8 @@ import SwiftUI
 
 extension Screen {
   var title: String {
-    switch tab {
+    if self == .setup { return "التجهيز" }
+    return switch tab {
     case .settings: "الإعدادات"
     case .replies: "الردود"
     case .stats: "التحليلات"

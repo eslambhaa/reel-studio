@@ -6,8 +6,6 @@ import SwiftUI
 struct AccountsCard: View {
   let model: AppModel
   let store: ReelStore
-  @State private var cloudflareKey = ""
-  @State private var keys = InstagramKeys()
   @State private var isWorking = false
   @State private var isAddingPage = false
   @State private var isDroppingPage = false
@@ -57,58 +55,24 @@ struct AccountsCard: View {
 
   // MARK: Service
 
-  @ViewBuilder private var install: some View {
-    SecretField(title: "مفتاح Cloudflare", text: $cloudflareKey)
-    note("بنستخدمه مرة واحدة ومش بنحفظه. محتاج تعديل لـ Workers Scripts وWorkers KV Storage وD1.")
-    HStack(spacing: 12) {
-      Button("شغّل الخدمة") {
-        attempt {
-          try await replies.install(key: cloudflareKey, in: store)
-          (cloudflareKey, isInstalling) = ("", false)
-        }
-      }
-      .buttonStyle(PrimaryButton()).disabled(cloudflareKey.allSatisfy(\.isWhitespace))
-      link("اعمل المفتاح", "https://dash.cloudflare.com/profile/api-tokens")
-      if isInstalling { Button("إلغاء") { (cloudflareKey, isInstalling) = ("", false) }.buttonStyle(QuietButton()) }
-    }
+  private var install: some View {
+    ServiceForm(model: model, store: store, onCancel: isInstalling ? { isInstalling = false } : nil) { isInstalling = false }
   }
 
   private var installed: some View {
-    row("خدمة الردود", "على حسابك في Cloudflare") {
+    row("خدمة الردود والنشر", "على حسابك في Cloudflare") {
       Button("شغّلها تاني") { isInstalling = true }.buttonStyle(QuietButton())
     }
   }
 
   // MARK: Instagram
 
-  @ViewBuilder private var connect: some View {
-    if let forMeta = replies.forMeta {
-      copyRow("عنوان الإشعارات", forMeta.webhook)
-      copyRow("كلمة التأكيد", forMeta.word, isSecret: true)
-      copyRow("عنوان سياسة الخصوصية", forMeta.privacy)
-    }
-    SecretField(title: "مفتاح إنستجرام", text: $keys.token)
-    SecretField(title: "المفتاح السري للتطبيق", text: $keys.appSecret)
-    if keys.isFacebook {
-      LabeledField(title: "رقم التطبيق", text: $keys.appID, isLatin: true)
-      LabeledField(title: "رقم حساب إنستجرام", text: $keys.userID, isLatin: true)
-    }
-    note("المفاتيح بتتقفل بتشفير على حسابك انت. مش بتوصل لحد تاني.")
-    HStack(spacing: 12) {
-      Button("اربط إنستجرام") {
-        attempt {
-          try await replies.connect(keys, in: store)
-          (keys, isConnecting) = (InstagramKeys(), false)
-        }
-      }
-      .buttonStyle(PrimaryButton()).disabled(!keys.isComplete)
-      link("افتح صفحة Meta", "https://developers.facebook.com/apps/")
-      if isConnecting { Button("إلغاء") { (keys, isConnecting) = (InstagramKeys(), false) }.buttonStyle(QuietButton()) }
-    }
+  private var connect: some View {
+    InstagramForm(model: model, store: store, onCancel: isConnecting ? { isConnecting = false } : nil) { isConnecting = false }
   }
 
   private var connected: some View {
-    row("إنستجرام", "الحساب اللي بنرد عليه") {
+    row("إنستجرام", "الحساب اللي بننشر عليه وبنرد") {
       Button("اربطه تاني") { isConnecting = true }.buttonStyle(QuietButton())
       Button("افصله") { isDisconnecting = true }.buttonStyle(QuietButton())
     }
@@ -163,22 +127,6 @@ struct AccountsCard: View {
       actions()
     }
     .frame(minHeight: 56)
-  }
-
-  private func copyRow(_ title: String, _ value: String, isSecret: Bool = false) -> some View {
-    row(title, isSecret ? String(repeating: "•", count: 12) : value) {
-      Button("انسخ") {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-      }
-      .buttonStyle(QuietButton()).accessibilityLabel("انسخ \(title)")
-    }
-  }
-
-  private func note(_ text: String) -> some View { Text(text).font(.plex(13)).foregroundStyle(.token(.muted)) }
-
-  private func link(_ title: String, _ address: String) -> some View {
-    Button(title) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }.buttonStyle(QuietButton())
   }
 
   private func attempt(_ work: @escaping () async throws -> Void) {

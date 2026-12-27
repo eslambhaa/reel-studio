@@ -34,6 +34,15 @@ final class Replies {
     /// This Mac cannot ask it now. The replies do not need this Mac. `isBehind`: a change here has not reached it.
     case unknown(isBehind: Bool)
 
+    /// For a report: short, and without the account's name.
+    var name: String {
+      switch self {
+      case .working: "working"
+      case .stopped(let why): "stopped \(why)"
+      default: "\(self)"
+      }
+    }
+
     /// Connected and answering.
     var isConnected: Bool {
       switch self {

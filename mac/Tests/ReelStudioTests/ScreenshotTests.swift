@@ -15,7 +15,7 @@ import Testing
     /// name, theme, size. A name starts with its screen.
     nonisolated static let shots: [(String, AppTheme, CGSize)] =
       AppTheme.allCases.map { ("home-\($0.rawValue)", $0, CGSize(width: 1280, height: 820)) }
-      + ["reels", "settings", "empty", "error", "new", "new-filled", "review", "approved", "missed", "replies", "replies-working", "stats"].map {
+      + ["reels", "settings", "empty", "error", "new", "new-filled", "review", "approved", "missed", "replies", "replies-working", "stats", "setup"].map {
         ($0, .paper, CGSize(width: 1280, height: 820))
       }
       + [
@@ -80,6 +80,10 @@ import Testing
         try await model.replies.install(key: "k", in: store)
         await model.show(.replies)
       case "replies": await model.show(.replies)
+      case "setup":
+        await model.noteSetup()
+        await model.confirmAccount()
+        await model.show(.setup)
       case "stats":
         let store = try #require(model.library?.store)
         try await store.absorb(Demo.numbers(now: .now))

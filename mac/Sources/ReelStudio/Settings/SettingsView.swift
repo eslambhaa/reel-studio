@@ -58,6 +58,7 @@ struct SettingsView: View {
         AccountsCard(model: model, store: library.store)
       }
       CaptionKeyCard()
+      HelpCard(model: model)
       Card("الريل الجديد", .play) {
         Text("المختار من الأول في كل ريل جديد.").font(.plex(13)).foregroundStyle(.token(.muted))
         ForEach(Platform.offered, id: \.self) { PlatformDefault(platform: $0) }
