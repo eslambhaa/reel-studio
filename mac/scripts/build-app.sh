@@ -9,6 +9,11 @@ if [ "${1:-}" = "--demo" ]; then
   name="Reel Studio Demo" id=com.eslambahaa.reelstudio.demo config=debug
   environment="<key>LSEnvironment</key><dict><key>REELSTUDIO_DEMO</key><string>1</string></dict>"
 fi
+# Without licence.pub the app asks for no purchase key, and without feed.url it never looks for a newer version.
+if [ "${1:-}" != "--demo" ]; then
+  [ ! -s licence.pub ] || environment="$environment<key>ReelStudioLicenceKey</key><string>$(tr -d '[:space:]' < licence.pub)</string>"
+  [ ! -s feed.url ] || environment="$environment<key>ReelStudioFeed</key><string>$(tr -d '[:space:]' < feed.url)</string>"
+fi
 app="build/$name.app"
 swift build -c "$config" --product ReelStudio
 rm -rf "$app"
@@ -36,10 +41,15 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleLocalizations</key><array><string>ar</string></array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>ReelStudioBuilt</key><string>$(date -u +%Y-%m-%d)</string>
   $environment
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist" > /dev/null
-codesign --force --options runtime -s - "$app"
+if [ -n "${SIGN_ID:-}" ]; then
+  codesign --force --options runtime --timestamp -s "$SIGN_ID" "$app"
+else
+  codesign --force --options runtime -s - "$app"
+fi
 codesign --verify --strict "$app"
 echo "Built $app ($version)"

@@ -25,17 +25,16 @@ struct ServiceForm: View {
   let store: ReelStore
   var onCancel: (() -> Void)?
   var onDone: () -> Void = {}
-  @State private var key = ""
   @State private var failure: String?
   @State private var isWorking = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      SecretField(title: "مفتاح Cloudflare", text: $key)
+      SecretField(title: "مفتاح Cloudflare", text: Bindable(model.replies).typedCloudflareKey)
       Note("الصفحة بتفتح والصلاحيات التلاتة مختارة. كمّل للملخص، واعمل المفتاح، وانسخه هنا. بنستخدمه مرة واحدة ومش بنحفظه.")
       if let failure { WarningRow(text: failure, isBad: true) }
       HStack(spacing: 12) {
-        Button("شغّل الخدمة") { install() }.buttonStyle(PrimaryButton()).disabled(key.allSatisfy(\.isWhitespace))
+        Button("شغّل الخدمة") { install() }.buttonStyle(PrimaryButton()).disabled(model.replies.typedCloudflareKey.allSatisfy(\.isWhitespace))
         Button("اعمل المفتاح") { NSWorkspace.shared.open(SetupLinks.cloudflareKey) }.buttonStyle(QuietButton())
         if let onCancel { Button("إلغاء", action: onCancel).buttonStyle(QuietButton()) }
       }
@@ -48,8 +47,8 @@ struct ServiceForm: View {
     Task {
       (failure, isWorking) = (nil, true)
       do {
-        try await model.replies.install(key: key, in: store)
-        key = ""
+        try await model.replies.install(key: model.replies.typedCloudflareKey, in: store)
+        model.replies.typedCloudflareKey = ""
         await model.noteSetup()
         onDone()
       } catch { failure = Failure.setup(error) }
@@ -64,11 +63,13 @@ struct InstagramForm: View {
   let store: ReelStore
   var onCancel: (() -> Void)?
   var onDone: () -> Void = {}
-  @State private var keys = InstagramKeys()
   @State private var failure: String?
   @State private var isWorking = false
 
+  private var keys: InstagramKeys { model.replies.typedKeys }
+
   var body: some View {
+    let typed = Bindable(model.replies).typedKeys
     VStack(alignment: .leading, spacing: 12) {
       if let forMeta = model.replies.forMeta {
         Note("Meta هتطلب منك التلات حاجات دول في صفحة تطبيقك:")
@@ -77,11 +78,11 @@ struct InstagramForm: View {
         CopyRow(title: "عنوان سياسة الخصوصية", value: forMeta.privacy)
         Note("وهات منها دول:")
       }
-      SecretField(title: "مفتاح إنستجرام", text: $keys.token)
-      SecretField(title: "المفتاح السري للتطبيق", text: $keys.appSecret)
+      SecretField(title: "مفتاح إنستجرام", text: typed.token)
+      SecretField(title: "المفتاح السري للتطبيق", text: typed.appSecret)
       if keys.isFacebook {
-        LabeledField(title: "رقم التطبيق", text: $keys.appID, isLatin: true)
-        LabeledField(title: "رقم حساب إنستجرام", text: $keys.userID, isLatin: true)
+        LabeledField(title: "رقم التطبيق", text: typed.appID, isLatin: true)
+        LabeledField(title: "رقم حساب إنستجرام", text: typed.userID, isLatin: true)
       }
       Note("المفاتيح بتتقفل بتشفير على حسابك انت. مش بتوصل لحد تاني.")
       if let failure { WarningRow(text: failure, isBad: true) }
@@ -100,7 +101,7 @@ struct InstagramForm: View {
       (failure, isWorking) = (nil, true)
       do {
         try await model.replies.connect(keys, in: store)
-        keys = InstagramKeys()
+        model.replies.typedKeys = InstagramKeys()
         await model.noteSetup()
         onDone()
       } catch { failure = Failure.setup(error) }
@@ -144,6 +145,8 @@ struct CopyRow: View {
       Spacer()
       Button(isCopied ? "اتنسخ" : "انسخ") {
         NSPasteboard.general.clearContents()
+        // Asks clipboard managers not to keep it: nspasteboard.org
+        if isSecret { NSPasteboard.general.setString("", forType: .init("org.nspasteboard.ConcealedType")) }
         NSPasteboard.general.setString(value, forType: .string)
         isCopied = true
       }

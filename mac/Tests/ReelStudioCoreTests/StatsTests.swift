@@ -3,9 +3,9 @@ import Testing
 
 @testable import ReelStudioCore
 
-/// Noon, 28 December 2026.
-private let now = Date(timeIntervalSince1970: 1_798_459_200)
-private func day(_ ago: Int) -> String { NumberDay.name(NumberDay.adding(-ago, to: now)) }
+/// Noon, 29 December 2026. `day(0)` is the 28th: the last one that is over.
+private let now = Date(timeIntervalSince1970: 1_798_545_600)
+private func day(_ ago: Int) -> String { NumberDay.name(NumberDay.adding(-ago - 1, to: now)) }
 private func media(_ id: String, daysAgo: Int) -> AccountNumbers.Media {
   AccountNumbers.Media(id: id, platform: .instagram, at: "\(day(daysAgo))T09:00:00.000Z")
 }
@@ -62,6 +62,40 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
     #expect(whole.totalBefore == 70 && whole.change == 0 && whole.points.allSatisfy { $0.before == 10 })
   }
 
+  /// A hundred views every day, whatever happens to the measuring.
+  @Test func aSteadyAccountIsNeverSaidToRiseOrFall() {
+    func steady(_ days: [Int]) -> AccountNumbers {
+      AccountNumbers(media: [media("a", daysAgo: 90)], numbers: days.map { line($0, "a", (60 - $0) * 100) })
+    }
+    let all = Array((-1...40).reversed())
+    #expect(Stats(steady(all), files: [], period: .week, now: now).views.change == 0, "with today half measured")
+    for missing in [[0, 1, 2, 3], [3], [8, 9, 10], [14]] {
+      let views = Stats(steady(all.filter { !missing.contains($0) }), files: [], period: .week, now: now).views
+      #expect(views.change == nil, "\(missing)")
+    }
+    #expect(Stats(steady(all.filter { $0 != 15 }), files: [], period: .week, now: now).views.change == 0)
+  }
+
+  @Test func aPostSeenLateBringsNoFalseDay() {
+    let numbers = AccountNumbers(
+      media: [media("old", daysAgo: 40), media("late", daysAgo: 12)],
+      numbers: [line(6, "old", 10), line(5, "old", 20), line(2, "old", 20), line(2, "late", 80_000), line(1, "late", 80_050)])
+    #expect(Stats(numbers, files: [], period: .week, now: now).views.total == 60)
+  }
+
+  @Test func withoutViewsTheLikesStillShow() {
+    var numbers = AccountNumbers(media: [media("a", daysAgo: 3), media("b", daysAgo: 3)], numbers: [line(0, "a", nil), line(0, "b", nil)])
+    (numbers.numbers[0].likes, numbers.numbers[1].likes) = (5, 500)
+    let best = Stats(numbers, files: [], period: .week, now: now).best
+    #expect(best.map(\.id) == ["b", "a"] && best[0].gained == nil && best[0].views == nil)
+  }
+
+  @Test func aMissingLastNumberDoesNotShrinkTheTotal() {
+    let numbers = AccountNumbers(
+      media: [media("a", daysAgo: 40)], numbers: [line(2, "a", 50_000), line(1, "a", 50_300), line(0, "a", nil)])
+    #expect(Stats(numbers, files: [], period: .week, now: now).best.first?.views == 50_300)
+  }
+
   @Test func followersCanGoDown() {
     let numbers = AccountNumbers(days: [
       .init(day: day(2), followers: 100), .init(day: day(1), followers: 110), .init(day: day(0), followers: 104),
@@ -71,7 +105,8 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
   }
 
   @Test func filesAreCountedFromTheFirstOne() {
-    let files = [now, now.addingTimeInterval(-60), now.addingTimeInterval(-2 * 86400)]
+    let yesterday = now.addingTimeInterval(-86400)
+    let files = [now, yesterday, yesterday.addingTimeInterval(-60), yesterday.addingTimeInterval(-2 * 86400)]
     let series = Stats(AccountNumbers(), files: files, period: .week, now: now).files
     #expect(series.points.map(\.value) == [nil, nil, nil, nil, 1, 0, 2] && series.total == 3)
   }
@@ -89,6 +124,12 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
       #expect(read.numbers == [line(0, "a", 9)] && read.media == [media("a", daysAgo: 1)])
       #expect(read.days == [.init(day: day(0), followers: nil)])
       #expect(try await store.lastNumberDay() == day(0))
+      #expect(try await store.startNumbers(for: "1") == false)
+      #expect(try await store.startNumbers(for: "1") == false)
+      #expect(try await store.startNumbers(for: nil) == false)
+      #expect(try await store.startNumbers(for: "2"))
+      let none = try await store.numbers(at: now)
+      #expect(none.numbers.isEmpty && none.days.isEmpty && none.media.isEmpty)
       let sent = ReplyLogEntry(id: 1, ruleID: UUID(), username: "", comment: "", result: .fileSent, at: now)
       let other = ReplyLogEntry(id: 2, ruleID: UUID(), username: "", comment: "", result: .sent, at: now)
       try await store.add([sent, other])

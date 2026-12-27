@@ -42,6 +42,7 @@ final class AppModel {
   private(set) var newReel = NewReel()
   let replies: Replies
   let publisher: Publisher
+  let licensing: Licensing
   /// Set by a page with something to save. false: the save failed, so stay.
   @ObservationIgnored var leave: (() async -> Bool)?
 
@@ -62,10 +63,12 @@ final class AppModel {
   @ObservationIgnored private var opening: Task<Library, any Error>?
 
   init(
-    replies: Replies = Replies(), publisher: Publisher? = nil, open: @escaping @Sendable () async throws -> Library
+    replies: Replies = Replies(), publisher: Publisher? = nil, licensing: Licensing? = nil,
+    open: @escaping @Sendable () async throws -> Library
   ) {
     (self.replies, self.open) = (replies, open)
     self.publisher = publisher ?? Publisher(replies: replies)
+    self.licensing = licensing ?? Licensing()
   }
 
   // MARK: Setup
@@ -73,10 +76,18 @@ final class AppModel {
   private(set) var setup = SetupProgress()
   private(set) var hasReadSetup = false
   private(set) var feed: Feed?
+  /// A form the health check asked the accounts card to open.
+  var wantedForm: Replies.State.Fix?
 
   /// Where the newest version and the videos are written. Without it the app does not mention either.
   nonisolated static var feedAddress: URL? {
     (Bundle.main.object(forInfoDictionaryKey: "ReelStudioFeed") as? String).flatMap(URL.init(string:))
+  }
+
+  /// A newer version than this one, and where it is.
+  var update: (version: String, download: URL)? {
+    guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
+    return feed?.update(from: current, paidUntil: licensing.state == .notNeeded ? nil : licensing.paidUntil ?? .distantPast)
   }
 
   func readFeed() async {
@@ -89,10 +100,11 @@ final class AppModel {
   /// Looks at what works, and remembers it.
   func noteSetup() async {
     guard let store = library?.store else { return }
-    if !hasReadSetup, let saved = try? await store.setting(.setup, as: SetupProgress?.self) {
-      setup = saved ?? SetupProgress()
+    if !hasReadSetup {
+      // Not read is not the same as not started: writing now would lose how far they got.
+      guard let saved = try? await store.setup() else { return }
+      (setup, hasReadSetup) = (saved, true)
     }
-    hasReadSetup = true
     switch replies.state {
     case .loading, .notInstalled, .unknown, .stopped(.notOurs), .stopped(.keys): break
     case .working, .unconfirmed, .stopped(.instagram), .stopped(.silent): await see(.instagram)
@@ -125,6 +137,9 @@ final class AppModel {
 
   private(set) var numbers = AccountNumbers()
   private(set) var filesSent: [Date] = []
+  /// Why there are no views, when waiting will not bring them.
+  enum NumbersProblem { case permission, oldService }
+  private(set) var numbersProblem: NumbersProblem?
 
   /// Everything that went out or stopped, newest first.
   var history: [(reel: Reel, post: Post, date: Date?)] {
@@ -147,12 +162,20 @@ final class AppModel {
     do {
       var since = try await store.lastNumberDay()
       for _ in 0..<20 {
-        let page = try await service.numbers(since: since)
+        var page = try await service.numbers(since: since)
+        if try await store.startNumbers(for: page.account) {
+          since = try await store.lastNumberDay()
+          page = try await service.numbers(since: since)
+        }
         try await store.absorb(page)
+        numbersProblem = page.refused == true ? .permission : nil
         guard page.more, let last = page.numbers.last?.day, last > since else { break }
         since = last
       }
-    } catch { return }  // again in half an hour
+    } catch {
+      if error as? ServiceError == .missing { numbersProblem = .oldService }
+      return  // again in half an hour
+    }
     await loadNumbers()
   }
 
@@ -197,6 +220,8 @@ final class AppModel {
 
   func load(at now: Date = .now) async {
     defer { isLoaded = true }
+    // Opening the file can upgrade it, and then the older version that the customer paid for could not read it.
+    guard licensing.state.isOpen else { return }
     do {
       let library = try await opened()
       let read = try await library.store.library(at: now)

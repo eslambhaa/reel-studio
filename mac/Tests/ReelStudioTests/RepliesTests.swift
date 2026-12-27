@@ -203,7 +203,7 @@ extension FakeHTTP {
 
   /// The button in the message reaches the service only through Instagram's own signals.
   @Test func notCalledWorkingUntilInstagramHasSpoken() async throws {
-    try await withReplies(service(event: "null")) { replies, _, _ in #expect(replies.state == .unconfirmed) }
+    try await withReplies(service(event: "null")) { replies, _, _ in #expect(replies.state == .unconfirmed(isSubscribed: true)) }
     let bad = service(event: "null", badSignature: #""2026-12-27T12:00:00.000Z""#)
     try await withReplies(bad) { replies, _, _ in #expect(replies.state == .stopped(.wrongSecret)) }
   }

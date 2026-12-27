@@ -70,7 +70,13 @@ struct SettingsView: View {
         }
       }
       Card("عن التطبيق", .info) {
-        row(AppInfo.name, version) { EmptyView() }
+        row(AppInfo.name, version) {
+          if let update = model.update { Button("حمّل نسخة \(update.version)") { NSWorkspace.shared.open(update.download) } }
+        }
+        if model.licensing.state != .notNeeded {
+          Rectangle().fill(.token(.border)).frame(height: 1)
+          row("الترخيص", model.licensing.state.text) { EmptyView() }
+        }
         ForEach(Licence.allCases, id: \.self) { licence in
           Rectangle().fill(.token(.border)).frame(height: 1)
           row(licence.title, licence.detail) {

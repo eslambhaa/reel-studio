@@ -26,6 +26,10 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
     }
   }
   public var more: Bool
+  /// Whose they are.
+  public var account: String?
+  /// Instagram does not let the app see views: a permission is missing.
+  public var refused: Bool?
   public var days: [Day]
   public var media: [Media]
   public var numbers: [Line]
@@ -36,8 +40,8 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
 }
 
 /// Days as the service names them.
-enum NumberDay {
-  static let calendar: Calendar = {
+public enum NumberDay {
+  public static let calendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = .gmt
     return calendar
@@ -65,9 +69,10 @@ public struct Stats: Sendable {
     public let points: [Point]
     /// nil: nothing was measured.
     public let total: Int?
+    /// nil unless every day of both periods was measured: anything less would show a rise or a fall that never was.
     public let totalBefore: Int?
 
-    /// How much more than before, as a part of it. nil when there is nothing fair to compare with.
+    /// How much more than before, as a part of it.
     public var change: Double? {
       guard let total, let totalBefore, totalBefore > 0 else { return nil }
       return Double(total - totalBefore) / Double(totalBefore)
@@ -76,10 +81,10 @@ public struct Stats: Sendable {
 
   public struct Best: Equatable, Identifiable, Sendable {
     public let media: AccountNumbers.Media
-    /// In this period.
-    public let gained: Int
+    /// Views in this period. nil when views are not given at all, and then the posts are in order of likes and comments.
+    public let gained: Int?
     /// Since it went out.
-    public let views: Int
+    public let views: Int?
     public let likes, comments: Int?
     public var id: String { media.id }
   }
@@ -89,19 +94,21 @@ public struct Stats: Sendable {
   public let followers: Series
   public let best: [Best]
 
+  /// Whole days only, so up to yesterday: a day that is not over is always behind the ones before it.
   /// `files`: when each file went out.
   public init(_ numbers: AccountNumbers, files: [Date], period: Period, now: Date) {
     let today = NumberDay.calendar.startOfDay(for: now)
-    let days = (0..<period.rawValue * 2).map { NumberDay.adding($0 - period.rawValue * 2 + 1, to: today) }
+    let days = (0..<period.rawValue * 2).map { NumberDay.adding($0 - period.rawValue * 2, to: today) }
+    let dayBefore = NumberDay.name(NumberDay.adding(-1, to: days[0]))
 
-    func series(_ gains: [String: Int], measuredFrom first: String?, isMeasured: (String) -> Bool) -> Series {
+    /// `wasSeen`: a gain on the first day is that day's own only if the day before it was measured too.
+    func series(_ gains: [String: Int], isMeasured: (String) -> Bool, wasSeen: (String) -> Bool) -> Series {
       let values = days.map { day -> Int? in
         let name = NumberDay.name(day)
         return isMeasured(name) ? gains[name] ?? 0 : nil
       }
       let (old, new) = (values.prefix(period.rawValue), values.suffix(period.rawValue))
-      // A period that was only partly measured would make this one look better than it is.
-      let isFair = first.map { $0 <= NumberDay.name(days[0]) } ?? false
+      let isFair = !values.contains(nil) && wasSeen(dayBefore)
       let known = new.compactMap(\.self)
       return Series(
         points: zip(days.suffix(period.rawValue), zip(new, old)).map {
@@ -110,17 +117,22 @@ public struct Stats: Sendable {
         total: known.isEmpty ? nil : known.reduce(0, +), totalBefore: isFair ? old.compactMap(\.self).reduce(0, +) : nil)
     }
 
-    // Views. What a post had when it was first seen was gained before, unless it is new itself.
+    // Views. What a post had when it was first seen was gained before, unless it had just gone out.
     let media = Dictionary(numbers.media.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
     var gains: [String: Int] = [:]
     var byMedia: [String: [(day: String, gained: Int)]] = [:]
+    var lastViews: [String: Int] = [:]
     var measured: Set<String> = []
-    let firstDay = numbers.numbers.lazy.filter { $0.views != nil }.map(\.day).min()
+    let seen = Set(numbers.numbers.lazy.filter { $0.views != nil }.map(\.day))
     for (id, lines) in Dictionary(grouping: numbers.numbers, by: \.media) {
       var last: Int?
       for line in lines.sorted(by: { $0.day < $1.day }) {
         guard let views = line.views else { continue }
-        let isNew = last == nil && (media[id].map { String($0.at.prefix(10)) >= (firstDay ?? "") } ?? false)
+        let isNew =
+          last == nil
+          && (media[id].flatMap { NumberDay.date(String($0.at.prefix(10))) }.flatMap { out in
+            NumberDay.date(line.day).map { $0.timeIntervalSince(out) <= 86400 }
+          } ?? false)
         if last != nil || isNew {
           let gained = max(0, views - (last ?? 0))
           gains[line.day, default: 0] += gained
@@ -129,14 +141,16 @@ public struct Stats: Sendable {
         }
         last = max(views, last ?? 0)
       }
+      lastViews[id] = last
     }
-    // The first day has nothing to be compared with, so gains start from the day after.
-    let second = firstDay.flatMap(NumberDay.date).map { NumberDay.name(NumberDay.adding(1, to: $0)) }
-    views = series(gains, measuredFrom: second, isMeasured: measured.contains)
+    // The first day has nothing to be compared with, so it only counts as seen.
+    if let first = seen.min() { measured.remove(first) }
+    views = series(gains, isMeasured: measured.contains, wasSeen: seen.contains)
 
     let fileDays = Dictionary(grouping: files.map(NumberDay.name), by: \.self).mapValues(\.count)
     let firstFile = fileDays.keys.min()
-    self.files = series(fileDays, measuredFrom: firstFile) { day in firstFile.map { $0 <= day } ?? false }
+    let hasFiles = { (day: String) in firstFile.map { $0 <= day } ?? false }
+    self.files = series(fileDays, isMeasured: hasFiles, wasSeen: { _ in true })
 
     var followerGains: [String: Int] = [:]
     var lastFollowers: Int?
@@ -145,15 +159,23 @@ public struct Stats: Sendable {
       if let lastFollowers { followerGains[day.day] = count - lastFollowers }
       lastFollowers = count
     }
-    followers = series(followerGains, measuredFrom: followerGains.keys.min()) { followerGains[$0] != nil }
+    let followerDays = Set(numbers.days.filter { $0.followers != nil }.map(\.day))
+    followers = series(followerGains, isMeasured: { followerGains[$0] != nil }, wasSeen: followerDays.contains)
 
     let start = NumberDay.name(days[period.rawValue])
     let latest = Dictionary(grouping: numbers.numbers, by: \.media).compactMapValues { $0.max { $0.day < $1.day } }
-    best = byMedia.compactMap { id, days -> Best? in
-      let gained = days.filter { $0.day >= start }.map(\.gained).reduce(0, +)
-      guard gained > 0, let media = media[id], let line = latest[id] else { return nil }
-      return Best(media: media, gained: gained, views: line.views ?? gained, likes: line.likes, comments: line.comments)
-    }.sorted { ($0.gained, $1.id) > ($1.gained, $0.id) }
+    if seen.isEmpty {
+      best = latest.compactMap { id, line -> Best? in
+        guard let media = media[id], (line.likes ?? 0) + (line.comments ?? 0) > 0 else { return nil }
+        return Best(media: media, gained: nil, views: nil, likes: line.likes, comments: line.comments)
+      }.sorted { (($0.likes ?? 0) + ($0.comments ?? 0), $1.id) > (($1.likes ?? 0) + ($1.comments ?? 0), $0.id) }
+    } else {
+      best = byMedia.compactMap { id, days -> Best? in
+        let gained = days.filter { $0.day >= start }.map(\.gained).reduce(0, +)
+        guard gained > 0, let media = media[id], let line = latest[id] else { return nil }
+        return Best(media: media, gained: gained, views: lastViews[id], likes: line.likes, comments: line.comments)
+      }.sorted { ($0.gained ?? 0, $1.id) > ($1.gained ?? 0, $0.id) }
+    }
   }
 }
 
@@ -179,6 +201,20 @@ extension ReelStore {
             + [line.views, line.reach, line.saves, line.shares, line.likes, line.comments].map(SQLValue.init))
       }
     }
+  }
+
+  /// Another account than the one these numbers are from? Then they go, and the service is asked from the beginning.
+  public func startNumbers(for account: String?) throws -> Bool {
+    guard let account else { return false }
+    let known = try setting(.numbersAccount, as: String.self)
+    guard known != account else { return false }
+    try database.transaction {
+      if known != nil {
+        for table in ["account_days", "account_media", "media_numbers"] { try database.execute("DELETE FROM \(table)") }
+      }
+      try set(account, for: .numbersAccount)
+    }
+    return known != nil
   }
 
   /// The day to ask the service from: the last one it gave, which may not have been over.
