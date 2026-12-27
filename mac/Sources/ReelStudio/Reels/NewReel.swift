@@ -76,10 +76,7 @@ final class NewReel {
         throw error
       }
       library.media.keep(id)
-      if var idea {
-        idea.isDone = true
-        try? await library.store.save(idea)
-      }
+      if let idea { try? await library.store.finishIdea(idea.id) }
       library.media.unstage(video)
       return id
     } catch {

@@ -23,7 +23,7 @@ struct IdeasView: View {
         HStack(spacing: 12) {
           Button(suggested.isEmpty ? "اقترح أفكار من اللي نجح" : "اقترح غيرهم") { suggest() }.buttonStyle(QuietButton())
           if isWorking { ProgressView().controlSize(.small).accessibilityLabel("بنفكّر في أفكار") }
-          Note("عناوين ريلزك وأفكارك بس اللي بتتبعت لجوجل.")
+          Note("أول سطر من كابشن أحسن ريلزك، وأفكارك، بيتبعتوا لجوجل.")
         }
         ForEach(suggested, id: \.self) { idea in
           HStack {
@@ -69,7 +69,9 @@ struct IdeasView: View {
           Button("من غير يوم") { change(idea) { $0.day = nil } }
         }
         .fixedSize().font(.plex(15)).accessibilityLabel("يوم الفكرة: \(idea.title)")
-        Button("ابدأ الريل") { Task { await model.startReel(from: idea) } }.buttonStyle(QuietButton())
+        Button("ابدأ الريل") {
+          Task { if await !model.startReel(from: idea) { failure = "عندك ريل جديد لسه ما اتحفظش. احفظه الأول، وبعدها ابدأ من الفكرة دي." } }
+        }.buttonStyle(QuietButton())
           .accessibilityLabel("ابدأ ريل من: \(idea.title)")
       }
       Button {

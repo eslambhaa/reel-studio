@@ -299,7 +299,7 @@ final class AppModel {
     if let leave, await !leave() { return }
     leave = nil
     openEditor = nil
-    if next == .newReel && newReel.isUntouched && newReel.idea == nil { newReel = NewReel() }  // settings may have changed
+    if next == .newReel && newReel.isUntouched { newReel = NewReel(from: startingIdea) }  // settings may have changed
     if next == .newReel && publisher.channel == nil { newReel.draft.platforms.remove(.youtube) }
     screen = next
   }
@@ -315,11 +315,15 @@ final class AppModel {
     await show(thenReview ? .reel(id) : .reels)
   }
 
-  func startReel(from idea: Idea) async {
-    // One that is being written stays: it is shown instead.
-    if newReel.isUntouched { newReel = NewReel(from: idea) }
+  /// false: another new reel is being written, and it stays.
+  func startReel(from idea: Idea) async -> Bool {
+    guard newReel.isUntouched else { return false }
+    startingIdea = idea
     await show(.newReel)
+    startingIdea = nil
+    return true
   }
+  @ObservationIgnored private var startingIdea: Idea?
 
   func saveBatch() async {
     guard let library else { return }
@@ -344,7 +348,11 @@ final class AppModel {
     var left: [String] = []
     for entry in seen {
       var info: VideoInfo?
-      if let file = library.media.url(entry.reel.videoPath) { info = try? await MediaStore.info(of: file) }
+      if let file = library.media.url(entry.reel.videoPath), !entry.reel.isCarousel { info = try? await MediaStore.info(of: file) }
+      if !([entry.reel.coverPath].compactMap(\.self) + entry.reel.slides).allSatisfy(library.media.isThere) {
+        left.append("«\(entry.reel.title)»: الغلاف أو صورة من الصور مش موجودة.")
+        continue
+      }
       if let problem = entry.draft.problems(video: info, now: .now).first(where: \.blocks) {
         left.append("«\(entry.reel.title)»: \(problem.text)")
         continue

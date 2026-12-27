@@ -12,6 +12,7 @@ struct BatchView: View {
     StepPage {
       PageHeader("كذا ريل مرة واحدة", "اختار الفيديوهات، والتطبيق يوزّعها على الأيام. مش هينزل حاجة غير لما توافق.")
       if !form.refused.isEmpty { WarningRow(text: "مش قادرين نفتح: \(form.refused.joined(separator: "، ")).") }
+      if form.extra > 0 { WarningRow(text: "آخر \(form.extra) فيديو ما اتضافوش: المرة الواحدة لحد \(BatchForm.most). احفظ دول وضيف الباقي.") }
       if form.isUntouched {
         well
       } else {

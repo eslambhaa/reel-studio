@@ -16,6 +16,7 @@ private final class FakeService: Sendable {
     var losesAnswers = false
     var facebook = true
     var account = "100"
+    var version = 5
     var cancels: [String: Int] = [:]
     var stopAtPiece: Int?
     var store = "one"
@@ -47,7 +48,7 @@ private final class FakeService: Sendable {
       switch (call.method, call.path) {
       case ("GET", "/status"):
         let page = state.facebook ? #""صفحتي""# : "null"
-        return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "account": \#(state.account.isEmpty ? "null" : "\"\(state.account)\""), "facebook": \#(page), "page": \#(state.facebook ? "\"900\"" : "null"), "reels": 0}"#)
+        return .json(#"{"version": \#(state.version), "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "account": \#(state.account.isEmpty ? "null" : "\"\(state.account)\""), "facebook": \#(page), "page": \#(state.facebook ? "\"900\"" : "null"), "reels": 0}"#)
       case ("GET", "/posts"): return .json(#"{"ok": true, "store": "\#(state.store)", "posts": [\#(state.orders.values.joined(separator: ","))]}"#)
       case ("PUT", let path) where path.hasPrefix("/posts/"):
         if state.hasNoFile { return .json(#"{"ok": false, "error": "no file"}"#, 400) }
@@ -455,6 +456,10 @@ private final class FakeService: Sendable {
       #expect(draft.problems(video: nil, now: .now).isEmpty, "it has no video to miss")
       let approved = try await stage.library.store.approve(try await stage.library.store.save(draft, at: .now), at: .now)
       #expect(approved.reel.slides == reel.slides)
+      stage.service.state.withLock { $0.version = 4 }
+      await stage.step()
+      #expect(stage.publisher.problems[id] == .oldService && stage.service.state.withLock(\.files).isEmpty)
+      stage.service.state.withLock { $0.version = 5 }
       await stage.step()
       let post = try await stage.one(.instagram)
       let files = stage.service.state.withLock(\.files)

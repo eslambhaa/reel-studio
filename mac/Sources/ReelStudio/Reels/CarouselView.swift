@@ -13,7 +13,7 @@ final class CarouselForm {
   private(set) var failure: String?
   private(set) var isSaving = false
 
-  var isUntouched: Bool { images.isEmpty }
+  var isUntouched: Bool { images.isEmpty && draft.reel.caption.isEmpty && linkText.isEmpty && draft.scheduledAt == nil }
   var canSave: Bool { Reel.slideCount.contains(images.count) && !isSaving }
 
   /// In the order they were chosen in, and no picture twice.
@@ -46,7 +46,7 @@ final class CarouselForm {
     (isSaving, failure) = (true, nil)
     defer { isSaving = false }
     let id = draft.reel.id
-    var number = 0
+    var (number, isStored) = (0, false)
     do {
       var reel = draft.reel
       if reel.title.allSatisfy(\.isWhitespace) { reel.title = "كاروسيل \(ArabicDate.day(now))" }
@@ -57,11 +57,12 @@ final class CarouselForm {
         reel.slides.append(try await library.media.addSlide(image, to: id))
       }
       let entry = try await library.store.save(ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: draft.scheduledAt), at: now)
+      isStored = true
       library.media.keep(id)
-      for post in entry.posts { _ = try await library.store.apply(.submit, to: post.id, at: now) }
+      for post in entry.posts { _ = try? await library.store.apply(.submit, to: post.id, at: now) }  // a draft can still be approved
       return id
     } catch {
-      library.media.undoAdding(id)
+      if !isStored { library.media.undoAdding(id) }
       failure = (error is MediaError ? "الصورة رقم \(number): " : "") + Failure.text(error)
       return nil
     }

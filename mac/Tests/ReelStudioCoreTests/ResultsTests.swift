@@ -43,6 +43,17 @@ private func account(_ count: Int, platform: Platform = .instagram, hour: (Int) 
     #expect(next > now && next.timeIntervalSince(now) < 86400 && cairo.component(.hour, from: next) == 21)
   }
 
+  /// Views that have nothing to do with the time. A few may look lucky, and most must be told nothing.
+  @Test func luckIsNotABestTime() {
+    var random = BestTime.Dice(state: 1)
+    let told = (0..<60).count { _ in
+      let views = (0..<30).map { _ in Int(1000 * exp(Double.random(in: -1.5...1.5, using: &random))) }
+      let hours = (0..<30).map { _ in [2, 9, 13, 18, 21].randomElement(using: &random)! }
+      return BestTime(account(30, hour: { hours[$0] }) { views[$0] }, now: now, calendar: cairo).verdict == .clear
+    }
+    #expect(told <= 6, "\(told) of 60")
+  }
+
   /// The same video on Facebook is not a second proof, and a post from yesterday is not a weak one.
   @Test func countsEachReelOnceAndOnlyWhenItWasSeen() {
     var both = account(10) { _ in 1000 }
@@ -96,6 +107,7 @@ private func account(_ count: Int, platform: Platform = .instagram, hour: (Int) 
       (moved.day, moved.title) = ("2027-01-01", "اتعدلت")
       try await store.save(moved)
       try await store.deleteIdea(done.id)
+      try await store.finishIdea(done.id)
       #expect(try await store.ideas() == [moved, planned])
       #expect(Idea.name(of: now, calendar: cairo) == "2026-12-29")
     }

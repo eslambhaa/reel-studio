@@ -65,16 +65,15 @@ public struct BestTime: Equatable, Sendable {
   public var verdict: Verdict { reels < Self.enough ? .few : bestDay == nil && bestPart == nil ? .same : .clear }
 
   public init(_ numbers: AccountNumbers, now: Date, calendar: Calendar = .current) {
-    /// One video on two platforms is one choice of time, not two.
     struct Reel: Hashable {
-      let name: String
-      let day, part: Int
+      let hour, day, part: Int
     }
+    // The same hour is the same reel on two platforms, whatever their captions say: one choice of time, not two.
     let reels = Dictionary(grouping: Scored.all(numbers, now: now)) { post in
-      let name = post.media.caption.isEmpty ? post.media.id : String(post.media.caption.prefix(60))
-      return Reel(
-        name: name, day: calendar.component(.weekday, from: post.out), part: Part.at(calendar.component(.hour, from: post.out)).rawValue)
-    }.mapValues { median($0.map(\.times)) }
+      Reel(
+        hour: Int(post.out.timeIntervalSince1970 / 3600), day: calendar.component(.weekday, from: post.out),
+        part: Part.at(calendar.component(.hour, from: post.out)).rawValue)
+    }.mapValues { median($0.map(\.times)) }.sorted { $0.key.hour < $1.key.hour }
 
     func rows<Key: Hashable>(_ key: (Reel) -> Key) -> (rows: [Row<Key>], best: Key?) {
       let groups = Dictionary(grouping: reels, by: { key($0.key) }).mapValues { $0.map(\.value) }.filter { $0.value.count >= Self.inEach }
@@ -83,21 +82,53 @@ public struct BestTime: Equatable, Sendable {
       guard reels.count >= Self.enough, rows.count > 1, rows[0].times >= rows[1].times * Self.margin else { return (rows, nil) }
       // Two lucky reels can lift the middle of a few. Three in four of them have to be better than what comes next.
       let better = groups[rows[0].key]!.filter { $0 > rows[1].times }.count
-      return (rows, Double(better) >= Double(rows[0].count) * 0.75 ? rows[0].key : nil)
+      guard Double(better) >= Double(rows[0].count) * 0.75, Self.isMoreThanChance(reels.map { (key($0.key), $0.value) }) else { return (rows, nil) }
+      return (rows, rows[0].key)
     }
     self.reels = reels.count
     (days, bestDay) = rows(\.day)
     (parts, bestPart) = rows { Part(rawValue: $0.part)! }
   }
 
-  /// The next time it comes round. nil when nothing is clearly better.
+  /// Deals the same views out to the same times again and again. A real best time stands out more than nearly all of them:
+  /// with a day and a part looked at together, one account in twenty is told something that is only luck.
+  private static func isMoreThanChance<Key: Hashable>(_ reels: [(Key, Double)]) -> Bool {
+    let keys = reels.map(\.0)
+    var scores = reels.map { log(max($0.1, 0.01)) }
+    let middle = scores.reduce(0, +) / Double(scores.count)
+    func stands() -> Double {
+      var sums: [Key: (sum: Double, count: Int)] = [:]
+      for (key, score) in zip(keys, scores) { sums[key, default: (0, 0)] = ((sums[key]?.sum ?? 0) + score - middle, (sums[key]?.count ?? 0) + 1) }
+      return sums.values.filter { $0.count >= inEach }.map { $0.sum / Double($0.count).squareRoot() }.max() ?? 0
+    }
+    let real = stands()
+    var random = Dice(state: 7)  // always the same, so the page does not change its mind
+    let luckier = (0..<400).count { _ in
+      scores.shuffle(using: &random)
+      return stands() >= real
+    }
+    return luckier < 10
+  }
+
+  struct Dice: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+      state &+= 0x9E37_79B9_7F4A_7C15
+      var z = state
+      z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+      z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+      return z ^ (z >> 31)
+    }
+  }
+
+  /// The next time it comes round. nil when no part of the day is clearly better: a day alone has no hour in it.
   public func next(after now: Date, calendar: Calendar = .current) -> Date? {
-    guard verdict == .clear else { return nil }
+    guard let bestPart else { return nil }
     let today = calendar.startOfDay(for: now)
     return (0..<9).lazy.compactMap { ahead -> Date? in
       guard let day = calendar.date(byAdding: .day, value: ahead, to: today) else { return nil }
       if let bestDay, calendar.component(.weekday, from: day) != bestDay { return nil }
-      let time = calendar.date(bySettingHour: (bestPart ?? .evening).hour, minute: 0, second: 0, of: day)
+      let time = calendar.date(bySettingHour: bestPart.hour, minute: 0, second: 0, of: day)
       return time.flatMap { $0.timeIntervalSince(now) > 1800 ? $0 : nil }
     }.first
   }
@@ -242,6 +273,9 @@ extension ReelStore {
         .text(StoredDate.text(idea.createdAt)),
       ])
   }
+
+  /// Only if it is still there.
+  public func finishIdea(_ id: UUID) throws { try database.run("UPDATE ideas SET done = 1 WHERE id = ?", [.text(id.uuidString)]) }
 
   public func deleteIdea(_ id: UUID) throws { try database.run("DELETE FROM ideas WHERE id = ?", [.text(id.uuidString)]) }
 }

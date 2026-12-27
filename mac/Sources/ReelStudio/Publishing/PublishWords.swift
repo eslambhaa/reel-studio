@@ -19,7 +19,7 @@ extension Post {
     return switch delivery.failure {
     case "expired": "\(name): الربط انتهى. اربط الحساب تاني من صفحة الحسابات، وبعدها حاول تاني."
     case "not connected": "\(name): الحساب مش مربوط. اربطه من صفحة الحسابات، وبعدها حاول تاني."
-    case "video": "\(name): رفض الفيديو بعد 3 محاولات. جرّب تاني، ولو اتكرر جرّب فيديو تاني."
+    case "video": "\(name): رفض الملف بعد 3 محاولات. جرّب تاني، ولو اتكرر ضيفه من جديد بملف تاني."
     case "rejected": "\(name): رفض الفيديو. جرّب فيديو تاني."
     case "private": "\(name): كان سايبه خاص، فمسحناه من قناتك. تقدر تحاول تاني."
     case "gone": "\(name): الفيديو مابقاش على قناتك. تقدر تنشره تاني."
@@ -79,6 +79,7 @@ extension Publisher.Problem {
     case .notConnected(let platform): "\(platform.title) مش مربوط، فالريل مش هينزل عليه لحد ما تربطه."
     case .offline: "مستني النت عشان يتسلّم. سيب التطبيق مفتوح لحد ما يخلص."
     case .service: "الخدمة مش راضية تستلم الريل. بنحاول تاني كل دقيقة، ولو طوّلت شغّلها تاني من صفحة الحسابات."
+    case .oldService: "خدمتك أقدم من الكاروسيل. شغّلها تاني من صفحة الحسابات عشان تتحدّث، وهنكمّل لوحدنا."
     case .youTubeUsedUp: "يوتيوب بيسمح بعدد رفع محدود في اليوم، وخلص. هنكمّل لوحدنا بكرة، بس اللي ميعاده قبلها هيفوته."
     case .youTubeExpired: "ربط يوتيوب انتهى، فالريل مش هينزل عليه لحد ما تربط قناتك تاني."
     case .youTubeRefused: "يوتيوب رفض الريل. راجع العنوان والكابشن، ولو مظبوطين اربط القناة تاني."
@@ -86,7 +87,7 @@ extension Publisher.Problem {
     case .otherAccount(let platform): "\(platform.title): الريل متوافق عليه لحساب تاني غير المربوط دلوقتي، فمش هينزل. اربط الحساب الأول، أو عدّل الريل ووافق عليه للحساب الجديد."
     case .full: "المساحة المجانية لخدمتك مليانة بالريلز المستنية. هنكمّل لوحدنا أول ما ريل ينزل ويفضّي مكان."
     case .noSpace: "مفيش مساحة كفاية على الجهاز لتجهيز الفيديو. فضّي مساحة وهنكمّل لوحدنا."
-    case .video: "مش قادرين نجهّز الفيديو ده للنشر. دوس «عدّل»، وجرّب فيديو تاني."
+    case .video: "مش قادرين نجهّز الملفات للنشر. امسحه وضيفه تاني بفيديو أو صور تانية."
     case .tooEarly: "الميعاد بعد أكتر من شهر. هنسلّمه قبلها بـ 30 يوم، فلازم تفتح التطبيق وقتها."
     }
   }
@@ -94,7 +95,7 @@ extension Publisher.Problem {
   /// The way out is on the settings page.
   var isAboutAccounts: Bool {
     switch self {
-    case .noService, .notConnected, .otherAccount, .service, .youTubeExpired, .youTubeUnseen: true
+    case .noService, .notConnected, .otherAccount, .service, .oldService, .youTubeExpired, .youTubeUnseen: true
     default: false
     }
   }

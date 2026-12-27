@@ -17,7 +17,8 @@ struct ReelsView: View {
     var title: String { [.list: "الريلز", .profile: "شكل البروفايل", .ideas: "الأفكار"][self]! }
   }
   @Bindable var model: AppModel
-  @State private var isApproving = false
+  /// Those that were waiting when the button was pressed: what is listed is what gets approved.
+  @State private var approving: [ReelEntry]?
   @State private var notApproved: [String] = []
   @State private var filter = ReelFilter.all
   @Namespace private var selection
@@ -47,14 +48,15 @@ struct ReelsView: View {
         IconView(.eye)
         Text("\(ready.count) ريلز مستنية موافقتك.").font(.plex(15, .semibold))
         Spacer()
-        Button("وافق عليهم مرة واحدة") { isApproving = true }.buttonStyle(PrimaryButton())
+        Button("وافق عليهم مرة واحدة") { approving = ready }.buttonStyle(PrimaryButton())
       }
       .foregroundStyle(.token(.fg)).padding(.horizontal, 20).padding(.vertical, 14).card()
-      .confirmationDialog("توافق على \(ready.count) ريلز؟", isPresented: $isApproving) {
-        Button("وافق وجدولهم") { Task { notApproved = await model.approveAll(ready) } }
-        Button("إلغاء", role: .cancel) {}
-      } message: {
-        Text(ready.map { "«\($0.reel.title)» على \($0.draft.platforms.names)، \(ArabicDate.text($0.draft.scheduledAt!, now: model.now))" }.joined(separator: "\n"))
+      .sheet(isPresented: Binding(get: { approving != nil }, set: { if !$0 { approving = nil } })) {
+        ApproveSheet(model: model, entries: approving ?? []) { isYes in
+          let entries = approving ?? []
+          approving = nil
+          if isYes { Task { notApproved = await model.approveAll(entries) } }
+        }
       }
     }
     ForEach(notApproved, id: \.self) { WarningRow(text: $0) }
@@ -116,5 +118,53 @@ struct ReelsView: View {
     .selectionMotion(filter)
     .padding(4)
     .background(.token(.fill), in: .capsule)
+  }
+}
+
+/// Everything that will go out, before the one button that lets it.
+private struct ApproveSheet: View {
+  let model: AppModel
+  let entries: [ReelEntry]
+  let answer: (Bool) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text("هتوافق على \(entries.count) ريلز").font(.plex(22, .semibold)).accessibilityAddTraits(.isHeader)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(entries) { entry in
+            if entry.id != entries.first?.id { Rectangle().fill(.token(.border)).frame(height: 1) }
+            row(entry)
+          }
+        }
+      }
+      HStack(spacing: 12) {
+        Button("وافق وجدولهم") { answer(true) }.buttonStyle(PrimaryButton())
+        Button("إلغاء") { answer(false) }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
+      }
+    }
+    .foregroundStyle(.token(.fg)).padding(24).frame(width: 620, height: 560).background(.token(.card))
+    .environment(\.layoutDirection, .rightToLeft)
+  }
+
+  private func row(_ entry: ReelEntry) -> some View {
+    let reel = entry.reel
+    let platforms = entry.draft.platforms
+    return HStack(alignment: .top, spacing: 14) {
+      CoverTile(picture: model.library?.media.picture(of: reel)).frame(width: 54, height: 76)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(reel.title).font(.plex(15, .semibold))
+        Text("\(platforms.names)، \(entry.draft.scheduledAt.map { ArabicDate.text($0, now: model.now) } ?? "")").font(.plex(13))
+        Text(reel.caption.isEmpty ? "من غير كابشن" : reel.caption).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(3)
+        ForEach(Platform.allCases.filter { platforms.contains($0) && reel.caption(for: $0) != reel.caption }, id: \.self) { platform in
+          Text("\(platform.title): \(reel.caption(for: platform))").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(3)
+        }
+        if let word = reel.replyKeyword, let link = reel.replyLink {
+          Text("«\(word)» توصّل: \(link.host() ?? "")").font(.plex(13)).foregroundStyle(.token(.muted))
+        }
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.vertical, 12).accessibilityElement(children: .combine)
   }
 }

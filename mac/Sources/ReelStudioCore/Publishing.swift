@@ -89,6 +89,19 @@ public struct Upload: Codable, Equatable, Sendable {
     (videoPath, coverPath, self.until) = (reel.videoPath, reel.coverPath, until.wholeMilliseconds)
   }
 
+  /// One from an older version has no pictures, and goes on from where it was.
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    (video, videoPath) = (try values.decode(String.self, forKey: .video), try values.decode(String.self, forKey: .videoPath))
+    cover = try values.decodeIfPresent(String.self, forKey: .cover)
+    coverPath = try values.decodeIfPresent(String.self, forKey: .coverPath)
+    images = try values.decodeIfPresent([String].self, forKey: .images) ?? []
+    imagePaths = try values.decodeIfPresent([String].self, forKey: .imagePaths) ?? []
+    until = try values.decode(Date.self, forKey: .until)
+    (size, done) = (try values.decode(Int.self, forKey: .size), try values.decode(Int.self, forKey: .done))
+    (isWhole, misses) = (try values.decode(Bool.self, forKey: .isWhole), try values.decode(Int.self, forKey: .misses))
+  }
+
   /// Can it still be used for this reel, for a post at this time?
   public func fits(_ reel: Reel, due: Date) -> Bool {
     videoPath == reel.videoPath && coverPath == reel.coverPath && imagePaths == reel.slides && until > due.addingTimeInterval(Post.latestStart)

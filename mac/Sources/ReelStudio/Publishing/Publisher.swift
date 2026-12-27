@@ -14,11 +14,13 @@ final class Publisher {
   /// Why a reel is not handed over yet.
   enum Problem: Hashable, CaseIterable {
     static let allCases: [Problem] =
-      [.noService, .offline, .service, .full, .youTubeUsedUp, .youTubeRefused, .youTubeExpired, .youTubeUnseen, .noSpace, .video, .tooEarly]
+      [.noService, .offline, .service, .oldService, .full, .youTubeUsedUp, .youTubeRefused, .youTubeExpired, .youTubeUnseen, .noSpace, .video, .tooEarly]
       + Platform.allCases.filter(\.isAutomatic).flatMap { [.notConnected($0), .otherAccount($0)] }
     case noService, offline
     /// The service answers with an error.
     case service
+    /// It is older than what this post needs.
+    case oldService
     /// No free space left at the service.
     case full
     case youTubeUsedUp, youTubeRefused, youTubeExpired
@@ -54,6 +56,7 @@ final class Publisher {
   typealias Convert = @Sendable (URL, URL, @escaping @Sendable (Double) -> Void) async throws -> Void
 
   static let earliest: TimeInterval = 30 * 86400
+  static let carouselVersion = 5
   @ObservationIgnored private let replies: Replies
   @ObservationIgnored private let secrets: SecretStore
   @ObservationIgnored private let http: HTTP
@@ -120,6 +123,10 @@ final class Publisher {
       for entry in waiting {
         // As it is after what was just heard.
         guard let entry = try await stored(entry.id, in: store) else { continue }
+        if entry.reel.isCarousel && status.version < Self.carouselVersion {
+          problems[entry.id] = .oldService
+          continue
+        }
         try await handOver(entry, listed: listed, to: service, library, now: now)
         if Task.isCancelled { return }
       }
@@ -178,6 +185,8 @@ final class Publisher {
       }
     } catch ServiceError.refused("no file") {
       try await sendAgain(entry.reel, in: store)
+    } catch ServiceError.refused {
+      problems[entry.id] = .service  // this one's own: the others go on
     } catch ServiceError.full {
       problems[entry.id] = .full
     } catch let error as ServiceError where error != .conflict {

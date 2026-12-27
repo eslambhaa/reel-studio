@@ -38,6 +38,8 @@ public struct MediaStore: Sendable {
     return directory.appending(path: path)
   }
 
+  public func isThere(_ path: String) -> Bool { url(path).map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+
   /// The chosen cover, else a frame of the video.
   public func picture(of reel: Reel) -> URL? {
     [reel.coverPath.flatMap(url), reel.slides.first.flatMap(url), folder(of: reel.id).appending(path: "frame.jpg")].compactMap(\.self)
@@ -108,7 +110,7 @@ public struct MediaStore: Sendable {
       let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
     else { throw MediaError.notAnImage }
     let ratio = Double(picture.width) / Double(picture.height)
-    guard (0.79...1.92).contains(ratio) else { throw MediaError.badShape }
+    guard (0.797...1.913).contains(ratio) else { throw MediaError.badShape }
     let folder = folder(of: reel)
     let isNew = !FileManager.default.fileExists(atPath: folder.path)
     try Self.disk {

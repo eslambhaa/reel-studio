@@ -25,7 +25,7 @@ extension BestTime {
     case .few: "لسه بدري. عندنا \(reels) من 12 ريل عدّى عليهم 3 أيام. بعدها نقدر نفرّق بين ميعاد كويس وصدفة."
     case .same: "مفيش ميعاد كسبان بوضوح عندك، فانزل في الوقت اللي يناسبك. أول ثانيتين في الفيديو بيفرقوا أكتر من الساعة."
     case .clear:
-      "ريلزك بتجيب أكتر لما تنزل \([bestDay.map { "يوم \(Self.dayName($0))" }, bestPart?.title].compactMap(\.self).joined(separator: " ")). هتلاقي الميعاد ده جاهز وانت بتجدول."
+      "ريلزك بتجيب أكتر لما تنزل \([bestDay.map { "يوم \(Self.dayName($0))" }, bestPart?.title].compactMap(\.self).joined(separator: " ")). \(bestPart == nil ? "" : "هتلاقي الميعاد ده جاهز وانت بتجدول.")"
     }
   }
 }
@@ -179,7 +179,7 @@ struct LabCard: View {
     Group {
       if hasKey {
         Card("اسأل عن أرقامك", .help) {
-          Note("السؤال وعناوين ريلزك وأرقامها بيتبعتوا لجوجل بمفتاحك. مفيش أسماء متابعين ولا مفاتيح.")
+          Note("السؤال، وأول سطر من كابشن ريلزك وأرقامها، وعدد متابعينك بيتبعتوا لجوجل بمفتاحك. مفيش أسماء ناس. في الخطة المجانية جوجل ممكن يستخدم الكلام ده في تحسين خدماته.")
           ForEach(Array(model.talk.enumerated()), id: \.offset) { _, line in
             Text(line.text).font(.plex(15)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
               .padding(.horizontal, 14).padding(.vertical, 10)

@@ -9,8 +9,12 @@ final class BatchForm {
   private(set) var items: [NewReel] = []
   var shared = NewReel().draft
   var linkText = ""
-  var start: Date?
-  var everyDays = 1
+  var start: Date? { didSet { kept = [:] } }
+  var everyDays = 1 { didSet { kept = [:] } }
+  /// The times of those that could not be saved. The ones before them are taken.
+  private var kept: [ObjectIdentifier: Date] = [:]
+  /// How many were past the most.
+  private(set) var extra = 0
   private(set) var isAdding = false
   private(set) var isSaving = false
   /// Files that are not videos, by name.
@@ -22,10 +26,13 @@ final class BatchForm {
 
   func add(_ files: [URL], in media: MediaStore) async {
     guard !isAdding else { return }
-    (isAdding, refused) = (true, [])
+    (isAdding, refused, extra) = (true, [], 0)
     defer { isAdding = false }
     for file in files.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
-      guard items.count < Self.most else { break }
+      guard items.count < Self.most else {
+        extra += 1
+        continue
+      }
       let item = NewReel()
       await item.choose(file, in: media)
       if item.video == nil { refused.append(file.lastPathComponent) } else { items.append(item) }
@@ -43,7 +50,14 @@ final class BatchForm {
   }
 
   /// One for each video. Empty until the first is chosen.
-  var dates: [Date] { start.map { Batch.dates(from: $0, everyDays: everyDays, count: items.count) } ?? [] }
+  var dates: [Date] {
+    guard let start else { return [] }
+    // After a save, new ones go on past the times that were given.
+    let first = kept.values.max().flatMap { Batch.dates(from: $0, everyDays: everyDays, count: 2).last } ?? start
+    let fresh = items.filter { kept[ObjectIdentifier($0)] == nil }
+    var next = Batch.dates(from: first, everyDays: everyDays, count: fresh.count).makeIterator()
+    return items.compactMap { kept[ObjectIdentifier($0)] ?? next.next() }
+  }
 
   func draft(of item: NewReel, at date: Date?) -> ReelDraft {
     var draft = item.draft
@@ -61,6 +75,7 @@ final class BatchForm {
     isSaving = true
     defer { isSaving = false }
     var left: [NewReel] = []
+    var times: [ObjectIdentifier: Date] = [:]
     for (item, date) in zip(items, dates) {
       item.draft = draft(of: item, at: date)
       item.linkText = linkText
@@ -70,8 +85,9 @@ final class BatchForm {
         }
       } else {
         left.append(item)
+        times[ObjectIdentifier(item)] = date
       }
     }
-    items = left
+    (items, kept) = (left, times)
   }
 }

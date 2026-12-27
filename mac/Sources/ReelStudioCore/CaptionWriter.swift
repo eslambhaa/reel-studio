@@ -76,7 +76,7 @@ public struct CaptionWriter: Sendable {
       \(numbers)
       </numbers>
       """
-    return try await ask(rules, talk.suffix(12).map { Content(role: $0.isQuestion ? "user" : "model", parts: [Part(text: $0.text)]) })
+    return try await ask(rules, talk.suffix(11).map { Content(role: $0.isQuestion ? "user" : "model", parts: [Part(text: $0.text)]) })
   }
 
   private func ask(_ rules: String, _ talk: [Content]) async throws(CaptionError) -> String {
