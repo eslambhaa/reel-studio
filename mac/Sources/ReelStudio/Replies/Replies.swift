@@ -257,7 +257,7 @@ final class Replies {
 
   /// The user's Cloudflare key is used here and kept nowhere.
   func install(key: String, in store: ReelStore) async throws {
-    guard let script = script() else { throw InstallError.refused }
+    guard let script = script() else { throw InstallError.refused("worker.js") }
     let keys: ServiceKeys
     if let old = try self.keys() {
       keys = old

@@ -141,7 +141,7 @@ extension Failure {
     case InstallError.severalAccounts: "المفتاح بيفتح أكتر من حساب. اعمل واحد لحساب واحد بس."
     case InstallError.notReady: "الخدمة اتركبت، ولسه العنوان بيشتغل. استنى دقيقة ودوس تاني."
     case InstallError.oldServiceStillOn: "خدمتك القديمة على حساب Cloudflare التاني لسه شغالة، ومش قادرين نوقفها. لو شغّلنا اتنين، الناس هيوصلها الرد مرتين. ادخل الحساب القديم وامسح reel-studio، وبعدها جرّب تاني."
-    case InstallError.refused: "Cloudflare رفض الخطوة دي. جرّب تاني بعد دقيقة."
+    case InstallError.refused(let step): "رفض Cloudflare خطوة من التركيب. جرّب تاني بعد دقيقة، ولو اتكرر ابعت السطر ده للي بيساعدك:\n\u{2066}\(step)\u{2069}"
     case InstallError.offline, ServiceError.offline: "مش قادرين نوصل. اتأكد من النت وجرّب تاني."
     case ServiceError.broken: "الخدمة بترد بخطأ. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني."
     case ServiceError.full: "مساحة خدمتك المجانية مليانة. استنى ريل ينزل وجرّب تاني."

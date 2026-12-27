@@ -94,13 +94,16 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
     ("/accounts?per_page=5", .offline, .offline),
     ("/d1/database?name=reel-studio", .json("{}", 403), .missingPermission),
     ("/scripts/reel-studio", .json(#"{"errors": [{"code": 10000}]}"#, 403), .missingPermission),
-    ("/scripts/reel-studio", .json("not json", 502), .refused),
+    ("/scripts/reel-studio", .json("not json", 502), .refused("workers/scripts/reel-studio 502")),
+    // The step, the status and Cloudflare's own number: enough to know what to fix, with nothing private in it.
+    ("POST /client/v4/accounts/acc/d1/database", .json(#"{"errors": [{"code": 7406, "message": "acc is full"}]}"#, 400), .refused("d1/database 400 7406")),
+    ("/d1/database?name=reel-studio", .json(#"{"errors": [{"code": 7500}]}"#, 500), .refused("d1/database 500 7500")),
     ("/status", .json("", 404), .notReady),
   ]
 
   @Test(arguments: failures)
   func saysWhyItStopped(end: String, answer: FakeHTTP.Answer, error: InstallError) async throws {
-    let fake = account { call, _ in call.path.hasSuffix(end) ? answer : nil }
+    let fake = account { call, _ in call.name.hasSuffix(end) ? answer : nil }
     await #expect(throws: error) { try await install(fake) }
   }
 

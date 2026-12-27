@@ -53,7 +53,9 @@ public struct ServiceKeys: Codable, Equatable, Sendable {
 }
 
 public enum InstallError: Error, Equatable, Sendable {
-  case badKey, missingPermission, noAccount, severalAccounts, offline, refused
+  case badKey, missingPermission, noAccount, severalAccounts, offline
+  /// The step, the status, and Cloudflare's number for the reason. Never its words: they may name the account.
+  case refused(String)
   /// Installed, but its address does not answer yet. Trying again is enough.
   case notReady
   /// The service on the account used before could not be stopped, and two would answer and publish twice.
@@ -78,6 +80,10 @@ public struct Cloudflare: Sendable {
   private struct Named: Decodable {
     var id, uuid, name, subdomain, title: String?
   }
+  private struct Problems: Decodable {
+    struct Problem: Decodable { let code: Int }
+    let errors: [Problem]
+  }
   private struct Reply<Result: Decodable>: Decodable { let result: Result? }
 
   /// Returns the service's address, once it answers.
@@ -93,7 +99,7 @@ public struct Cloudflare: Sendable {
       let new: Named? = try await call("POST", "/\(account)/d1/database", ["name": Self.name])
       database = new?.uuid
     }
-    guard let database else { throw .refused }
+    guard let database else { throw .refused("d1/database empty") }
 
     // Videos wait here until they are out.
     let spaces: [Named] = try await call("GET", "/\(account)/storage/kv/namespaces?per_page=100") ?? []
@@ -102,7 +108,7 @@ public struct Cloudflare: Sendable {
       let new: Named? = try await call("POST", "/\(account)/storage/kv/namespaces", ["title": Self.name])
       space = new?.id
     }
-    guard let space else { throw .refused }
+    guard let space else { throw .refused("storage/kv/namespaces empty") }
 
     let current: Named? = try await call("GET", "/\(account)/workers/subdomain", missingIsNil: true)
     var subdomain = current?.subdomain ?? ""
@@ -113,7 +119,7 @@ public struct Cloudflare: Sendable {
       let _: Named? = try await call("PUT", "/\(account)/workers/subdomain", ["subdomain": subdomain])
     }
 
-    guard let url = URL(string: "https://\(Self.name).\(subdomain).workers.dev") else { throw .refused }
+    guard let url = URL(string: "https://\(Self.name).\(subdomain).workers.dev") else { throw .refused("workers/subdomain name") }
     let place = "/\(account)/workers/scripts/\(Self.name)"
     try await upload(
       script, to: place,
@@ -157,7 +163,7 @@ public struct Cloudflare: Sendable {
           .utf8)
       body += data + Data("\r\n".utf8)
     }
-    guard let json = try? JSONEncoder().encode(metadata) else { throw .refused }
+    guard let json = try? JSONEncoder().encode(metadata) else { throw .refused("metadata") }
     part("metadata", "application/json", json)
     part("worker.js", "application/javascript+module", script)
     body += Data("--\(boundary)--\r\n".utf8)
@@ -171,7 +177,7 @@ public struct Cloudflare: Sendable {
   ) async throws(InstallError) -> Result? {
     guard let url = URL(string: "https://api.cloudflare.com/client/v4/accounts\(path)"),
       var request = try? Web.request(method, url, headers: ["Authorization": "Bearer \(token)"], json: json)
-    else { throw .refused }
+    else { throw .refused("request") }
     if let form {
       request.httpBody = form.0
       request.setValue("multipart/form-data; boundary=\(form.1)", forHTTPHeaderField: "Content-Type")
@@ -185,7 +191,10 @@ public struct Cloudflare: Sendable {
     // The first question is only "whose key is this", so a refusal there is about the key itself.
     case 400 where path.hasPrefix("?"): throw .badKey
     case 401, 403: throw .missingPermission
-    default: throw .refused
+    default:
+      let step = path.prefix { $0 != "?" }.split(separator: "/").dropFirst().joined(separator: "/")
+      let codes = (try? JSONDecoder().decode(Problems.self, from: data))?.errors.map { " \($0.code)" } ?? []
+      throw .refused("\(step.isEmpty ? "accounts" : step) \(response.statusCode)\(codes.joined())")
     }
   }
 }
