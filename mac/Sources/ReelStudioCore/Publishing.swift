@@ -148,26 +148,47 @@ extension ReelStore {
     }
   }
 
-  /// `store`: which database the answer came from. With another one than before, a post that is not listed may have gone
-  /// out all the same.
-  public func isSameStore(_ store: String) throws -> Bool {
-    let known = try setting(.serviceStore, as: String.self)
-    if known != store { try set(store, for: .serviceStore) }
-    return known == nil || known == store
-  }
-
-  /// true: something changed.
+  /// `store`: which database the answer came from. With another one than before, a post whose time has come and that is
+  /// not listed may have gone out all the same. That is written down together with the new name, or not at all: the next
+  /// look would take the new database for the old one, and order the post again.
   @discardableResult
-  public func absorb(_ remote: [RemotePost], at now: Date) throws -> Bool {
+  public func absorb(_ remote: [RemotePost], from store: String? = nil, at now: Date) throws -> Bool {
     let byID = Dictionary(remote.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
     return try database.transaction {
       var isNew = false
+      if let store {
+        let known = try setting(.serviceStore, as: String.self)
+        if let known, known != store { isNew = try lose(at: now) { byID[$0.id] == nil } }
+        if known != store { try set(store, for: .serviceStore) }
+      }
       for var post in try posts() {
         guard let remote = byID[post.id], post.absorb(remote, at: now) else { continue }
         try write(post)
         isNew = true
       }
       return isNew
+    }
+  }
+
+  /// Posts that were handed over, whose time has come, and that nobody can say anything about any more.
+  private func lose(at now: Date, where isLost: (Post) -> Bool) throws -> Bool {
+    var isNew = false
+    for var post in try posts() where post.isHandedOver && post.scheduledAt.map({ $0 <= now }) ?? true && isLost(post) {
+      guard post.absorb(.lost(post), at: now) else { continue }
+      try write(post)
+      isNew = true
+    }
+    return isNew
+  }
+
+  /// The service these went to is gone. What was still to come can be ordered again. What was due may be out.
+  public func loseService(at now: Date) throws {
+    try database.transaction {
+      _ = try lose(at: now) { _ in true }
+      for var post in try posts() where post.isHandedOver {
+        post.renewApproval(at: now)
+        try write(post)
+      }
     }
   }
 

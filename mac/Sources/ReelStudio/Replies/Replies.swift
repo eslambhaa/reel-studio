@@ -184,6 +184,7 @@ final class Replies {
   }
 
   private func copyLog(from service: ReplyService, to store: ReelStore) async throws {
+    try await store.forgetOldPeople(at: .now)
     var from = try await store.lastReplyNumber()
     for _ in 0..<5 {  // the rest in a minute
       let page = try await service.log(after: from)
@@ -278,7 +279,7 @@ final class Replies {
       try await service.disconnectFacebook()
       try await service.disconnect()
     } catch ServiceError.missing {
-      taken = try await store.posts().filter(\.isHandedOver).map(\.id)  // deleted: nothing goes out from there
+      try await store.loseService(at: .now)  // deleted: nothing more goes out from there
     } catch {
       try await store.approveAgain(taken, at: .now)
       throw InstallError.oldServiceStillOn
