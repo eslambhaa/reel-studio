@@ -5,10 +5,9 @@ import ReelStudioCore
 enum Screen: Hashable {
   case home, reels, newReel
   case reel(UUID)
-  case replies, settings
+  case replies, stats, settings
 
-  /// The rail shows only what works. Analytics join when they do.
-  static let tabs: [Screen] = [.home, .reels, .replies, .settings]
+  static let tabs: [Screen] = [.home, .reels, .replies, .stats, .settings]
 
   var tab: Screen {
     switch self {
@@ -66,6 +65,41 @@ final class AppModel {
   ) {
     (self.replies, self.open) = (replies, open)
     self.publisher = publisher ?? Publisher(replies: replies)
+  }
+
+  // MARK: Numbers
+
+  private(set) var numbers = AccountNumbers()
+  private(set) var filesSent: [Date] = []
+
+  /// Everything that went out or stopped, newest first.
+  var history: [(reel: Reel, post: Post, date: Date?)] {
+    let ended: [PostStatus] = [.published, .failed, .missed, .unknown]
+    return entries.flatMap { entry in
+      entry.posts.filter { ended.contains($0.status) }.map { (entry.reel, $0, $0.delivery.publishedAt ?? $0.scheduledAt) }
+    }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+  }
+
+  /// From the file on this Mac.
+  func loadNumbers() async {
+    guard let store = library?.store, let read = try? await store.numbers(at: .now) else { return }
+    numbers = read
+    filesSent = (try? await store.filesSent(since: .now.addingTimeInterval(-181 * 86400))) ?? []
+  }
+
+  /// Copies what the service has written down since the last time.
+  func pullNumbers() async {
+    guard let store = library?.store, let service = try? await replies.service(store) else { return }
+    do {
+      var since = try await store.lastNumberDay()
+      for _ in 0..<20 {
+        let page = try await service.numbers(since: since)
+        try await store.absorb(page)
+        guard page.more, let last = page.numbers.last?.day, last > since else { break }
+        since = last
+      }
+    } catch { return }  // again in half an hour
+    await loadNumbers()
   }
 
   /// Without waiting: it can take many minutes.

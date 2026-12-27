@@ -1,0 +1,49 @@
+import Foundation
+import ReelStudioCore
+import Testing
+
+@testable import ReelStudio
+
+@MainActor @Suite struct StatsWordsTests {
+  private let now = Date(timeIntervalSince1970: 1_798_459_200)
+  private func numbers(_ values: [Int?], start: String = "2026-12-15") -> AccountNumbers {
+    let first = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+    let day0 = try! first.parse(start)
+    return AccountNumbers(
+      media: [.init(id: "a", platform: .instagram, caption: "أول سطر\nتاني", at: "2026-01-01T00:00:00.000Z")],
+      numbers: values.enumerated().map {
+        .init(day: day0.addingTimeInterval(Double($0) * 86400).formatted(first), media: "a", views: $1)
+      })
+  }
+
+  @Test func neverComparesWithoutSomethingFair() {
+    let none = Stats(AccountNumbers(), files: [], period: .week, now: now)
+    #expect(none.views.comparison == "مش متاح")
+    let short = Stats(numbers([1, 2, 3], start: "2026-12-26"), files: [], period: .week, now: now)
+    #expect(short.views.comparison.contains("لسه") && !short.views.comparison.contains("%"))
+    let whole = Stats(numbers([0, 10, 20, 30, 40, 50, 60, 70, 90, 110, 130, 150, 170, 190, 210], start: "2026-12-14"), files: [], period: .week, now: now)
+    #expect(whole.views.comparison == "زيادة 100%")
+  }
+
+  @Test func aDayThatWasNotMeasuredBreaksTheLine() {
+    let stats = Stats(numbers([0, 1, nil, 3, 4], start: "2026-12-24"), files: [], period: .week, now: now)
+    #expect(stats.views.stretches.map(\.count) == [1, 2])
+    #expect(stats.best.first?.title == "أول سطر")
+  }
+
+  /// Something wrong always has a way out, and nothing after it is called fine.
+  @Test func healthNamesTheFirstThingThatIsWrong() throws {
+    let status = try JSONDecoder().decode(ReplyStatus.self, from: Data(#"{"version": 1, "connected": true, "reels": 0}"#.utf8))
+    let states: [Replies.State] =
+      [.loading, .notInstalled, .notConnected, .unconfirmed, .unknown(isBehind: false)] + Replies.Stop.allCases.map { .stopped($0) }
+    for state in states {
+      let lines = HealthLine.all(state, connected: [])
+      #expect(lines.count == 3 && lines.contains { $0.level != .good }, "\(state)")
+      for line in lines where line.level == .bad { #expect(line.fix != nil, "\(state): \(line.title)") }
+      let first = try #require(lines.firstIndex { $0.level != .good })
+      if state == .stopped(.notUpdated) { continue }  // Instagram itself is fine then
+      #expect(lines.suffix(from: first).allSatisfy { $0.level != .good }, "\(state)")
+    }
+    #expect(HealthLine.all(.working(status), connected: [.facebook]).allSatisfy { $0.level == .good })
+  }
+}

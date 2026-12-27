@@ -53,7 +53,11 @@ struct SettingsView: View {
           .padding(4)
           .background(.token(.fill), in: .capsule)
       }
-      if let library = model.library { AccountsCard(model: model, store: library.store) }
+      if let library = model.library {
+        HealthCard(model: model)
+        AccountsCard(model: model, store: library.store)
+      }
+      CaptionKeyCard()
       Card("الريل الجديد", .play) {
         Text("المختار من الأول في كل ريل جديد.").font(.plex(13)).foregroundStyle(.token(.muted))
         ForEach(Platform.allCases, id: \.self) { PlatformDefault(platform: $0) }

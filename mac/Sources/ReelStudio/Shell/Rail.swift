@@ -6,6 +6,7 @@ extension Screen {
     switch tab {
     case .settings: "الإعدادات"
     case .replies: "الردود"
+    case .stats: "التحليلات"
     case .reels: "الريلز"
     default: "الرئيسية"
     }
@@ -15,6 +16,7 @@ extension Screen {
     switch tab {
     case .settings: .settings
     case .replies: .reply
+    case .stats: .stats
     case .reels: .play
     default: .home
     }
@@ -30,6 +32,7 @@ struct Rail: View {
       item(.home)
       item(.reels)
       item(.replies)
+      item(.stats)
       Spacer()
       item(.settings)
     }

@@ -29,6 +29,12 @@ struct ReelStudioApp: App {
           }
         }
         .task(id: model.library == nil) {
+          while !Task.isCancelled, model.library != nil {
+            await model.pullNumbers()
+            try? await Task.sleep(for: .seconds(1800), clock: .continuous)
+          }
+        }
+        .task(id: model.library == nil) {
           // Apart from the lists: a slow line must not hold them.
           while !Task.isCancelled, let store = model.library?.store {
             await model.replies.refresh(in: store)
@@ -46,6 +52,7 @@ struct ReelStudioApp: App {
         Button(Screen.home.title) { delegate.go(to: .home) }.keyboardShortcut("1")
         Button(Screen.reels.title) { delegate.go(to: .reels) }.keyboardShortcut("2")
         Button(Screen.replies.title) { delegate.go(to: .replies) }.keyboardShortcut("3")
+        Button(Screen.stats.title) { delegate.go(to: .stats) }.keyboardShortcut("4")
       }
       CommandGroup(replacing: .appSettings) {
         Button("\(Screen.settings.title)…") { delegate.go(to: .settings) }.keyboardShortcut(",")

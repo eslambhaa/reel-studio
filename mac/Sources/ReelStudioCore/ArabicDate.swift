@@ -4,6 +4,13 @@ public enum ArabicDate {
   /// Arabic words with Western digits, as everywhere in the app.
   private static let locale = Locale(identifier: "ar_EG@numbers=latn")
 
+  /// "28 ديسمبر", for a day the service named: those are in UTC.
+  public static func short(_ day: Date) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    return format("d MMMM", day, calendar)
+  }
+
   public static func text(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
     let days =
       calendar.dateComponents(
