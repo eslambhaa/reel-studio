@@ -32,14 +32,16 @@ final class ReelEditor {
   private(set) var isWorking = false
 
   let library: Library
+  /// Takes an approved reel back from the service. Nothing here changes before it returns.
+  private let recall: (ReelEntry) async throws -> Void
   @ObservationIgnored private var saving: Task<Bool, Never>?
   @ObservationIgnored private var isShowing = false
   @ObservationIgnored private var isDeleted = false
   /// From the press of a button to its result: what is typed in between would not be what was approved.
   @ObservationIgnored private var isFrozen = false
 
-  init(_ entry: ReelEntry, in library: Library) {
-    (self.entry, self.library) = (entry, library)
+  init(_ entry: ReelEntry, in library: Library, recall: @escaping (ReelEntry) async throws -> Void = { _ in }) {
+    (self.entry, self.library, self.recall) = (entry, library, recall)
     draft = entry.draft
     linkText = entry.reel.replyLink?.absoluteString ?? ""
   }
@@ -132,8 +134,14 @@ final class ReelEditor {
 
   // MARK: Actions
 
-  func approve(at now: Date) async {
-    guard canApprove(at: now) else { return }
+  /// Everything is right but the time, which is now.
+  func canPublishNow(at now: Date) -> Bool {
+    !isLocked && !linkIsBad && !isWorking
+      && !problems(at: now).contains { $0.blocks && $0 != .noTime && $0 != .timePassed }
+  }
+
+  func approve(at now: Date, immediately: Bool = false) async {
+    guard immediately ? canPublishNow(at: now) : canApprove(at: now) else { return }
     await work {
       let (seen, seenLink) = (draft, linkText)
       guard await finishSaving() else { return }
@@ -145,7 +153,7 @@ final class ReelEditor {
       guard await filesAreThere() else { return }
       isFrozen = true
       defer { isFrozen = false }
-      show(try await library.store.approve(entry, at: now))
+      show(try await immediately ? library.store.approveNow(entry, at: now) : library.store.approve(entry, at: now))
     }
   }
 
@@ -169,6 +177,7 @@ final class ReelEditor {
     await work {
       isFrozen = true
       defer { isFrozen = false }
+      try await recall(entry)
       show(try await library.store.cancelApproval(entry.id, at: now))
     }
   }
@@ -194,6 +203,7 @@ final class ReelEditor {
       _ = await saving?.value
       isFrozen = true
       defer { isFrozen = false }
+      if entry.posts.contains(where: { $0.status == .scheduled }) { try await recall(entry) }
       try await library.store.delete(entry.id)
       isDeleted = true
       try? (discardFiles ?? library.media.remove)(entry.id)
@@ -207,7 +217,7 @@ final class ReelEditor {
     defer { isWorking = false }
     failure = nil
     do { try await action() } catch {
-      let text = Failure.text(error)
+      let text = Failure.publishing(error)
       // Someone else changed the reel: show how it is now, so the next approval is of what is on screen.
       if error is StoreError, let read = try? await library.store.library(at: .now),
         let now = ReelEntry.group(read.reels, read.posts).first(where: { $0.id == entry.id })

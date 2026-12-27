@@ -9,6 +9,9 @@ struct AccountsCard: View {
   @State private var cloudflareKey = ""
   @State private var keys = InstagramKeys()
   @State private var isWorking = false
+  @State private var isAddingPage = false
+  @State private var pageKey = ""
+  @State private var pageID = ""
   @State private var isInstalling = false
   @State private var isConnecting = false
   @State private var isDisconnecting = false
@@ -28,6 +31,8 @@ struct AccountsCard: View {
         if replies.forMeta != nil {
           Rectangle().fill(.token(.border)).frame(height: 1)
           if needsConnecting || isConnecting { connect } else { connected }
+          Rectangle().fill(.token(.border)).frame(height: 1)
+          facebook
         }
       }
       .disabled(isWorking)
@@ -101,6 +106,33 @@ struct AccountsCard: View {
     row("إنستجرام", "الحساب اللي بنرد عليه") {
       Button("اربطه تاني") { isConnecting = true }.buttonStyle(QuietButton())
       Button("افصله") { isDisconnecting = true }.buttonStyle(QuietButton())
+    }
+  }
+
+  // MARK: Facebook
+
+  @ViewBuilder private var facebook: some View {
+    let isOn = model.publisher.connected.contains(.facebook)
+    row("صفحة فيسبوك", isOn ? "مربوطة، والريلز بتنزل عليها" : "مش مربوطة. إنستجرام مش محتاجها.") {
+      if isOn {
+        Button("افصلها") { attempt { try await model.publisher.disconnectFacebook(in: store) } }.buttonStyle(QuietButton())
+      } else if !isAddingPage {
+        Button("اربطها") { isAddingPage = true }.buttonStyle(QuietButton())
+      }
+    }
+    if isAddingPage && !isOn {
+      SecretField(title: "مفتاح فيسبوك", text: $pageKey)
+      LabeledField(title: "رقم الصفحة", text: $pageID, isLatin: true)
+      HStack(spacing: 12) {
+        Button("اربط الصفحة") {
+          attempt {
+            try await model.publisher.connectFacebook(token: pageKey, page: pageID, in: store)
+            (pageKey, pageID, isAddingPage) = ("", "", false)
+          }
+        }
+        .buttonStyle(QuietButton()).disabled(pageKey.isEmpty || pageID.isEmpty)
+        Button("إلغاء") { (pageKey, pageID, isAddingPage) = ("", "", false) }.buttonStyle(QuietButton())
+      }
     }
   }
 

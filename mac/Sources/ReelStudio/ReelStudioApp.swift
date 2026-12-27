@@ -22,6 +22,13 @@ struct ReelStudioApp: App {
           }
         }
         .task(id: model.library == nil) {
+          while !Task.isCancelled, let library = model.library {
+            await model.publisher.step(in: library)
+            await model.load()
+            try? await Task.sleep(for: .seconds(60), clock: .continuous)
+          }
+        }
+        .task(id: model.library == nil) {
           // Apart from the lists: a slow line must not hold them.
           while !Task.isCancelled, let store = model.library?.store {
             await model.replies.refresh(in: store)

@@ -110,7 +110,10 @@ public struct Post: Identifiable, Equatable, Sendable {
   var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }
 
   /// Its time came and it has not started. Not "coming", and it must not vanish from the screen either.
-  public func isOverdue(at now: Date) -> Bool { status == .scheduled && scheduledAt.map { $0 <= now } ?? true }
+  /// One the service has gets a few minutes: going out takes them.
+  public func isOverdue(at now: Date) -> Bool {
+    status == .scheduled && scheduledAt.map { $0.addingTimeInterval(isHandedOver ? 15 * 60 : 0) <= now } ?? true
+  }
 
   /// TikTok waits for the user, however long.
   public func isTooLate(at now: Date) -> Bool {

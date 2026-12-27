@@ -145,8 +145,8 @@ final class Publisher {
       let id = reel.id
       steps[id] = .converting(0)
       try await convert(original, file) { done in
-        Task { @MainActor [weak self] in
-          if case .converting = self?.steps[id] { self?.steps[id] = .converting(done) }
+        Task { @MainActor in
+          if case .converting = self.steps[id] { self.steps[id] = .converting(done) }
         }
       }
       upload.size = try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int ?? 0
@@ -215,7 +215,7 @@ final class Publisher {
       } catch {
         // One is already on its way. The others stay approved, so they need a new order to go out.
         try await store.approveAgain(recalled, at: .now)
-        if error as? ServiceError == .conflict {
+        if error == .conflict {
           if let orders = try? await service.orders() { try await store.absorb(orders, at: .now) }
           throw StoreError.notEditable
         }

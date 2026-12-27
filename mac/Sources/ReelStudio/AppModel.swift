@@ -41,6 +41,7 @@ final class AppModel {
   /// Kept while the user looks at other pages, until it is saved.
   private(set) var newReel = NewReel()
   let replies: Replies
+  let publisher: Publisher
   /// Set by a page with something to save. false: the save failed, so stay.
   @ObservationIgnored var leave: (() async -> Bool)?
 
@@ -49,7 +50,7 @@ final class AppModel {
   /// Kept while its reel is on screen, even if the window is closed and opened again.
   func editor(for entry: ReelEntry, in library: Library) -> ReelEditor {
     if let openEditor, openEditor.entry.id == entry.id { return openEditor }
-    let editor = ReelEditor(entry, in: library)
+    let editor = ReelEditor(entry, in: library) { [publisher] in try await publisher.recall($0, in: library) }
     openEditor = editor
     return editor
   }
@@ -60,8 +61,20 @@ final class AppModel {
   @ObservationIgnored private let open: @Sendable () async throws -> Library
   @ObservationIgnored private var opening: Task<Library, any Error>?
 
-  init(replies: Replies = Replies(), open: @escaping @Sendable () async throws -> Library) {
+  init(
+    replies: Replies = Replies(), publisher: Publisher? = nil, open: @escaping @Sendable () async throws -> Library
+  ) {
     (self.replies, self.open) = (replies, open)
+    self.publisher = publisher ?? Publisher(replies: replies)
+  }
+
+  /// Without waiting: it can take many minutes.
+  func handOver() {
+    guard let library else { return }
+    Task {
+      await publisher.step(in: library)
+      await load()
+    }
   }
 
   func load(at now: Date = .now) async {
