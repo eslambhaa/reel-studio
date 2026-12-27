@@ -2,7 +2,7 @@ import Foundation
 
 /// Everything the app keeps on this Mac, except keys (see `SecretStore`).
 public actor ReelStore {
-  private let database: Database
+  let database: Database
   /// Every reel there was when the file was opened.
   let idsAtOpen: Set<UUID>
 

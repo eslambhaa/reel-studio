@@ -15,7 +15,7 @@ import Testing
     /// name, theme, size. A name starts with its screen.
     nonisolated static let shots: [(String, AppTheme, CGSize)] =
       AppTheme.allCases.map { ("home-\($0.rawValue)", $0, CGSize(width: 1280, height: 820)) }
-      + ["reels", "settings", "empty", "error", "new", "new-filled", "review", "approved", "missed"].map {
+      + ["reels", "settings", "empty", "error", "new", "new-filled", "review", "approved", "missed", "replies", "replies-working"].map {
         ($0, .paper, CGSize(width: 1280, height: 820))
       }
       + [
@@ -23,13 +23,37 @@ import Testing
         ("settings-small", .mint, CGSize(width: 1000, height: 680)),
       ]
 
+    private static let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.screens")
+
+    /// Installed, connected, and with people in the log.
+    private static var working: Replies {
+      let time = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+      let rows = ["sent", "file_sent", "asked_to_follow", "failed"].enumerated().map {
+        #"{"id": \#($0 + 1), "reel": "\#(UUID())", "username": "sample.fan\#($0)", "text": "عايز إضاءة", "result": "\#($1)", "at": "\#(time)"}"#
+      }.joined(separator: ",")
+      let fake = FakeHTTP { call, _ in
+        switch call.name {
+        case "GET /status":
+          .json(#"{"version": 1, "connected": true, "username": "sample.account", "lastCheck": "\#(time)", "lastEvent": "\#(time)", "reels": 4}"#)
+        case "GET /log?after=0": .json(#"{"rows": [\#(rows)]}"#)
+        case let name where name.hasPrefix("GET /log"): .json(#"{"rows": []}"#)
+        case "GET /client/v4/accounts?per_page=5": .json(#"{"result": [{"id": "a"}]}"#)
+        case let name where name.contains("d1/database"): .json(#"{"result": [{"uuid": "d", "name": "reel-studio"}]}"#)
+        case let name where name.hasSuffix("workers/subdomain") && name.hasPrefix("GET"):
+          .json(#"{"result": {"subdomain": "sample"}}"#)
+        default: .json(#"{"ok": true, "bad": [], "result": {}}"#)
+        }
+      }
+      return Replies(secrets: secrets, http: fake.http, script: { Data() }, pause: {})
+    }
+
     @Test(.enabled(if: folder != nil), arguments: shots, [false, true])
     func draw(shot: (String, AppTheme, CGSize), dark: Bool) async throws {
       let (name, theme, size) = shot
       Theme.registerFonts(in: fontsDirectory)
       let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
       defer { try? FileManager.default.removeItem(at: directory) }
-      let model = AppModel {
+      let model = AppModel(replies: name == "replies-working" ? Self.working : Replies(secrets: Self.secrets)) {
         if name == "error" { throw DatabaseError.damaged }
         return try Library(directory: directory)
       }
@@ -50,6 +74,11 @@ import Testing
       case "review", "approved", "missed":
         let status: PostStatus = name == "review" ? .awaitingApproval : name == "approved" ? .scheduled : .missed
         await model.show(.reel(try #require(model.entries.first { $0.status == status }).id))
+      case "replies-working":
+        let store = try #require(model.library?.store)
+        try await model.replies.install(key: "k", in: store)
+        await model.show(.replies)
+      case "replies": await model.show(.replies)
       default:
         await model.show(name.hasPrefix("reels") ? .reels : name.hasPrefix("settings") ? .settings : .home)
       }

@@ -8,6 +8,8 @@ public enum SecretName: String, CaseIterable, Sendable {
 /// Carries only the Keychain's status code, never the key.
 public struct SecretError: Error, Equatable {
   public let status: OSStatus
+
+  public init(status: OSStatus) { self.status = status }
 }
 
 /// The user's keys, kept in the Mac's Keychain and nowhere else. There is no plain-text fallback.

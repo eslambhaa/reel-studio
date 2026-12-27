@@ -17,6 +17,7 @@ cp "$(swift build -c "$config" --show-bin-path)/ReelStudio" "$app/Contents/MacOS
 strip -S "$app/Contents/MacOS/ReelStudio"  # debug symbols hold the paths of the Mac that built it
 cp -R Sources/ReelStudio/Resources/Fonts "$app/Contents/Resources/Fonts"
 cp -R Sources/ReelStudio/Resources/Icons "$app/Contents/Resources/Icons"
+cp ../worker/worker.js "$app/Contents/Resources/worker.js"  # installed on the customer's account as it is
 for icon in $(sed -n 's/^  case \([a-z, ]*\)$/\1/p' Sources/ReelStudio/Icon.swift | tr -d ','); do
   [ -s "$app/Contents/Resources/Icons/$icon.svg" ] || { echo "Missing icon: $icon" >&2; exit 1; }
 done

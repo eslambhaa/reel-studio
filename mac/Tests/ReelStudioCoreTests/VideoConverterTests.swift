@@ -96,6 +96,13 @@
       #expect(VideoConverter.size(bitRate: long).height == 1280)
     }
 
+    /// The system ends the app when it is asked for nothing, or less.
+    @Test func neverAsksForLessThanNothing() {
+      for largest in [250_000_000, 20_000, 1.0] {
+        #expect(VideoConverter.videoBitRate(seconds: 900, largest: largest) >= VideoConverter.fewestBits)
+      }
+    }
+
     /// Only on GitHub: noise like this crashed a whole Mac twice, when its video chip encoded it.
     /// The limits leave as many bits for each second as reels of one, five, and ten minutes get.
     @Test(

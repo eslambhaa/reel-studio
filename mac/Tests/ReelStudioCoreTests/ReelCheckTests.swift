@@ -62,7 +62,7 @@ private func sharedCases() throws -> [Case] {
 
   @Test func linksAreCleaned() {
     #expect(ReplyLink.parse(" drive.google.com/file/d/1 ")?.absoluteString == "https://drive.google.com/file/d/1")
-    #expect(ReplyLink.parse("http://example.com/a?b=1&c=2")?.absoluteString == "http://example.com/a?b=1&c=2")
+    #expect(ReplyLink.parse("http://example.com/a?b=1&c=2")?.absoluteString == "https://example.com/a?b=1&c=2")
     #expect(ReplyLink.parse("https://example.com/دليل-الإضاءة.pdf") != nil)
     for bad in [
       "", "كلام", "javascript:alert(1)", "file:///etc/passwd", "https://", "https://localhost", "a b.com", "x@y.com",

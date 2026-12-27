@@ -1,0 +1,22 @@
+{
+  "links": [
+    {"text": " drive.google.com/file/d/1 ", "link": "https://drive.google.com/file/d/1"},
+    {"text": "http://example.com/a?b=1&c=2", "link": "https://example.com/a?b=1&c=2"},
+    {"text": "https://user:pass@example.com/a", "link": null},
+    {"text": "javascript:alert(1)", "link": null}
+  ],
+  "longestLink": 1000,
+  "longestKeyword": 50,
+  "texts": {"publicReplies": 300, "opening": 640, "openingButton": 20, "gate": 640, "gateButton": 20, "final": 640, "finalButton": 20},
+  "mostPublicReplies": 5,
+  "rules": {
+    "texts": {
+      "publicReplies": ["بعتلك رسالة خاصة"], "opening": "أهلا بيك. اضغط على الزرار والملف يوصلك هنا.", "openingButton": "ابعتلي الملف",
+      "gate": "الملف للمتابعين بس. تابع الحساب، وبعدها اضغط تاني.", "gateButton": "تابعت", "final": "اتفضل الملف.", "finalButton": "افتح الملف"
+    },
+    "reels": [
+      {"id": "3F2504E0-4F89-41D3-9A0C-0305E82C3301", "on": true, "keyword": "إضاءة", "link": "https://example.com/guide", "followersOnly": true, "since": "2026-12-01T10:00:00.250Z", "mediaIds": ["17900000000000001"]},
+      {"id": "3F2504E0-4F89-41D3-9A0C-0305E82C3302", "on": false, "keyword": "خطة", "link": "https://example.com/plan", "followersOnly": false, "since": "2026-12-02T10:00:00.000Z", "mediaIds": []}
+    ]
+  }
+}

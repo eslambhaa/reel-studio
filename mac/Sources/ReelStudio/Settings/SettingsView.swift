@@ -27,6 +27,7 @@ enum Licence: CaseIterable {
 
 /// Only settings that already do something.
 struct SettingsView: View {
+  let model: AppModel
   @Binding var theme: AppTheme
   @Binding var appearance: Appearance
   @AppStorage("newReel.followersOnly") private var followersOnly = true
@@ -52,6 +53,7 @@ struct SettingsView: View {
           .padding(4)
           .background(.token(.fill), in: .capsule)
       }
+      if let library = model.library { AccountsCard(model: model, store: library.store) }
       Card("الريل الجديد", .play) {
         Text("المختار من الأول في كل ريل جديد.").font(.plex(13)).foregroundStyle(.token(.muted))
         ForEach(Platform.allCases, id: \.self) { PlatformDefault(platform: $0) }

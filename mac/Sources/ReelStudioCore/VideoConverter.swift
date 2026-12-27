@@ -14,8 +14,9 @@ public enum VideoConverter {
   static let largest = 250_000_000.0
 
   /// The encoder goes up to 25% over what it is asked for, whatever limit it is given, so it is asked for less.
+  static let fewestBits = 200_000
   static func videoBitRate(seconds: Double, largest: Double = largest) -> Int {
-    min(10_000_000, Int(largest * 8 / 1.3 / seconds) - soundRate)
+    max(fewestBits, min(10_000_000, Int(largest * 8 / 1.3 / seconds) - soundRate))
   }
 
   /// Above about 5 minutes the bits run short: grainy video cannot go under 6 Mbit/s at full size, and looks worse there.
@@ -41,9 +42,17 @@ public enum VideoConverter {
     defer { try? FileManager.default.removeItem(at: folder) }
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      func size() throws -> Double {
+        Double(try FileManager.default.attributesOfItem(atPath: part.path)[.size] as? Int ?? .max)
+      }
       try await write(AVURLAsset(url: file), to: part, largest: largest, progress: progress)
-      let bytes = try part.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
-      guard Double(bytes) <= largest else { throw MediaError.failed }
+      let first = try size()
+      if first > largest {
+        // A very busy picture took more than was asked for. Asked for less by as much, and a little more.
+        try FileManager.default.removeItem(at: part)
+        try await write(AVURLAsset(url: file), to: part, largest: largest * largest / first * 0.85, progress: progress)
+        guard try size() <= largest else { throw MediaError.failed }
+      }
       try Task.checkCancellation()
       _ = try FileManager.default.replaceItemAt(output, withItemAt: part)
     } catch {

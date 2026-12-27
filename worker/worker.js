@@ -1,0 +1,449 @@
+// Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
+// off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
+// 50 outside requests a run.
+const VERSION = 1;
+const GRAPH = "v27.0";
+const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
+const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+const CHECK_EVERY = 5 * MINUTE;  // the clock ticks every minute; Instagram is asked only this often
+const SETTLED = 3 * MINUTE;  // the webhook gets its chance first
+const SENDS = 10;  // comments answered in one run, 2 requests each
+const PAGES = 4;  // of 50 comments, for one reel in one run. The next run goes on from there
+const REELS_READ = 5;
+const KEEP = 90 * DAY;  // what people wrote, and what they were sent
+
+// ---- Storage
+
+const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS claims (comment_id TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL, about TEXT)",
+  "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
+  "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
+];
+const prepared = new WeakMap();
+async function database(env) {
+  if (!prepared.has(env.DB)) {
+    const work = env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+    prepared.set(env.DB, work);
+    work.catch(() => prepared.delete(env.DB));  // tried again next time, not remembered
+  }
+  await prepared.get(env.DB);
+  return env.DB;
+}
+
+async function settings(env, ...keys) {
+  const db = await database(env);
+  const { results } = await db.prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?")})`).bind(...keys).all();
+  const found = Object.fromEntries(results.map((r) => [r.key, JSON.parse(r.value)]));
+  return keys.map((k) => found[k] ?? null);
+}
+async function setSetting(env, key, value) {
+  await (await database(env)).prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").bind(key, JSON.stringify(value)).run();
+}
+const logged = (db, reel, username, text, result, now = new Date()) =>
+  db.prepare("INSERT INTO log (reel, username, text, result, at) VALUES (?, ?, ?, ?, ?)")
+    .bind(reel, String(username).slice(0, 100), String(text).slice(0, 500), result, now.toISOString());
+
+// ---- Keys
+
+const utf8 = (s) => new TextEncoder().encode(s);
+const base64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const unbase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const unhex = (s) => Uint8Array.from(s.match(/../g), (h) => parseInt(h, 16));
+
+async function sameSecret(given, expected) {
+  if (!given || !expected) return false;
+  const [a, b] = await Promise.all([given, expected].map(async (s) => new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(s)))));
+  return a.reduce((difference, byte, i) => difference | (byte ^ b[i]), 0) === 0;
+}
+
+const lock = (env, use) => crypto.subtle.importKey("raw", unhex(env.TOKEN_KEY), "AES-GCM", false, [use]);
+
+/// The account and its token, readable only with a key that is not in the database.
+async function connection(env, stored) {
+  const [sealed] = stored ? [stored] : await settings(env, "connection");
+  if (!sealed) return null;
+  try {
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unbase64(sealed.iv) }, await lock(env, "decrypt"), unbase64(sealed.data));
+    return JSON.parse(new TextDecoder().decode(plain));
+  } catch { return null; }  // sealed with another key: the same as not connected
+}
+/// `was`: only while this is still what is stored. The user may have disconnected meanwhile.
+async function saveConnection(env, value, was) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await lock(env, "encrypt"), utf8(JSON.stringify(value)));
+  const sealed = { iv: base64(iv), data: base64(data) };
+  if (!was) return setSetting(env, "connection", sealed);
+  await (await database(env)).prepare("UPDATE settings SET value = ? WHERE key = 'connection' AND value = ?").bind(JSON.stringify(sealed), JSON.stringify(was)).run();
+}
+
+async function validSignature(raw, header, secret) {
+  const hex = /^sha256=([0-9a-f]{64})$/.exec(header || "")?.[1];
+  if (!hex || !secret) return false;
+  const key = await crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  return crypto.subtle.verify("HMAC", key, unhex(hex), raw);
+}
+
+// ---- Instagram
+
+/// `code` is Meta's reason. None means the answer never came, so what was sent may have arrived.
+class GraphError extends Error {
+  constructor(status, code) { super(`Instagram ${status || "did not answer"}${code ? ` (${code})` : ""}`); Object.assign(this, { status, code }); }
+  get expired() { return this.code === 190; }
+  /// Turned away before anything was done: safe to try again.
+  get notSent() { return this.expired || [4, 17, 32, 613].includes(this.code) || (this.code >= 80000 && this.code < 80100); }
+  /// The app lacks a permission, or Meta has not approved it yet. The user can put that right.
+  get forbidden() { return [3, 10].includes(this.code) || (this.code >= 200 && this.code < 300); }
+}
+
+async function graph(account, method, path, { query = {}, body, versioned = true, auth = true } = {}) {
+  const url = new URL(`https://${account.host}/${versioned ? `${GRAPH}/` : ""}${path}`);
+  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+  let res, data;
+  try {
+    res = await fetch(url, {
+      method, signal: AbortSignal.timeout(20_000), body: body && JSON.stringify(body),
+      headers: { ...(auth ? { Authorization: `Bearer ${account.token}` } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
+    });
+    data = await res.json();
+  } catch { throw new GraphError(res?.status); }  // the original error can hold the address, and an address can hold a token
+  if (!res.ok || data?.error) throw new GraphError(res.status, data?.error?.code);
+  return data;
+}
+
+const button = (text, one) => ({ attachment: { type: "template", payload: { template_type: "button", text, buttons: [one] } } });
+const ask = (text, title, reel) => button(text, { type: "postback", title, payload: `R:${reel.id}` });
+const fileMessage = (texts, reel) => button(texts.final, { type: "web_url", title: texts.finalButton, url: reel.link });
+const say = (account, recipient, message) => graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } });
+
+/// Whole words, in any case. Without vowel marks, and with the letters people mix up made one: «اضاءه» is «إضاءة».
+const plain = (s) => String(s || "").normalize("NFKC").replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+  .replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").trim().toLocaleLowerCase("ar");
+export function matches(keyword, text) {
+  const word = plain(keyword).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return !!word && new RegExp(`(?<![\\p{L}\\p{N}_])(?:ال)?${word}(?![\\p{L}\\p{N}_])`, "u").test(plain(text));
+}
+
+// ---- Replies
+
+/// What happened, or null when there is nothing to answer.
+async function answer(env, account, rules, comment, mediaId, now = new Date()) {
+  const id = String(comment.id || "");
+  const username = comment.from?.username || comment.username || "";
+  if (!id || id.length > 256 || !(comment.from?.id || username)) return null;
+  // Our own public reply comes back as a comment. Answering it would never end.
+  if (String(comment.from?.id) === account.userId || username === account.username) return null;
+  const reel = rules.reels.find((r) => r.on && r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)
+    && !(comment.timestamp && new Date(comment.timestamp) < new Date(r.since)));
+  if (!reel) return null;
+
+  const db = await database(env), at = now.toISOString();
+  const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
+  let claim = await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, 'sending', ?, ?)").bind(id, at, about).run();
+  if (claim.meta.changes !== 1) {
+    claim = await db.prepare("UPDATE claims SET state = 'sending', at = ?, about = ? WHERE comment_id = ? AND state = 'refused' AND at < ?")
+      .bind(at, about, id, new Date(+now - HOUR).toISOString()).run();
+  }
+  if (claim.meta.changes !== 1) return null;
+  const { texts } = rules;
+  let result = "sent";
+  try {
+    const sent = await say(account, { comment_id: id }, ask(texts.opening, texts.openingButton, reel));
+    if (!sent.message_id) throw new GraphError(200);
+  } catch (error) {
+    if (error.notSent) {
+      await db.prepare("DELETE FROM claims WHERE comment_id = ?").bind(id).run();
+      throw error;
+    }
+    if (error.forbidden) {
+      // Kept for an hour from now: the user may put it right, and it may also be this one person.
+      await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(id).run();
+      return "refused";
+    }
+    result = "failed";  // it may have arrived, so it is never sent again
+  }
+  if (result === "sent" && texts.publicReplies.length) {
+    const message = texts.publicReplies[Math.floor(Math.random() * texts.publicReplies.length)];
+    await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }).catch(() => {});  // the message is what counts
+  }
+  await db.batch([
+    db.prepare("UPDATE claims SET state = ?, about = NULL WHERE comment_id = ?").bind(result, id),
+    logged(db, reel.id, username, comment.text || "", result, now),
+  ]);
+  return result;
+}
+
+/// Someone pressed the button in our message.
+async function deliver(env, account, rules, event) {
+  const userId = String(event.sender?.id || "");
+  const id = /^R:([0-9A-Fa-f-]{36})$/.exec(String(event.postback?.payload || ""))?.[1];
+  const reel = id && rules.reels.find((r) => r.id === id);
+  if (!reel || !/^\d{1,40}$/.test(userId)) return null;
+  let follows = !reel.followersOnly, username = "";
+  if (reel.followersOnly) {
+    try {
+      const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
+      [follows, username] = [person.is_user_follow_business === true, person.username || ""];
+    } catch { /* counted as not following: asked again, and the link stays safe */ }
+  }
+  let result = follows ? "file_sent" : "asked_to_follow";
+  try {
+    await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel));
+  } catch { result = "failed"; }
+  await logged(await database(env), reel.id, username, "", result).run();
+  return result;
+}
+
+async function webhook(env, body, account, rules) {
+  let left = SENDS;  // the sweep finds the rest
+  for (const entry of body?.entry || []) {
+    for (const { field, value } of entry.changes || []) {
+      if (field !== "comments" || !value || left <= 0) continue;
+      if (await answer(env, account, rules, { ...value, id: value.id || value.comment_id }, String(value.media?.id || ""))) left--;
+    }
+    for (const event of entry.messaging || []) {
+      if (event.postback && left > 0 && await deliver(env, account, rules, event)) left--;
+    }
+  }
+}
+
+/// Meta does not always tell us about a comment, so this looks for the ones nobody answered. It cannot see who pressed
+/// a button: that comes by webhook only.
+export async function sweep(env, now = new Date()) {
+  const [sealed, rules, saved] = await settings(env, "connection", "rules", "check");
+  let account = await connection(env, sealed);
+  if (!account || !sealed) return [];
+  const state = saved || { tried: null, lastCheck: null, problem: null, more: false, rules: null, counts: {}, read: {}, deep: {} };
+  // A few seconds early is on time: the clock does not tick exactly.
+  if (!state.more && state.tried && now - new Date(state.tried) < CHECK_EVERY - 10_000) return [];
+  [state.tried, state.more] = [now.toISOString(), false];
+  if (state.rules !== (rules?.at ?? null)) [state.rules, state.counts, state.read, state.deep] = [rules?.at ?? null, {}, {}, {}];
+  await tidy(env, now);
+  const results = [];
+  try {
+    account = await renewed(env, account, sealed, now);
+    const { data: media = [] } = await graph(account, "GET", `${account.userId}/media`, { query: { fields: "id,comments_count", limit: "50" } });
+    const counts = new Map(media.map((m) => [String(m.id), m.comments_count]));
+    const wanted = [...new Set((rules?.reels || []).filter((r) => r.on).flatMap((r) => r.mediaIds))];
+    // The one read longest ago first, so a few busy reels cannot keep the others waiting.
+    const byTurn = (ids) => ids.sort((a, b) => (state.read[a] || "").localeCompare(state.read[b] || ""));
+    const changed = byTurn(wanted.filter((id) => counts.has(id) && (state.deep[id] || state.counts[id] !== counts.get(id))));
+    // Older posts have no count here, and a count can hide one comment gone and one new.
+    const others = byTurn(wanted.filter((id) => !changed.includes(id) && now - new Date(state.read[id] || 0) >= HOUR));
+    const turn = [...changed.slice(0, REELS_READ - 1), ...others].slice(0, REELS_READ);
+    let [silent, forbidden] = [0, false];
+    for (const id of turn) {
+      if (results.length >= SENDS) { state.more = true; break; }
+      state.read[id] = now.toISOString();
+      try {
+        const { done, deep, full } = await sweepReel(env, account, rules, id, state.deep[id] || "", now, results);
+        if (deep) state.deep[id] = deep; else delete state.deep[id];
+        if (done) state.counts[id] = counts.get(id); else delete state.counts[id];
+        if (full) state.more = true;
+      } catch (error) {
+        if (!(error instanceof GraphError) || error.notSent) throw error;
+        delete state.deep[id];  // the place it stopped at may be what is wrong
+        if (error.forbidden) forbidden = true; else if (!error.code || error.status >= 500) silent++;
+      }
+    }
+    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state != 'sending' ORDER BY at DESC LIMIT 1").first("state");
+    state.lastCheck = now.toISOString();
+    state.problem = forbidden || last === "refused" ? "permission" : silent && silent === turn.length ? "unreachable" : null;
+  } catch (error) {
+    if (!(error instanceof GraphError)) throw error;
+    state.problem = error.expired ? "expired" : "unreachable";
+  }
+  await setSetting(env, "check", state);
+  return results;
+}
+
+/// `done`: every comment on this reel is dealt with. `deep`: where to go on from. `full`: it stopped for this run's limit.
+async function sweepReel(env, account, rules, mediaId, start, now, results) {
+  const db = await database(env), hourAgo = new Date(+now - HOUR).toISOString();
+  let after = start, done = !start, refused = 0;
+  for (let page = 0; page < PAGES; page++) {
+    const here = after;
+    const { data = [], paging } = await graph(account, "GET", `${mediaId}/comments`,
+      { query: { fields: "id,text,timestamp,username,from{id,username}", limit: "50", ...(after ? { after } : {}) } });
+    const recent = data.filter((c) => now - new Date(c.timestamp) < DAY);
+    const { results: known } = await db.prepare("SELECT comment_id, state, at FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(recent.map((c) => String(c.id)))).all();
+    const seen = new Map(known.map((k) => [k.comment_id, k]));
+    for (const c of recent) {
+      const before = seen.get(String(c.id));
+      if (before && before.state !== "refused") continue;
+      if (before?.at > hourAgo || now - new Date(c.timestamp) < SETTLED) { done = false; continue; }
+      if (results.length >= SENDS) return { done: false, deep: here, full: true };
+      const result = await answer(env, account, rules, c, mediaId, now);
+      if (result) results.push(result);
+      if (result === "refused") {
+        done = false;
+        if (++refused === 3) return { done, deep: here };  // it is not these people
+      }
+    }
+    after = (paging?.next && paging.cursors?.after) || "";
+    if (!after || recent.length < data.length) return { done, deep: "" };  // the rest are older than a day
+  }
+  return { done: false, deep: after };
+}
+
+/// Runs that stopped halfway are written down as not sure, and what is old goes.
+async function tidy(env, now) {
+  const db = await database(env), ago = (ms) => new Date(+now - ms).toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO log (reel, username, text, result, at) SELECT json_extract(about, '$.reel'), json_extract(about, '$.username'), json_extract(about, '$.text'), 'failed', at
+      FROM claims WHERE state = 'sending' AND at < ? AND about IS NOT NULL`).bind(ago(10 * MINUTE)),
+    db.prepare("UPDATE claims SET state = 'failed', about = NULL WHERE state = 'sending' AND at < ?").bind(ago(10 * MINUTE)),
+    db.prepare("DELETE FROM log WHERE at < ?").bind(ago(KEEP)),
+    db.prepare("DELETE FROM claims WHERE at < ? AND state != 'refused'").bind(ago(KEEP)),
+  ]);
+}
+
+/// Long-lived tokens last about 60 days, so a weekly renewal leaves many chances. When it fails the old one goes on.
+async function renewed(env, account, sealed, now) {
+  const age = (at) => now - new Date(at);
+  if (age(account.renewedAt) < 7 * DAY || (account.triedAt && age(account.triedAt) < DAY)) return account;
+  const next = { ...account, triedAt: now.toISOString() };
+  try {
+    const { access_token: token } = account.host === HOSTS[0]
+      ? await graph(account, "GET", "refresh_access_token", { versioned: false, auth: false, query: { grant_type: "ig_refresh_token", access_token: account.token } })
+      : await graph(account, "GET", "oauth/access_token", { auth: false, query: { grant_type: "fb_exchange_token", client_id: account.appId, client_secret: account.appSecret, fb_exchange_token: account.token } });
+    if (token) Object.assign(next, { token, renewedAt: now.toISOString() });
+  } catch { /* tomorrow again */ }
+  await saveConnection(env, next, sealed);
+  return next;
+}
+
+// ---- What the app asks for
+
+const text = (s, longest) => typeof s === "string" && s.trim().length > 0 && [...s].length <= longest;
+const LIMITS = { opening: 640, openingButton: 20, gate: 640, gateButton: 20, final: 640, finalButton: 20 };
+const goodTexts = (t) => !!t && Object.entries(LIMITS).every(([k, longest]) => text(t[k], longest))
+  && Array.isArray(t.publicReplies) && t.publicReplies.length <= 5 && t.publicReplies.every((s) => text(s, 300));
+
+function goodLink(value) {
+  if (typeof value !== "string" || value.length > 1000) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch { return false; }
+}
+const goodReel = (r) => !!r && /^[0-9A-Fa-f-]{36}$/.test(r.id) && typeof r.on === "boolean" && typeof r.followersOnly === "boolean"
+  && text(r.keyword, 50) && goodLink(r.link) && !Number.isNaN(Date.parse(r.since))
+  && Array.isArray(r.mediaIds) && r.mediaIds.length <= 10 && r.mediaIds.every((m) => /^\d{1,40}$/.test(m));
+
+const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+const refuse = (error) => json({ ok: false, error }, 400);
+
+const routes = {
+  async "PUT /rules"(env, body) {
+    if (!goodTexts(body?.texts)) return refuse("texts");
+    if (!Array.isArray(body.reels) || body.reels.length > 1000) return refuse("reels");
+    // One bad line must not stop the others, or keep a reel that was just turned off answering.
+    const [reels, bad] = [body.reels.filter(goodReel), body.reels.filter((r) => !goodReel(r))];
+    await setSetting(env, "rules", { at: crypto.randomUUID(), texts: body.texts, reels });
+    return json({ ok: true, reels: reels.length, bad: bad.map((r) => String(r?.id ?? "").slice(0, 36)) });
+  },
+  async "PUT /connection"(env, body) {
+    const { host, userId, token, appSecret, appId = "" } = body || {};
+    const own = host === HOSTS[0];  // an Instagram token knows its own account
+    if (!HOSTS.includes(host) || !(own || /^\d{1,40}$/.test(userId)) || !text(token, 2000) || !text(appSecret, 200) || !/^\d{0,40}$/.test(appId)) return refuse("incomplete");
+    const at = new Date().toISOString();
+    const account = { host, userId, token, appSecret, appId, connectedAt: at, renewedAt: at };
+    try {
+      const found = await graph(account, "GET", own ? "me" : userId, { query: { fields: own ? "user_id,username" : "username" } });
+      if (own) account.userId = String(found.user_id || "");
+      account.username = found.username || "";
+      if (!/^\d{1,40}$/.test(account.userId)) return refuse("refused");
+    } catch (error) { return refuse(error.expired ? "expired" : error.code ? "refused" : "unreachable"); }
+    // Without this nothing tells us who pressed the button. It can be put right at Meta later, so it does not stop the
+    // connection, and the status says so.
+    const live = await graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
+      .then((r) => r.success === true, () => false);
+    await saveConnection(env, account);
+    await setSetting(env, "heard", { live, lastEvent: null, badSignature: null });
+    const db = await database(env);
+    await db.batch([db.prepare("DELETE FROM settings WHERE key = 'check'"), db.prepare("UPDATE claims SET at = '' WHERE state = 'refused'")]);
+    return json({ ok: true, username: account.username, live });
+  },
+  async "DELETE /connection"(env) {
+    await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('connection', 'check', 'heard')").run();
+    return json({ ok: true });
+  },
+  async "GET /status"(env) {
+    const [sealed, rules, check, heard] = await settings(env, "connection", "rules", "check", "heard");
+    const account = sealed && await connection(env, sealed);
+    const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
+    return json({
+      ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
+      live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
+    });
+  },
+  async "GET /log"(env, _body, url) {
+    const after = Math.max(0, Math.trunc(Number(url.searchParams.get("after"))) || 0);
+    const { results } = await (await database(env)).prepare("SELECT id, reel, username, text, result, at FROM log WHERE id > ? ORDER BY id LIMIT 200").bind(after).all();
+    return json({ ok: true, rows: results });
+  },
+  /// Someone asked to be forgotten. Their comments' numbers stay, so they are not answered a second time.
+  async "DELETE /person"(env, _body, url) {
+    const username = url.searchParams.get("username");
+    if (!text(username, 100)) return refuse("username");
+    await (await database(env)).prepare("DELETE FROM log WHERE username = ?").bind(username).run();
+    return json({ ok: true });
+  },
+  async "GET /media"(env) {
+    const account = await connection(env);
+    if (!account) return refuse("not connected");
+    try {
+      const { data = [] } = await graph(account, "GET", `${account.userId}/media`, { query: { fields: "id,caption,permalink,timestamp", limit: "50" } });
+      return json({ ok: true, media: data.map((m) => ({ id: String(m.id), caption: m.caption || "", permalink: m.permalink || "", at: new Date(m.timestamp).toISOString() })) });
+    } catch (error) { return refuse(error.expired ? "expired" : "unreachable"); }
+  },
+};
+
+const PRIVACY = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>سياسة الخصوصية</title>
+<h1>سياسة الخصوصية</h1>
+<p>الخدمة دي بيشغلها صاحب حساب إنستجرام اللي علّقت عنده، عشان ترد على التعليقات وتبعت الملف المطلوب.</p>
+<p>بنحفظ اسم المستخدم ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
+<p>لو عايز بياناتك تتمسح قبل كده، ابعت رسالة خاصة لصاحب الحساب واطلب ده، وهو يقدر يمسحها.</p></html>`;
+
+const nothing = (status) => new Response(null, { status });
+
+async function receive(req, env, ctx, url) {
+  if (req.method === "GET") {
+    const ok = url.searchParams.get("hub.mode") === "subscribe" && await sameSecret(url.searchParams.get("hub.verify_token"), env.VERIFY_TOKEN);
+    return ok ? new Response(url.searchParams.get("hub.challenge") || "", { headers: { "Content-Type": "text/plain" } }) : nothing(403);
+  }
+  if (req.method !== "POST") return nothing(405);
+  if (Number(req.headers.get("content-length")) > 256 * 1024) return nothing(413);
+  const raw = await req.arrayBuffer();
+  if (raw.byteLength > 256 * 1024) return nothing(413);
+  const [sealed, rules, heard] = await settings(env, "connection", "rules", "heard");
+  const account = sealed && await connection(env, sealed);
+  if (!account) return nothing(403);
+  const isMeta = await validSignature(raw, req.headers.get("x-hub-signature-256"), account.appSecret);
+  // Written once an hour at most. No good one and only bad ones means the app's secret was copied wrong.
+  const what = isMeta ? "lastEvent" : "badSignature";
+  if (Date.now() - new Date(heard?.[what] || 0) > HOUR) await setSetting(env, "heard", { ...heard, [what]: new Date().toISOString() });
+  if (!isMeta) return nothing(403);
+  let body;
+  try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return nothing(400); }
+  // Meta sends a slow one again, so it is answered first and worked on after.
+  if (rules) ctx.waitUntil(webhook(env, body, account, rules).catch((error) => console.log(`webhook: ${error.message}`)));
+  return new Response("ok");
+}
+
+export default {
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(sweep(env).catch((error) => console.log(`check: ${error.message}`)));
+  },
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    if (url.pathname === "/webhook") return receive(req, env, ctx, url);
+    if (req.method === "GET" && url.pathname === "/privacy") return new Response(PRIVACY, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    const route = routes[`${req.method} ${url.pathname}`];
+    if (!route) return nothing(404);
+    if (!(await sameSecret(req.headers.get("x-sync-key"), env.SYNC_KEY))) return nothing(403);
+    return route(env, req.method === "PUT" ? await req.json().catch(() => null) : null, url);
+  },
+};

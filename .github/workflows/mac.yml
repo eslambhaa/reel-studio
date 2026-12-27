@@ -2,9 +2,9 @@ name: mac
 on:
   push:
     branches: [main]
-    paths: ["mac/**", "shared/**", ".github/workflows/mac.yml"]
+    paths: ["mac/**", "shared/**", "worker/worker.js", ".github/workflows/mac.yml"]
   pull_request:
-    paths: ["mac/**", "shared/**", ".github/workflows/mac.yml"]
+    paths: ["mac/**", "shared/**", "worker/worker.js", ".github/workflows/mac.yml"]
 permissions:
   contents: read
 concurrency:
@@ -26,3 +26,15 @@ jobs:
       - run: swift test --skip-build
         timeout-minutes: 3  # they take seconds: longer is a hang
       - run: ./scripts/build-app.sh
+      # Drawn here, not on a developer's Mac: the sample reels need video encoding.
+      - run: mkdir -p "$REELSTUDIO_SHOTS" && swift test --skip-build --filter ScreenshotTests
+        if: github.event_name == 'pull_request'
+        env:
+          REELSTUDIO_SHOTS: ${{ runner.temp }}/screens
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 7

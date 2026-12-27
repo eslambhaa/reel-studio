@@ -33,7 +33,7 @@ struct RootView: View {
   @ViewBuilder private var page: some View {
     // Settings do not need the data, so they open even when it cannot be read.
     if model.screen == .settings {
-      scrolling { SettingsView(theme: $theme, appearance: $appearance) }
+      scrolling { SettingsView(model: model, theme: $theme, appearance: $appearance) }
     } else if let problem = model.problem {
       ErrorView(problem: problem)
     } else if let library = model.library, model.isLoaded {
@@ -44,6 +44,7 @@ struct RootView: View {
           ReelView(model: model, entry: entry, library: library).id(id)
         }
       case .reels: scrolling { ReelsView(model: model) }
+      case .replies: scrolling { RepliesView(model: model, store: library.store) }
       default: scrolling { HomeView(model: model) }
       }
     } else {

@@ -1,0 +1,185 @@
+import Foundation
+import Testing
+
+@testable import ReelStudioCore
+
+private struct Shared: Decodable {
+  struct Link: Decodable {
+    let text: String
+    let link: String?
+  }
+  let links: [Link]
+  let longestLink: Int, longestKeyword: Int, mostPublicReplies: Int
+  let texts: [String: Int]
+  let rules: RulesPayload
+
+  static func read() throws -> Shared {
+    try JSONDecoder().decode(Shared.self, from: Data(contentsOf: repoRoot.appending(path: "shared/cases/replies.json")))
+  }
+}
+
+private func rule(
+  _ keyword: String = "إضاءة", link: String = "https://example.com/a", isOn: Bool = true, media: [String] = ["179"]
+) -> ReplyRule {
+  ReplyRule(
+    id: UUID(), title: "ريل", keyword: keyword, link: URL(string: link)!, followersOnly: true, isOn: isOn,
+    since: Date(timeIntervalSince1970: 1_800_000_000.25), mediaIDs: media)
+}
+
+@Suite struct ReplyRulesTests {
+  @Test func linksAndLimitsAreTheServices() throws {
+    let shared = try Shared.read()
+    for item in shared.links { #expect(ReplyLink.parse(item.text)?.absoluteString == item.link, "\(item.text)") }
+    let start = "https://example.com/"
+    #expect(ReplyLink.parse(start + String(repeating: "a", count: shared.longestLink - start.count)) != nil)
+    #expect(ReplyLink.parse(start + String(repeating: "a", count: shared.longestLink - start.count + 1)) == nil)
+    #expect(ReplyRule.longestKeyword == shared.longestKeyword)
+    #expect(ReplyTexts.mostPublicReplies == shared.mostPublicReplies)
+    #expect(Dictionary(uniqueKeysWithValues: ReplyTexts.Part.allCases.map { ($0.rawValue, $0.longest) }) == shared.texts)
+  }
+
+  @Test func readsAndWritesTheSharedRules() throws {
+    let rules = try Shared.read().rules
+    #expect(rules.texts == ReplyTexts())
+    let again = try JSONDecoder().decode(RulesPayload.self, from: JSONEncoder().encode(rules))
+    #expect(again == rules)
+    #expect(rules.reels.map(\.on) == [true, false])
+  }
+
+  @Test func aRuleBecomesWhatTheServiceTakes() throws {
+    let payload = RulesPayload(texts: ReplyTexts(), rules: [rule(" إضاءة ", link: "http://example.com/a")])
+    #expect(payload.reels.map(\.keyword) == ["إضاءة"])
+    #expect(payload.reels.map(\.link) == ["https://example.com/a"])
+    #expect(payload.reels.map(\.since) == ["2027-01-15T08:00:00.250Z"])
+  }
+
+  /// The service refuses the whole list for one bad line, and that would stop every other reel.
+  @Test func aRuleTheServiceWouldRefuseIsLeftOut() {
+    let good = rule()
+    let bad = [rule("  "), rule(String(repeating: "س", count: 51)), rule(link: "ftp://example.com/a")]
+    #expect(RulesPayload(texts: ReplyTexts(), rules: bad + [good]).reels.map(\.id) == [good.id])
+  }
+
+  @Test func textsSayWhatIsWrong() {
+    var texts = ReplyTexts()
+    #expect(texts.problems.isEmpty)
+    texts.openingButton = String(repeating: "س", count: 21)
+    texts.final = "  "
+    texts.publicReplies = ["تمام", ""]
+    #expect(texts.problems == [.empty(.publicReplies), .tooLong(.openingButton), .empty(.final)])
+    texts = ReplyTexts()
+    texts.publicReplies = []  // no public reply is a choice
+    #expect(texts.problems.isEmpty)
+  }
+
+  @Test func noEmojiInTheTextsWeWrote() {
+    let all = ReplyTexts.Part.allCases.flatMap { ReplyTexts()[$0] }.joined()
+    #expect(!all.unicodeScalars.contains { $0.properties.isEmojiPresentation })
+  }
+}
+
+@Suite struct ReplyStoreTests {
+  private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+  @Test func everyReelWithAWordAndALinkHasARule() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel(createdAt: now)
+      try await store.save(reel)
+      try await store.save(Reel(title: "من غير رد", videoPath: "v"))
+      let rules = try await store.replyRules()
+      #expect(rules.map(\.id) == [reel.id])
+      #expect(rules.first?.isOn == true && rules.first?.mediaIDs == [] && rules.first?.since == now)
+    }
+  }
+
+  @Test func turningRepliesOffKeepsTheApproval() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel()
+      try await store.save(reel)
+      let post = try await store.addApproved(reel, due: now)
+      try await store.setReplies(false, for: reel.id)
+      #expect(try await store.replyRules().map(\.isOn) == [false])
+      #expect(try await store.posts() == [post])
+      // The reel's own page saves the reel without knowing about the switch.
+      var edited = reel
+      edited.caption = "جديد"
+      try await store.save(edited)
+      #expect(try await store.replyRules().map(\.isOn) == [false])
+    }
+  }
+
+  @Test func aPublishedReelCanGetANewLink() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = sampleReel()
+      try await store.save(reel)
+      let post = try await store.addApproved(reel, due: now)
+      var changed = try #require(try await store.replyRules().first)
+      changed.link = URL(string: "https://example.com/new")!
+      // Before it goes out, the reel's page is the place: the reply was approved with it.
+      await #expect(throws: StoreError.notEditable) { try await store.save(changed) }
+      try await store.apply(.start, to: post.id, at: now)
+      try await store.apply(.succeed, to: post.id, at: now)
+      try await store.save(changed)
+      #expect(try await store.replyRules().map(\.link) == [changed.link])
+      #expect(try await store.posts().map(\.status) == [.published])
+    }
+  }
+
+  @Test func oldPostsCanBeAddedChangedAndRemoved() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      var old = rule()
+      try await store.save(old)
+      #expect(try await store.replyRules() == [old])
+      (old.keyword, old.isOn) = ("خطة", false)
+      try await store.save(old)
+      #expect(try await store.replyRules() == [old])
+      try await store.setReplies(true, for: old.id)
+      #expect(try await store.replyRules().map(\.isOn) == [true])
+      try await store.deleteOldPost(old.id)
+      #expect(try await store.replyRules().isEmpty)
+    }
+  }
+
+  @Test func theLogIsKeptOnceAndGoesOnFromTheLastLine() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      #expect(try await store.lastReplyNumber() == 0)
+      let rows = (1...3).map {
+        ReplyLogEntry(id: $0, ruleID: UUID(), username: "fan\($0)", comment: "إضاءة", result: .sent, at: now)
+      }
+      try await store.add(rows)
+      try await store.add(rows)
+      #expect(try await store.lastReplyNumber() == 3)
+      #expect(try await store.replyLog(limit: 2).map(\.id) == [3, 2])
+      #expect(try await store.replyLog(limit: 9).last == rows[0])
+      try await store.forgetReplyLog()
+      #expect(try await store.lastReplyNumber() == 0)
+    }
+  }
+
+  @Test func settingsAreKept() async throws {
+    try await withTemporaryDirectory { directory in
+      var texts = ReplyTexts()
+      texts.final = "الملف أهو"
+      try await ReelStore(directory: directory).set(texts, for: .replyTexts)
+      let store = try ReelStore(directory: directory)
+      #expect(try await store.setting(.replyTexts, as: ReplyTexts.self) == texts)
+      #expect(try await store.setting(.serviceAddress, as: URL.self) == nil)
+      try await store.set(URL?.none, for: .replyTexts)
+      #expect(try await store.setting(.replyTexts, as: ReplyTexts.self) == nil)
+    }
+  }
+}
+
+extension ReplyRulesTests {
+  @Test func tooManyRulesKeepTheOnesThatAreOn() {
+    let off = (0..<3).map { _ in rule(isOn: false) }
+    let on = (0..<RulesPayload.most).map { _ in rule() }
+    let sent = RulesPayload(texts: ReplyTexts(), rules: off + on).reels
+    #expect(sent.map(\.id) == on.map(\.id))
+  }
+}
