@@ -284,7 +284,8 @@ final class Publisher {
     guard let post = try await store.posts().first(where: { $0.id == post.id }) else { return }
     if post.isHandedOver {
       guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
-      do { try await service.cancel(post.id, attempt: post.attempt) } catch ServiceError.conflict {
+      // Asked and answered in two steps: GitHub's older compiler crashes on a catch for one case here.
+      guard try await isCancelled(post, at: service) else {
         if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
         throw StoreError.notEditable
       }
@@ -297,13 +298,24 @@ final class Publisher {
   func settle(_ post: Post, wasPublished: Bool, in library: Library) async throws {
     if !wasPublished {
       guard let service = try await replies.service(library.store) else { throw ServiceError.notOurs }
-      do { try await service.cancel(post.id, attempt: post.attempt, sure: true) } catch ServiceError.conflict {
+      guard try await isCancelled(post, at: service, sure: true) else {
         // The platform says it is there after all.
         try await library.store.absorb(try await service.orders().posts, at: .now)
         throw StoreError.changed
       }
     }
     try await library.store.apply(wasPublished ? .confirmPublished : .confirmNotPublished, to: post.id, at: .now)
+  }
+
+  /// false: it has started, or is out.
+  private func isCancelled(_ post: Post, at service: ReplyService, sure: Bool = false) async throws -> Bool {
+    do {
+      try await service.cancel(post.id, attempt: post.attempt, sure: sure)
+      return true
+    } catch {
+      if error == .conflict { return false }
+      throw error
+    }
   }
 
   func connectFacebook(token: String, page: String, in store: ReelStore) async throws {
