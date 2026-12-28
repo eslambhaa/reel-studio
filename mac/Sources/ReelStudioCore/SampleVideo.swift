@@ -38,7 +38,10 @@
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
         AVVideoEncoderSpecificationKey: withoutTheChip,
       ]
-      if noise > 0 { settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: 60_000_000] }
+      // One whole picture at the start and none after it, so a cut without encoding always hides what came before.
+      var compression: [String: Any] = [AVVideoMaxKeyFrameIntervalKey: 100_000]
+      if noise > 0 { compression[AVVideoAverageBitRateKey] = 60_000_000 }
+      settings[AVVideoCompressionPropertiesKey] = compression
       let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
       // How phones store vertical video: a wide picture and a quarter turn.
       if rotated { input.transform = CGAffineTransform(rotationAngle: .pi / 2) }

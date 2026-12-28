@@ -77,6 +77,7 @@ struct LabeledField: View {
       .font(.plex(15))
       .padding(.horizontal, 14).padding(.vertical, 11)
       .frame(minHeight: 46)
+      .fixedSize(horizontal: false, vertical: true)  // a crowded page would squeeze the box and not the text in it
       .background { if isEnabled { RoundedRectangle(cornerRadius: 14).fill(.token(.fill)) } }
       .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
       .focusMark(isFocused && isEnabled, radius: 14)
