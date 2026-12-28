@@ -9,6 +9,13 @@ public struct YouTubeKeys: Codable, Equatable, Sendable {
   public var refreshToken: String
   /// Its name, and its number at YouTube.
   public var channel, channelID: String
+  /// What the user agreed to, as Google said it. nil: from before answers to comments were asked for.
+  public var scope: String?
+  public var canReply: Bool { scope?.contains(YouTube.scope) == true }
+  /// Says which sign-in this is, and nothing about it.
+  public var fingerprint: String {
+    SHA256.hash(data: Data("\(clientID)|\(clientSecret)|\(refreshToken)".utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+  }
 
   public init(
     clientID: String, clientSecret: String, refreshToken: String = "", channel: String = "", channelID: String = ""
@@ -63,8 +70,9 @@ public struct YouTube: Sendable {
 
   // MARK: Signing in
 
-  private struct Token: Decodable { let access_token, refresh_token: String? }
-  private static let scope = "https://www.googleapis.com/auth/youtube"  // the smallest that can also take a video back
+  private struct Token: Decodable { let access_token, refresh_token, scope: String? }
+  /// The one that takes a video, takes it back, and answers comments.
+  static let scope = "https://www.googleapis.com/auth/youtube.force-ssl"
 
   /// `verifier` stays here. Only its fingerprint goes through the browser, so the code that comes back is worth nothing
   /// to anyone else on this Mac.
@@ -87,7 +95,7 @@ public struct YouTube: Sendable {
       keys, ["grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "code_verifier": verifier], http)
     guard let refresh = token.refresh_token, let access = token.access_token else { throw .refused("no key") }
     var keys = keys
-    keys.refreshToken = refresh
+    (keys.refreshToken, keys.scope) = (refresh, token.scope)
     (keys.channel, keys.channelID) = try await YouTube(access: access, keys: keys, http: http).channel()
     return keys
   }

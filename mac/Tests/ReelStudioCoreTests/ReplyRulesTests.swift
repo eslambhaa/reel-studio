@@ -53,11 +53,37 @@ private func rule(
     #expect(payload.reels.map(\.since) == ["2027-01-15T08:00:00.250Z"])
   }
 
+  @Test func aRuleCanBeForEveryComment() throws {
+    var everyone = rule("")
+    #expect(RulesPayload(texts: ReplyTexts(), rules: [everyone]).reels.isEmpty)
+    everyone.answersAll = true
+    let line = try #require(RulesPayload(texts: ReplyTexts(), rules: [everyone]).reels.first)
+    #expect(line.any == true && line.keyword == "")
+    #expect(RulesPayload(texts: ReplyTexts(), rules: [rule()]).reels.first?.any == nil, "an older service knows nothing of it")
+  }
+
   /// The service refuses the whole list for one bad line, and that would stop every other reel.
   @Test func aRuleTheServiceWouldRefuseIsLeftOut() {
     let good = rule()
     let bad = [rule("  "), rule(String(repeating: "س", count: 51)), rule(link: "ftp://example.com/a")]
     #expect(RulesPayload(texts: ReplyTexts(), rules: bad + [good]).reels.map(\.id) == [good.id])
+  }
+
+  /// The upload ends long before the reel is public, and this Mac can be off by then.
+  @Test func aVideoOnYouTubeIsInTheRulesOnceItIsUploaded() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = Reel(title: "ر", videoPath: "v", replyKeyword: "دليل", replyLink: URL(string: "https://example.com/a"))
+      let entry = try await store.save(ReelDraft(reel: reel, platforms: [.youtube]), at: .now)
+      #expect(try await store.replyRules().first?.videoIDs == [])
+      var upload = YouTubeUpload(attempt: 1, size: 1, for: YouTubeKeys(clientID: "c", clientSecret: "s"))
+      upload.videoID = "V1"
+      try await store.save(upload, of: entry.posts[0].id)
+      let rules = try await store.replyRules()
+      #expect(rules.first?.videoIDs == ["V1"])
+      #expect(RulesPayload(texts: ReplyTexts(), rules: rules).reels.first?.videoIds == ["V1"])
+      #expect(RulesPayload(texts: ReplyTexts(), rules: [rule()]).reels.first?.videoIds == nil)
+    }
   }
 
   @Test func textsSayWhatIsWrong() {

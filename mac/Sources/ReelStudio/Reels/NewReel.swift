@@ -11,6 +11,12 @@ final class NewReel {
   private(set) var info: VideoInfo?
   private(set) var failure: String?
   private(set) var isSaving = false
+  /// What came from the files beside the video.
+  private(set) var found: String?
+  @ObservationIgnored private var cover: URL?
+  @ObservationIgnored private let readsFolder: Bool
+  /// As it came from the files, so that another video does not keep it.
+  @ObservationIgnored private var filled = VideoFolder()
   /// Reading a video that was just picked. A large one takes a while.
   private(set) var isChoosing = false
   /// The idea it started from. It names the reel, and is done once the reel is saved.
@@ -20,17 +26,19 @@ final class NewReel {
   @ObservationIgnored private let opened: (reel: Reel, video: URL)?
   var isOpened: Bool { opened != nil }
 
-  init(from idea: Idea? = nil, defaults: UserDefaults = .standard) {
+  init(from idea: Idea? = nil, defaults: UserDefaults = .standard, readsFolder: Bool = true) {
     (self.idea, opened) = (idea, nil)
+    self.readsFolder = readsFolder && Extra.folder.isOn(defaults)
     func isOn(_ key: String, at first: Bool) -> Bool { defaults.object(forKey: "newReel.\(key)") as? Bool ?? first }
     draft = ReelDraft(
       reel: Reel(title: idea?.title ?? "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
       platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
+    draft.reel.answersAll = Extra.everyComment.isOn(defaults)
   }
 
   /// One that is saved, to change anything in it.
   init(opening entry: ReelEntry, video: URL) {
-    (draft, opened, self.video) = (entry.draft, (entry.reel, video), video)
+    (draft, opened, self.video, readsFolder) = (entry.draft, (entry.reel, video), video, false)
     linkText = entry.reel.replyLink?.absoluteString ?? ""
   }
 
@@ -53,10 +61,26 @@ final class NewReel {
       if let video { media.unstage(video) }
       (video, self.info, failure) = (file, info, nil)
       if !isOpened { draft.reel.title = idea?.title ?? file.deletingPathExtension().lastPathComponent }
+      read(VideoFolder(beside: file))
     } catch {
       media.unstage(file)
       if mine == choice { failure = Failure.text(error) }
     }
+  }
+
+  /// Only what is still empty is filled. The title is the file's name until then.
+  private func read(_ folder: VideoFolder) {
+    (found, cover) = (nil, nil)
+    guard readsFolder else { return }
+    if let old = filled.caption, draft.reel.caption == old { draft.reel.caption = "" }
+    if let old = filled.youTubeCaption, draft.reel.captions[.youtube] == old { draft.reel.captions[.youtube] = nil }
+    filled = folder
+    var names: [String] = []
+    if idea == nil, let title = folder.title { draft.reel.title = title; names.append("العنوان") }
+    if draft.reel.caption.isEmpty, let caption = folder.caption { draft.reel.caption = caption; names.append("الكابشن") }
+    if draft.reel.captions[.youtube] == nil, let caption = folder.youTubeCaption { draft.reel.captions[.youtube] = caption; names.append("كابشن يوتيوب") }
+    if let file = folder.cover { cover = file; names.append("الغلاف") }
+    if !names.isEmpty { found = "جبنا من مجلد الفيديو: \(names.joined(separator: "، "))." }
   }
 
   func fail(_ error: any Error) { failure = Failure.text(error) }
@@ -81,6 +105,12 @@ final class NewReel {
         replyKeyword: keyword?.isEmpty == false ? keyword : nil, replyLink: link,
         followersOnly: draft.reel.followersOnly, createdAt: opened?.reel.createdAt ?? now)
       (reel.coverPath, reel.captions) = (draft.reel.coverPath, draft.reel.captions)
+      let comment = draft.reel.firstComment
+      reel.firstComment = comment?.allSatisfy(\.isWhitespace) == false ? comment : nil
+      // Turned on for every reel, and this one has no file to send or does not go there.
+      reel.answersAll = draft.reel.answersAll && link != nil
+      // One that cannot be read is only a missing cover.
+      if reel.coverPath == nil, let cover { reel.coverPath = try? await library.media.setCover(cover, of: id) }
       do {
         _ = try await library.store.save(
           ReelDraft(reel: reel, platforms: draft.platforms, scheduledAt: draft.scheduledAt), at: now)

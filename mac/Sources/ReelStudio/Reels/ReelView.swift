@@ -77,6 +77,7 @@ struct ReelView: View {
             SwitchRow(
               title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول",
               isOn: $editor.draft.reel.followersOnly)
+            EveryCommentRow(isOn: $editor.draft.reel.answersAll)
           }
           }
           .disabled(editor.isLocked)
@@ -91,6 +92,7 @@ struct ReelView: View {
               PlatformRows(draft: $editor.draft, hasYouTube: model.publisher.channel != nil)
               }
             }
+            PublishExtras(draft: $editor.draft).disabled(editor.isLocked)
           }
         }
       }

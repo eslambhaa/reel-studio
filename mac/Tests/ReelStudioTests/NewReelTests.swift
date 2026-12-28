@@ -31,6 +31,45 @@
       }
     }
 
+    /// Only when it is turned on, and never over something typed.
+    @Test func theFilesBesideTheVideoFillWhatIsEmpty() async throws {
+      try await with { library, file in
+        let suite = "reelstudio-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.discard(suite) }
+        let folder = file.deletingLastPathComponent()
+        try Data("من الملف".utf8).write(to: folder.appending(path: "caption.txt"))
+        try Data("عنوان يوتيوب\nالوصف".utf8).write(to: folder.appending(path: "youtube.txt"))
+        let plain = NewReel(defaults: defaults)
+        await plain.choose(file, in: library.media)
+        #expect(plain.draft.reel.caption.isEmpty && plain.found == nil)
+        defaults.set(true, forKey: Extra.folder.key)
+        let new = NewReel(defaults: defaults)
+        await new.choose(file, in: library.media)
+        #expect(new.draft.reel.caption == "من الملف" && new.draft.reel.title == "عنوان يوتيوب" && new.draft.reel.captions == [.youtube: "الوصف"])
+        #expect(new.found?.contains("الكابشن") == true)
+        let typed = NewReel(defaults: defaults)
+        typed.draft.reel.caption = "بإيدي"
+        await typed.choose(file, in: library.media)
+        #expect(typed.draft.reel.caption == "بإيدي")
+        // The wrong video was picked first.
+        let elsewhere = folder.appending(path: "other")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let right = elsewhere.appending(path: "right.mov")
+        try FileManager.default.copyItem(at: file, to: right)
+        await new.choose(right, in: library.media)
+        #expect(new.draft.reel.caption.isEmpty && new.draft.reel.captions.isEmpty && new.draft.reel.title == "right" && new.found == nil)
+        await typed.choose(right, in: library.media)
+        #expect(typed.draft.reel.caption == "بإيدي")
+        // Many beside the same files.
+        let second = folder.appending(path: "second.mov")
+        try FileManager.default.copyItem(at: file, to: second)
+        let batch = BatchForm()
+        await batch.add([file, second, right], in: library.media, defaults: defaults)
+        #expect(batch.items.count == 3 && batch.items.allSatisfy { $0.draft.reel.caption.isEmpty && $0.found == nil })
+      }
+    }
+
     /// One step back from the review. The video can still be another one.
     @Test func anOpenedReelIsChangedAndNotDoubled() async throws {
       try await with { library, file in

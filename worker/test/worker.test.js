@@ -591,5 +591,41 @@ test("whoever is forgotten leaves nothing behind, not even their number", async 
   await event(comment("z", "جميل"));
   await send("DELETE", "/person?username=fan");
   assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE comment_id LIKE '%:7:%'").get().n, 0);
+  await ready([{ ...reel(), keyword: "", any: true }]);
+  await event(comment("any", "تحفة"));
+  const theirs = () => env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE comment_id LIKE 'a:%'").get().n;
+  assert.equal(theirs(), 1);
+  await send("DELETE", "/person?username=fan");
+  assert.equal(theirs(), 0);
   assert.ok(!env.DB.dump().includes('"fan"'));
+});
+
+test("a reel can answer any comment, once for each person", async () => {
+  await ready([{ ...reel(), keyword: "", any: true }]);
+  await Promise.all([event(comment("a1", "تحفة")), event(comment("a1", "تحفة"))]);
+  await event(comment("a2", "كمان مرة"));
+  assert.equal(messages().length, 1);
+  assert.deepEqual(messages()[0].body.recipient, { comment_id: "a1" });
+  await event(comment("a3", "👏", undefined, { id: "8", username: "other" }));
+  assert.equal(messages().length, 2);
+  const inside = comment("a4", "رد", undefined, { id: "9", username: "third" });
+  inside.entry[0].changes[0].value.parent_id = "a1";
+  await event(inside);
+  await event(comment("a5", "أنا", undefined, { id: "100", username: "creator" }));
+  assert.equal(messages().length, 2, "not an answer to somebody else, and not our own");
+});
+
+test("a person whose message did not arrive gets it with the next comment", async () => {
+  await ready([{ ...reel(), keyword: "", any: true }]);
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(613) : null);
+  await event(comment("a1", "تحفة"));
+  ig.answer = () => null;
+  await event(comment("a2", "تاني"));
+  assert.deepEqual(await results(), ["sent"]);
+});
+
+test("a rule has a word, or answers everyone", async () => {
+  await ready([]);
+  const bad = async (patch) => (await read("PUT", "/rules", { texts, reels: [{ ...reel(), ...patch }] })).bad.length;
+  assert.deepEqual([await bad({ keyword: "" }), await bad({ keyword: "", any: false }), await bad({ any: "yes" }), await bad({ keyword: "", any: true }), await bad({ any: true })], [1, 1, 1, 0, 0]);
 });

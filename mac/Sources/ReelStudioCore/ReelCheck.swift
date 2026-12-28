@@ -26,12 +26,13 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case badYouTubeTitle, badYouTubeCaption
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
+  case firstCommentTooLong
   case noPlatform, noTime, timePassed
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
       .notVertical, .tooWide, .tooLarge, .tooHeavy, .badFormat, .hiddenCut, .badFacebookShape, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
-      .linkWithoutKeyword, .keywordTooLong,
+      .linkWithoutKeyword, .keywordTooLong, .firstCommentTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
 
@@ -99,9 +100,10 @@ extension ReelDraft {
     if captions.contains(where: { CaptionMarks.count("#", in: $0) > 30 }) { found.insert(.tooManyHashtags) }
     if captions.contains(where: { CaptionMarks.count("@", in: $0) > 20 }) { found.insert(.tooManyMentions) }
     let hasKeyword = !(reel.replyKeyword ?? "").allSatisfy(\.isWhitespace)
-    if hasKeyword && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
-    if !hasKeyword && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }
+    if (hasKeyword || reel.answersAll) && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
+    if !hasKeyword && !reel.answersAll && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }
     if hasKeyword && !ReplyRule.isGood(keyword: reel.replyKeyword ?? "") { found.insert(.keywordTooLong) }
+    if platforms.contains(.instagram), (reel.firstComment ?? "").utf16.count > Self.captionLimit { found.insert(.firstCommentTooLong) }
     if platforms.isEmpty { found.insert(.noPlatform) }
     if let scheduledAt { if scheduledAt <= now { found.insert(.timePassed) } } else { found.insert(.noTime) }
     return ReelProblem.allCases.filter(found.contains)

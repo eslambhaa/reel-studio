@@ -32,7 +32,7 @@ private func service(
 }
 
 @MainActor private func withReplies(
-  _ fake: FakeHTTP, installed: Bool = true, http: HTTP? = nil, script: String = "script", _ body: (Replies, ReelStore, SecretStore) async throws -> Void
+  _ fake: FakeHTTP, installed: Bool = true, http: HTTP? = nil, script: String = "script", defaults: UserDefaults = .standard, _ body: (Replies, ReelStore, SecretStore) async throws -> Void
 ) async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
   let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.\(UUID())")
@@ -43,7 +43,7 @@ private func service(
   let store = try ReelStore(directory: directory)
   let rule = ReplyRule(title: "قديم", keyword: "إضاءة", link: URL(string: "https://example.com/a")!, mediaIDs: ["179"])
   try await store.save(rule)
-  let replies = Replies(secrets: secrets, http: http ?? fake.http, script: { Data(script.utf8) }, pause: {})
+  let replies = Replies(secrets: secrets, http: http ?? fake.http, defaults: defaults, script: { Data(script.utf8) }, pause: {})
   if installed { try await replies.install(key: "cf-key", in: store) }
   try await body(replies, store, secrets)
 }
@@ -128,6 +128,60 @@ extension FakeHTTP {
     try await withReplies(fake) { replies, store, _ in
       for _ in 0..<3 { await replies.refresh(in: store) }
       #expect(await fake.count("PUT /rules") == 2)
+    }
+  }
+
+  /// It has the channel's key exactly while the user wants it to.
+  @Test func theServiceAnswersOnYouTubeOnlyWhileItIsTurnedOn() async throws {
+    let suite = "reelstudio-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { UserDefaults.discard(suite) }
+    let has = OSAllocatedUnfairLock<(key: String, state: String)?>(initialState: nil), version = OSAllocatedUnfairLock(initialState: 7)
+    let fake = service { call, _ in
+      switch call.name {
+      case "GET /status":
+        let youtube = has.withLock { $0.map { #"{"key": "\#($0.key)", "state": "\#($0.state)"}"# } ?? "null" }
+        return .json(#"{"ok": true, "version": \#(version.withLock(\.self)), "connected": true, "username": "c", "lastEvent": "2026-12-27T12:00:00.000Z", "reels": 1, "youtube": \#(youtube)}"#)
+      case "PUT /youtube":
+        has.withLock { $0 = (call.body.firstMatch(of: /"key":"(\w+)"/).map { String($0.1) } ?? "", "on") }
+        return .json(#"{"ok": true}"#)
+      case "DELETE /youtube":
+        has.withLock { $0 = nil }
+        return .json(#"{"ok": true}"#)
+      default: return nil
+      }
+    }
+    try await withReplies(fake, defaults: defaults) { replies, store, secrets in
+      func connect(_ refresh: String, scope: String?) throws {
+        var keys = YouTubeKeys(clientID: "c", clientSecret: "s", refreshToken: refresh, channel: "ق", channelID: "UC1")
+        keys.scope = scope
+        try secrets.set(String(decoding: JSONEncoder().encode(keys), as: UTF8.self), for: .youtube)
+      }
+      let scope = "https://www.googleapis.com/auth/youtube.force-ssl"
+      try connect("r1", scope: scope)
+      #expect(replies.youTube == .off && has.withLock { $0 == nil })
+      defaults.set(true, forKey: Extra.youTube.key)
+      await replies.refresh(in: store)
+      #expect(replies.youTube == .needsService && has.withLock { $0 == nil })
+      version.withLock { $0 = 8 }
+      try connect("r1", scope: nil)
+      await replies.refresh(in: store)
+      #expect(replies.youTube == .needsSignIn && has.withLock { $0 == nil })
+      try connect("r1", scope: scope)
+      await replies.refresh(in: store)
+      await replies.refresh(in: store)
+      #expect(replies.youTube == .on)
+      #expect(await fake.count("PUT /youtube") == 1)
+      has.withLock { $0?.state = "expired" }
+      await replies.refresh(in: store)
+      #expect(replies.youTube == .needsSignIn)
+      try connect("r2", scope: scope)
+      await replies.refresh(in: store)
+      #expect(replies.youTube == .on)
+      #expect(await fake.count("PUT /youtube") == 2)
+      defaults.set(false, forKey: Extra.youTube.key)
+      await replies.refresh(in: store)
+      #expect(replies.youTube == .off && has.withLock { $0 == nil })
     }
   }
 

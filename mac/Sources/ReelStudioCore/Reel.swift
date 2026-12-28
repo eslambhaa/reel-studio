@@ -18,6 +18,10 @@ public struct Reel: Identifiable, Equatable, Sendable {
   public var replyKeyword: String?
   public var replyLink: URL?
   public var followersOnly: Bool
+  /// Any comment brings the file, and not only the word.
+  public var answersAll = false
+  /// Written under it on Instagram once it is out.
+  public var firstComment: String?
   public let createdAt: Date
 
   public init(
@@ -37,6 +41,12 @@ public struct Reel: Identifiable, Equatable, Sendable {
 }
 
 extension Reel {
+  /// An older service would leave something of it out, and say nothing.
+  public func neededService(on platforms: Set<Platform>) -> Int {
+    if platforms.contains(.instagram), firstComment != nil || answersAll { return 8 }
+    return isCarousel ? 5 : 0
+  }
+
   public func caption(for platform: Platform) -> String {
     captions[platform].flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? caption
   }

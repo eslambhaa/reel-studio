@@ -31,10 +31,18 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   public let isFacebookExpired: Bool
   /// Where it publishes now, by the platforms' own numbers.
   public let accounts: [Platform: String]
+  /// What it does on YouTube. nil: it was not given the channel's key.
+  public let youTube: YouTube?
+  public struct YouTube: Decodable, Equatable, Sendable {
+    /// Which sign-in it has.
+    public let key: String
+    /// on, expired, quota, offline or refused.
+    public let state: String
+  }
   /// How many words it answers.
   public let reels: Int
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page, youtube }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -55,6 +63,7 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     (lastCheck, lastReply, connectedAt) = (try date(.lastCheck), try date(.lastReply), try date(.connectedAt))
     // A newer service can have a problem this app has no name for. It is still a problem.
     problem = try values.decodeIfPresent(String.self, forKey: .problem).map { ReplyProblem(rawValue: $0) ?? .unreachable }
+    youTube = try values.decodeIfPresent(YouTube.self, forKey: .youtube)
     reels = try values.decode(Int.self, forKey: .reels)
   }
 }
@@ -128,6 +137,20 @@ public struct ReplyService: Sendable {
     struct Taken: Decodable { let bad: [String] }
     let taken: Taken = try await call("PUT", "rules", rules)
     return Set(taken.bad.compactMap(UUID.init(uuidString:)))
+  }
+
+  /// So that it can answer under the channel's videos while this Mac is off. It is kept there sealed, like Meta's.
+  public func connectYouTube(_ keys: YouTubeKeys) async throws(ServiceError) {
+    let _: Fine = try await call("PUT", "youtube", [
+      "clientId": keys.clientID, "clientSecret": keys.clientSecret, "refreshToken": keys.refreshToken, "channelId": keys.channelID, "key": keys.fingerprint,
+    ])
+  }
+
+  /// A service from before YouTube does not know the address, and has nothing to forget.
+  public func disconnectYouTube() async throws(ServiceError) {
+    do { let _: Fine = try await call("DELETE", "youtube") } catch {
+      if error != .missing { throw error }
+    }
   }
 
   /// Deletes what the service has about a person who asked for it.

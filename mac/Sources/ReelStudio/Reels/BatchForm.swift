@@ -24,16 +24,18 @@ final class BatchForm {
 
   var isUntouched: Bool { items.isEmpty }
 
-  func add(_ files: [URL], in media: MediaStore) async {
+  func add(_ files: [URL], in media: MediaStore, defaults: UserDefaults = .standard) async {
     guard !isAdding else { return }
     (isAdding, refused, extra) = (true, [], 0)
     defer { isAdding = false }
+    // The files in a folder are about one video. Beside many, nobody can say which.
+    let folders = Dictionary(grouping: files + items.compactMap(\.video)) { $0.resolvingSymlinksInPath().deletingLastPathComponent() }
     for file in files.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
       guard items.count < Self.most else {
         extra += 1
         continue
       }
-      let item = NewReel()
+      let item = NewReel(defaults: defaults, readsFolder: folders[file.resolvingSymlinksInPath().deletingLastPathComponent()]?.count == 1)
       await item.choose(file, in: media)
       if item.video == nil { refused.append(file.lastPathComponent) } else { items.append(item) }
     }
@@ -61,10 +63,11 @@ final class BatchForm {
 
   func draft(of item: NewReel, at date: Date?) -> ReelDraft {
     var draft = item.draft
-    draft.reel.caption = shared.reel.caption
+    if !shared.reel.caption.isEmpty { draft.reel.caption = shared.reel.caption }  // else what was beside the video
     draft.reel.replyKeyword = shared.reel.replyKeyword
     draft.reel.replyLink = ReplyLink.parse(linkText)
     draft.reel.followersOnly = shared.reel.followersOnly
+    draft.reel.answersAll = shared.reel.answersAll && draft.reel.replyLink != nil
     (draft.platforms, draft.scheduledAt) = (shared.platforms, date)
     return draft
   }

@@ -76,12 +76,13 @@ final class AppModel {
 
   @ObservationIgnored private let open: @Sendable () async throws -> Library
   @ObservationIgnored private var opening: Task<Library, any Error>?
+  @ObservationIgnored private let defaults: UserDefaults
 
   init(
-    replies: Replies = Replies(), publisher: Publisher? = nil, licensing: Licensing? = nil,
+    replies: Replies = Replies(), publisher: Publisher? = nil, licensing: Licensing? = nil, defaults: UserDefaults = .standard,
     open: @escaping @Sendable () async throws -> Library
   ) {
-    (self.replies, self.open) = (replies, open)
+    (self.replies, self.open, self.defaults) = (replies, open, defaults)
     self.publisher = publisher ?? Publisher(replies: replies)
     self.licensing = licensing ?? Licensing()
   }
@@ -256,8 +257,37 @@ final class AppModel {
     for lane in Publisher.Lane.allCases {
       Task {
         await publisher.step(in: library, [lane])
+        // A video that just arrived at YouTube has its number, and the service answers on it from then on, without this Mac.
+        if lane == .youTube, let rules = try? await library.store.replyRules(), rules != replies.rules { await replies.refresh(in: library.store) }
         await load()
       }
+    }
+  }
+
+  // MARK: Stories
+
+  private var storiesDone: Set<UUID> = []
+  @ObservationIgnored private var storiesTold: Set<UUID> = []
+
+  /// What went out on Instagram in the last day. Later, a story of it is old news.
+  var storiesToShare: [ReelEntry] {
+    guard Extra.story.isOn(defaults) else { return [] }
+    return entries.filter { entry in
+      !storiesDone.contains(entry.id)
+        && entry.posts.contains { $0.platform == .instagram && $0.status == .published && $0.delivery.publishedAt.map { now.timeIntervalSince($0) < 86400 } == true }
+    }
+  }
+
+  func finishStory(_ id: UUID) async {
+    storiesDone.insert(id)
+    // Those that are too old to be asked about are not kept.
+    storiesDone.formIntersection(entries.filter { $0.posts.contains { $0.delivery.publishedAt.map { now.timeIntervalSince($0) < 86400 } == true } }.map(\.id))
+    try? await library?.store.set(storiesDone, for: .storiesDone)
+  }
+
+  private func remindOfStories() {
+    for entry in storiesToShare where storiesTold.insert(entry.id).inserted {
+      Notice.tell(entry.id.uuidString, "الريل نزل على إنستجرام", "شارك «\(entry.reel.title)» في الاستوري من موبايلك.")
     }
   }
 
@@ -271,8 +301,10 @@ final class AppModel {
       entries = ReelEntry.group(read.reels, read.posts)
       unreadable = read.unreadable
       ideas = (try? await library.store.ideas()) ?? ideas
+      if let done = try? await library.store.setting(.storiesDone, as: Set<UUID>.self) { storiesDone = done }
       self.now = now
       (problem, isStale) = (nil, false)
+      remindOfStories()
       if case .reel(let id) = screen, !entries.contains(where: { $0.id == id }) {
         leave = nil
         openEditor = nil

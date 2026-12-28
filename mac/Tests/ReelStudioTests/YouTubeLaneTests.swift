@@ -259,6 +259,8 @@ private final class FakeYouTube: Sendable {
     try await withStage(due: due, pieces: 3) { stage in
       stage.say { $0.takes = 0.6 }
       await stage.step(at: due.addingTimeInterval(Post.latestStart - 0.5))
+      // On a slow Mac it can run out before anything was sent, and then the next minute's look says so.
+      _ = try await stage.library.store.library(at: due.addingTimeInterval(Post.latestStart + 60))
       let post = try await stage.post()
       #expect(post.status == .missed && stage.state.videos.isEmpty)
     }

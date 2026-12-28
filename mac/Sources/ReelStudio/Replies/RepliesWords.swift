@@ -164,12 +164,14 @@ struct RuleForm {
   var keyword = ""
   var link = ""
   var followersOnly = true
+  var answersAll = false
 
   init() { id = UUID() }
 
   init(_ rule: ReplyRule) {
     (id, old) = (rule.id, rule)
     (keyword, link, followersOnly) = (rule.keyword, rule.link.absoluteString, rule.followersOnly)
+    answersAll = rule.answersAll
   }
 
   var title: String { old?.title ?? "رد لريل قديم" }
@@ -178,13 +180,14 @@ struct RuleForm {
 
   /// nil until it can be saved.
   var rule: ReplyRule? {
-    guard ReplyRule.isGood(keyword: keyword), let link = ReplyLink.parse(link) else { return nil }
+    guard ReplyRule.isGood(keyword: keyword, answersAll: answersAll), let link = ReplyLink.parse(link) else { return nil }
     if var rule = old {
       (rule.keyword, rule.link, rule.followersOnly) = (keyword, link, followersOnly)
+      rule.answersAll = answersAll
       return rule
     }
     return post.map {
-      ReplyRule(id: id, title: $0.title, keyword: keyword, link: link, followersOnly: followersOnly, mediaIDs: [$0.id])
+      ReplyRule(id: id, title: $0.title, keyword: keyword, answersAll: answersAll, link: link, followersOnly: followersOnly, mediaIDs: [$0.id])
     }
   }
 }

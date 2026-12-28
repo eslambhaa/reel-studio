@@ -20,7 +20,10 @@ struct HomeView: View {
       Columns {
         Card("اللي جاي", .calendar) { PostRows(model: model, items: summary.upcoming, empty: "مفيش ريلز مجدولة.") }
         Card("محتاجك", .bell) {
-          PostRows(model: model, items: summary.needsYou, empty: "مفيش حاجة مستنياك.")
+          StoryRows(model: model)
+          if model.storiesToShare.isEmpty || !summary.needsYou.isEmpty {
+            PostRows(model: model, items: summary.needsYou, empty: "مفيش حاجة مستنياك.")
+          }
           if let waiting = summary.needsYou.first(where: { $0.status == .awaitingApproval }) {
             Button("راجع ووافق") { Task { await model.show(.reel(waiting.reel.id)) } }.buttonStyle(QuietButton())
           }

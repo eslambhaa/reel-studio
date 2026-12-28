@@ -40,8 +40,9 @@ public struct PostOrder: Encodable, Equatable, Sendable {
   public let images: [String]?
   /// The service refuses it when another account is connected there.
   public let account: String?
+  public var firstComment: String?
 
-  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, images, account }
+  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, images, account, firstComment }
 
   public func encode(to encoder: any Encoder) throws {
     var values = encoder.container(keyedBy: Key.self)
@@ -54,6 +55,7 @@ public struct PostOrder: Encodable, Equatable, Sendable {
     try values.encode(cover, forKey: .cover)  // null, not missing: the service wants to be told
     try values.encode(images, forKey: .images)
     try values.encode(account, forKey: .account)
+    try values.encodeIfPresent(firstComment, forKey: .firstComment)
   }
 }
 
@@ -126,7 +128,7 @@ extension Post {
     return PostOrder(
       reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption(for: platform),
       video: upload.images.isEmpty ? upload.video : nil, cover: upload.cover, images: upload.images.isEmpty ? nil : upload.images,
-      account: account)
+      account: account, firstComment: platform == .instagram ? reel.firstComment : nil)
   }
 
   /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.
@@ -158,7 +160,7 @@ extension Post {
       case (.publishing, .unknown): move(.loseTrack)
       case (.scheduled, .missed): move(.expire)
       // The address can come a moment after the rest.
-      case (.published, .published): delivery.url == nil && remote.url != nil
+      case (.published, .published): (delivery.url == nil && remote.url != nil) || (remote.error != nil && delivery.failure != remote.error)
       default: false
       }
     guard moved else { return false }

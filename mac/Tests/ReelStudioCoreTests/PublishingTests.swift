@@ -180,6 +180,35 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
     }
   }
 
+  @Test func onlyInstagramGetsWhatIsInstagrams() async throws {
+    try await withApproved(sent: false) { store, entry in
+      var reel = entry.reel
+      reel.firstComment = "إيه رأيكم؟"
+      func order(_ platform: Platform) throws -> PostOrder {
+        try #require(Post(reelID: reel.id, platform: platform, status: .scheduled, scheduledAt: due, approvedAt: now).order(for: reel, Upload(of: reel, until: due)))
+      }
+      let (instagram, facebook) = (try order(.instagram), try order(.facebook))
+      #expect(instagram.firstComment == "إيه رأيكم؟")
+      #expect(facebook.firstComment == nil)
+      #expect(reel.neededService(on: [.instagram, .facebook]) == 8 && reel.neededService(on: [.facebook]) == 0)
+      #expect(entry.reel.neededService(on: [.instagram]) == 0)
+    }
+  }
+
+  /// The reel is out, and only what comes after it failed.
+  @Test func whatFailsAfterTheReelIsHeardLater() async throws {
+    try await withApproved { store, entry in
+      func hear(_ error: String?) async throws -> Post {
+        try await store.absorb([.at(entry.posts[0], .published, id: "777", url: "https://www.instagram.com/reel/x/", error: error)], at: due)
+        return try #require(try await store.posts().first)
+      }
+      let out = try await hear(nil)
+      #expect(out.status == .published && out.delivery.failure == nil)
+      let post = try await hear("comment")
+      #expect(post.status == .published && post.delivery.failure == "comment" && post.delivery.url != nil)
+    }
+  }
+
   @Test func theNumberGoesUpEvenWhenTheClockGoesBack() async throws {
     try await withApproved(sent: false) { store, entry in
       let open = try await store.cancelApproval(entry.id, at: now)
