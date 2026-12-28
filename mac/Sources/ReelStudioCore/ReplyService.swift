@@ -39,10 +39,18 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     /// on, expired, quota, offline or refused.
     public let state: String
   }
+  /// What it does under the Facebook page's comments. nil: nothing.
+  public let pageReplies: PageReplies?
+  public struct PageReplies: Decodable, Equatable, Sendable {
+    /// The last time Facebook itself told the service something. Without it no button works.
+    public let heard: String?
+    /// permission, messages, expired or unreachable.
+    public let problem: String?
+  }
   /// How many words it answers.
   public let reels: Int
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page, youtube }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page, youtube, pageReplies }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -64,6 +72,7 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     // A newer service can have a problem this app has no name for. It is still a problem.
     problem = try values.decodeIfPresent(String.self, forKey: .problem).map { ReplyProblem(rawValue: $0) ?? .unreachable }
     youTube = try values.decodeIfPresent(YouTube.self, forKey: .youtube)
+    pageReplies = try values.decodeIfPresent(PageReplies.self, forKey: .pageReplies)
     reels = try values.decode(Int.self, forKey: .reels)
   }
 }
@@ -175,6 +184,16 @@ public struct ReplyService: Sendable {
     let page: Page = try await call("GET", "media")
     return page.media
   }
+
+  /// The page's own.
+  public func pagePosts() async throws(ServiceError) -> [AccountPost] {
+    struct Page: Decodable { let media: [AccountPost] }
+    let page: Page = try await call("GET", "page-media")
+    return page.media
+  }
+
+  public func answerOnPage() async throws(ServiceError) { let _: Fine = try await call("PUT", "page-replies", [String: String]()) }
+  public func stopOnPage() async throws(ServiceError) { let _: Fine = try await call("DELETE", "page-replies") }
 
   /// Up to 200 lines at a time. `last` moves on even past lines this app cannot read.
   public func log(after: Int) async throws(ServiceError) -> (entries: [ReplyLogEntry], last: Int) {

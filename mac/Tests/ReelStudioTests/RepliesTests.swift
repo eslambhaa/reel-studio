@@ -185,6 +185,49 @@ extension FakeHTTP {
     }
   }
 
+  @Test func thePageIsAnsweredOnlyWhileItIsTurnedOn() async throws {
+    let suite = "reelstudio-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { UserDefaults.discard(suite) }
+    struct Page: Sendable { var version = 10, name = "null", replies = "null", refuses = true }
+    let page = OSAllocatedUnfairLock(initialState: Page())
+    let fake = service { call, _ in
+      page.withLock { page in
+        switch call.name {
+        case "GET /status":
+          return .json(#"{"ok": true, "version": \#(page.version), "connected": true, "username": "c", "lastEvent": "2026-12-27T12:00:00.000Z", "reels": 1, "facebook": \#(page.name), "pageReplies": \#(page.replies)}"#)
+        case "PUT /page-replies":
+          if page.refuses { return .json(#"{"ok": false, "error": "permission"}"#, 400) }
+          page.replies = #"{"heard": null, "problem": null}"#
+          return .json(#"{"ok": true}"#)
+        case "DELETE /page-replies":
+          page.replies = "null"
+          return .json(#"{"ok": true}"#)
+        default: return nil
+        }
+      }
+    }
+    try await withReplies(fake, defaults: defaults) { replies, store, _ in
+      @MainActor func state(_ change: @Sendable (inout Page) -> Void = { _ in }) async -> Replies.FacebookState {
+        page.withLock { change(&$0) }
+        await replies.refresh(in: store)
+        return replies.facebook
+      }
+      #expect(await state() == .off)
+      defaults.set(true, forKey: Extra.facebook.key)
+      #expect(await state() == .needsService)
+      #expect(await state { $0.version = 11 } == .needsPage)
+      #expect(await state { $0.name = "\"ص\"" } == .needsPermission)
+      #expect(await state { $0.refuses = false } == .unheard)
+      #expect(await state() == .unheard)
+      #expect(await state { $0.replies = #"{"heard": "2026-12-28T12:00:00.000Z", "problem": null}"# } == .on)
+      #expect(await state { $0.replies = #"{"heard": "2026-12-28T12:00:00.000Z", "problem": "messages"}"# } == .needsMessages)
+      defaults.set(false, forKey: Extra.facebook.key)
+      #expect(await state() == .off)
+      #expect(page.withLock(\.replies) == "null")
+    }
+  }
+
   @Test func saysWhyItStopped() async throws {
     for (problem, lastCheck, why): (String, Date, Replies.Stop) in [
       (#""expired""#, .now, .expired), (#""unreachable""#, .now, .instagram), (#""permission""#, .now, .permission),

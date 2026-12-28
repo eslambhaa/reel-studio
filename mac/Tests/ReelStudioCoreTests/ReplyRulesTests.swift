@@ -170,6 +170,22 @@ private func rule(
     }
   }
 
+  @Test func theWordIsOnThePageTooOnceTheReelIsOutThere() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let old = ReplyRule(title: "قديم", keyword: "دليل", link: URL(string: "https://example.com/a")!, mediaIDs: [], pageIDs: ["777"])
+      try await store.save(old)
+      #expect(try await store.replyRules() == [old])
+      let reel = Reel(title: "ر", videoPath: "v", replyKeyword: "ملف", replyLink: URL(string: "https://example.com/b"))
+      let entry = try await store.save(ReelDraft(reel: reel, platforms: [.facebook]), at: .now)
+      #expect(try await store.replyRules().first?.pageIDs == [])
+      try await store.outOnPageForTests(entry.posts[0].id, as: "888")
+      let rules = try await store.replyRules()
+      #expect(rules.map(\.pageIDs) == [["888"], ["777"]])
+      #expect(RulesPayload(texts: ReplyTexts(), rules: rules).reels.map(\.pageIds) == [["888"], ["777"]])
+    }
+  }
+
   @Test func aVideoThatWasOnTheChannelCanHaveAWord() async throws {
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)
@@ -237,5 +253,11 @@ extension ReplyRulesTests {
       auto.commentReplies = bad
       #expect(!auto.isGood)
     }
+  }
+}
+
+extension ReelStore {
+  fileprivate func outOnPageForTests(_ post: UUID, as id: String) throws {
+    try database.run("UPDATE posts SET status = 'published', external_id = ? WHERE id = ?", [.text(id), .text(post.uuidString)])
   }
 }

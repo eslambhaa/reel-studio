@@ -87,8 +87,8 @@ struct RepliesView: View {
     let entry = model.entries.first { $0.id == rule.id }
     return VStack(alignment: .leading, spacing: 0) {
       rowControls(rule, entry)
-      if rule.isOnlyOnYouTube && entry == nil && replies.youTube == .off {
-        WarningRow(text: "ردود يوتيوب مقفولة. افتحها من مميزات زيادة في الإعدادات.")
+      if entry == nil, let platform = rule.onlyPlatform, platform == .youtube ? replies.youTube == .off : replies.facebook == .off {
+        WarningRow(text: "ردود \(platform.title) مقفولة. افتحها من مميزات زيادة في الإعدادات.")
       } else if rule.answersAll && replies.knowsOnlyWords {
         WarningRow(text: "خدمتك أقدم من «أي كومنت». شغّلها تاني من صفحة الحسابات.")
       } else if replies.refused.contains(rule.id) {
@@ -101,7 +101,7 @@ struct RepliesView: View {
     HStack(spacing: 12) {
       SwitchRow(
         title: rule.name,
-        detail: [rule.title, rule.link.host(), rule.isOnlyOnYouTube ? "يوتيوب" : rule.followersOnly ? "للمتابعين بس" : "للكل"].compactMap(\.self)
+        detail: [rule.title, rule.link.host(), rule.onlyPlatform == .youtube ? "يوتيوب" : rule.onlyPlatform == .facebook ? "فيسبوك" : rule.followersOnly ? "للمتابعين بس" : "للكل"].compactMap(\.self)
           .joined(separator: "، "),
         isOn: Binding(get: { rule.isOn }, set: { isOn in attempt { try await replies.turn(isOn, rule, in: store) } }))
       if let entry, entry.status != .published {
@@ -131,7 +131,11 @@ struct RepliesView: View {
     let (id, platform) = (form?.id, form?.platform)
     Task {
       do {
-        let found = platform == .youtube ? try await replies.videos() : try await replies.posts(in: store)
+        let found = switch platform {
+          case .youtube?: try await replies.videos()
+          case .facebook?: try await replies.pagePosts(in: store)
+          default: try await replies.posts(in: store)
+          }
         if form?.id == id && form?.platform == platform { posts = found }  // else another list is on its way
       } catch {
         guard form?.id == id && form?.platform == platform else { return }
@@ -146,9 +150,10 @@ struct RepliesView: View {
       let bound = Binding(get: { self.form ?? form }, set: { self.form = $0 })
       Card(form.title, .edit) {
         if form.isNew {
-          if replies.youTube != .off {
+          let places = [Platform.instagram] + (replies.facebook != .off ? [.facebook] : []) + (replies.youTube != .off ? [.youtube] : [])
+          if places.count > 1 {
             Picker("المنصة", selection: bound.platform) {
-              ForEach([Platform.instagram, .youtube], id: \.self) { Text($0.title).tag($0) }
+              ForEach(places, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize().frame(minHeight: 44).onChange(of: form.platform) { loadPosts() }
           }
