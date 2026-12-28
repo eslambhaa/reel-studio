@@ -28,28 +28,52 @@ struct ServiceForm: View {
   var onDone: () -> Void = {}
   @State private var failure: String?
   @State private var isWorking = false
+  @State private var keeps = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      SecretField(title: "مفتاح Cloudflare", text: Bindable(model.replies).typedCloudflareKey)
-      Note("الصفحة بتفتح والصلاحيات التلاتة مختارة. كمّل للملخص، واعمل المفتاح، وانسخه هنا. بنستخدمه مرة واحدة ومش بنحفظه.")
-      if let failure { WarningRow(text: failure, isBad: true) }
-      HStack(spacing: 12) {
-        Button("شغّل الخدمة") { install() }.buttonStyle(PrimaryButton()).disabled(model.replies.typedCloudflareKey.allSatisfy(\.isWhitespace))
-        Button("اعمل المفتاح") { NSWorkspace.shared.open(SetupLinks.cloudflareKey) }.buttonStyle(QuietButton())
-        if let onCancel { Button("إلغاء", action: onCancel).buttonStyle(QuietButton()) }
-      }
+      if model.replies.keepsCloudflareKey { kept } else { typed }
       if isWorking { Working() }
     }
     .disabled(isWorking)
   }
 
-  private func install() {
+  @ViewBuilder private var kept: some View {
+    Note("مفتاح Cloudflare محفوظ على جهازك، فمش محتاج تكتبه.")
+    if let failure { WarningRow(text: failure, isBad: true) }
+    HStack(spacing: 12) {
+      Button(model.replies.hasNewerService ? "حدّث الخدمة" : "شغّل الخدمة تاني") { work { try await model.replies.update(in: store) } }.buttonStyle(PrimaryButton())
+      Button("امسح المفتاح") {
+        do { try model.replies.forgetCloudflareKey() } catch { failure = Failure.setup(error) }
+      }
+      .buttonStyle(QuietButton())
+      if let onCancel { Button("إلغاء", action: onCancel).buttonStyle(QuietButton()) }
+    }
+  }
+
+  @ViewBuilder private var typed: some View {
+    SecretField(title: "مفتاح Cloudflare", text: Bindable(model.replies).typedCloudflareKey)
+    Note("الصفحة بتفتح والصلاحيات التلاتة مختارة. كمّل للملخص، واعمل المفتاح، وانسخه هنا.")
+    SwitchRow(
+      title: "احفظ المفتاح على جهازي", detail: "في Keychain بتاع الماك بس، عشان التحديث الجاي يبقى بدوسة. من غيره بنستخدمه مرة وننساه.", isOn: $keeps)
+    if let failure { WarningRow(text: failure, isBad: true) }
+    HStack(spacing: 12) {
+      Button("شغّل الخدمة") {
+        work {
+          try await model.replies.install(key: model.replies.typedCloudflareKey, keeping: keeps, in: store)
+          model.replies.typedCloudflareKey = ""
+        }
+      }.buttonStyle(PrimaryButton()).disabled(model.replies.typedCloudflareKey.allSatisfy(\.isWhitespace))
+      Button("اعمل المفتاح") { NSWorkspace.shared.open(SetupLinks.cloudflareKey) }.buttonStyle(QuietButton())
+      if let onCancel { Button("إلغاء", action: onCancel).buttonStyle(QuietButton()) }
+    }
+  }
+
+  private func work(_ job: @escaping @MainActor () async throws -> Void) {
     Task {
       (failure, isWorking) = (nil, true)
       do {
-        try await model.replies.install(key: model.replies.typedCloudflareKey, in: store)
-        model.replies.typedCloudflareKey = ""
+        try await job()
         await model.noteSetup()
         onDone()
       } catch { failure = Failure.setup(error) }

@@ -82,6 +82,10 @@ final class Replies {
   /// Typed and not saved. Here and not in the page, so closing the window loses nothing.
   var typed: ReplyTexts?
   var form: RuleForm?
+  /// The Cloudflare key is in the Keychain, because the user asked for it. Written apart, so that asking does not open the
+  /// Keychain.
+  private(set) var keepsCloudflareKey = false
+  private static let keepsKey = "keepsCloudflareKey"
   /// Pasted and not used yet. In memory only, and here for the same reason: the page they are on changes by itself.
   var typedCloudflareKey = ""
   var typedKeys = InstagramKeys()
@@ -105,6 +109,7 @@ final class Replies {
   ) {
     (self.secrets, self.http, self.script, self.pause) = (secrets, http, script, pause)
     self.defaults = defaults
+    keepsCloudflareKey = defaults.bool(forKey: Self.keepsKey)
   }
 
   nonisolated static var bundledScript: Data? {
@@ -342,8 +347,26 @@ final class Replies {
 
   // MARK: Setting up
 
-  /// The user's Cloudflare key is used here and kept nowhere.
-  func install(key: String, in store: ReelStore) async throws {
+  /// Again with the key that was kept, for a newer version of the service.
+  func update(in store: ReelStore) async throws {
+    guard let key = try secrets.get(.cloudflare) else {
+      try forgetCloudflareKey()
+      throw InstallError.badKey
+    }
+    do { try await install(key: key, in: store) } catch InstallError.badKey {
+      try forgetCloudflareKey()  // it was deleted at Cloudflare, or its time ended
+      throw InstallError.badKey
+    }
+  }
+
+  func forgetCloudflareKey() throws {
+    try secrets.remove(.cloudflare)
+    defaults.removeObject(forKey: Self.keepsKey)
+    keepsCloudflareKey = false
+  }
+
+  /// The user's Cloudflare key is used here, and kept only when they ask for it, once it has worked.
+  func install(key: String, keeping: Bool = false, in store: ReelStore) async throws {
     guard let script = script() else { throw InstallError.refused("worker.js") }
     let keys: ServiceKeys
     if let old = try self.keys() {
@@ -361,6 +384,11 @@ final class Replies {
       // It may be a new one, which knows nothing and counts from one.
       try await store.set(SentRules?.none, for: .sentRules)
       try await store.forgetReplyLog()
+    }
+    if keeping {
+      try secrets.set(key.trimmingCharacters(in: .whitespacesAndNewlines), for: .cloudflare)
+      defaults.set(true, forKey: Self.keepsKey)
+      keepsCloudflareKey = true
     }
     await refresh(in: store)
   }

@@ -131,6 +131,37 @@ extension FakeHTTP {
     }
   }
 
+  /// Only when the user asks for it, only once it has worked, and gone when Cloudflare does not know it any more.
+  @Test func theCloudflareKeyIsKeptOnlyWhenAskedFor() async throws {
+    let suite = "reelstudio-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { UserDefaults.discard(suite) }
+    let isDeleted = OSAllocatedUnfairLock(initialState: false)
+    let fake = service { call, _ in
+      call.name.hasPrefix("GET /client/v4/accounts?") && isDeleted.withLock(\.self) ? .json(#"{"errors": [{"code": 1000}]}"#, 401) : nil
+    }
+    try await withReplies(fake, defaults: defaults) { replies, store, secrets in
+      #expect(try secrets.get(.cloudflare) == nil && !replies.keepsCloudflareKey)
+      isDeleted.withLock { $0 = true }
+      await #expect(throws: InstallError.self) { try await replies.install(key: "bad", keeping: true, in: store) }
+      #expect(try secrets.get(.cloudflare) == nil, "it did not work")
+      isDeleted.withLock { $0 = false }
+      try await replies.install(key: " cf-kept ", keeping: true, in: store)
+      #expect(try secrets.get(.cloudflare) == "cf-kept" && replies.keepsCloudflareKey)
+      let before = await fake.calls.count
+      try await replies.update(in: store)
+      #expect(await fake.calls.dropFirst(before).contains { $0.headers["Authorization"] == "Bearer cf-kept" })
+      #expect(await !fake.calls.contains { $0.body.contains("cf-kept") }, "the service itself never gets it")
+      isDeleted.withLock { $0 = true }
+      await #expect(throws: InstallError.badKey) { try await replies.update(in: store) }
+      #expect(try secrets.get(.cloudflare) == nil && !replies.keepsCloudflareKey, "asked for again")
+      isDeleted.withLock { $0 = false }
+      try await replies.install(key: "cf-kept", keeping: true, in: store)
+      try replies.forgetCloudflareKey()
+      #expect(try secrets.get(.cloudflare) == nil && !defaults.bool(forKey: "keepsCloudflareKey"))
+    }
+  }
+
   /// It has the channel's key exactly while the user wants it to.
   @Test func theServiceAnswersOnYouTubeOnlyWhileItIsTurnedOn() async throws {
     let suite = "reelstudio-\(UUID())"

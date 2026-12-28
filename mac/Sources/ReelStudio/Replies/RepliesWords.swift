@@ -128,7 +128,7 @@ extension Failure {
     case ServiceError.refused("expired"): "فيسبوك رفض المفتاح. اعمل واحد جديد وانسخه كامل."
     case ServiceError.refused("unreachable"): "فيسبوك مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
     case ServiceError.refused("no page"): "المفتاح ده مش شايف أي صفحة. اعمل واحد جديد، واختار صفحتك لما فيسبوك يسألك."
-    case ServiceError.refused("refused"): "فيسبوك رفض المفتاح ده. اتأكد إن الصلاحيات التلاتة فيه، وإنك سمحت بيهم للصفحة."
+    case ServiceError.refused("refused"): "فيسبوك رفض المفتاح ده. اختار User Token مش اسم الصفحة، واتأكد إن الصلاحيات كلها فيه، وإن حسابك ليه دور في التطبيق."
     default: setup(error)
     }
   }
