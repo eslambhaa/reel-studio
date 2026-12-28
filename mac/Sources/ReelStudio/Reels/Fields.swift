@@ -134,9 +134,10 @@ struct ArabicTextField: NSViewRepresentable {
     let font = NSFont.plex(size, weight)
     field.font = font
     field.textColor = .token(.fg, dark: scheme == .dark, theme: theme)
-    // A link is left to right inside, and still sits at the right like every other field.
+    // A link is left to right inside, and still sits at the right like every other field. Never by what is typed: a
+    // change here ends the typing.
     field.alignment = .right
-    field.baseWritingDirection = isLatin && !text.isEmpty ? .leftToRight : .rightToLeft
+    field.baseWritingDirection = isLatin ? .leftToRight : .rightToLeft
     let style = NSMutableParagraphStyle()
     style.alignment = .right
     style.baseWritingDirection = .rightToLeft
