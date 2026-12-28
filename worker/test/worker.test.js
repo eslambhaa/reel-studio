@@ -589,6 +589,12 @@ test("whoever is forgotten leaves nothing behind, not even their number", async 
   await event(comment("z", "جميل"));
   await send("DELETE", "/person?username=fan");
   assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE comment_id LIKE '%:7:%'").get().n, 0);
+  await ready([{ ...reel(), keyword: "", any: true }]);
+  await event(comment("any", "تحفة"));
+  const theirs = () => env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE comment_id LIKE 'a:%'").get().n;
+  assert.equal(theirs(), 1);
+  await send("DELETE", "/person?username=fan");
+  assert.equal(theirs(), 0);
   assert.ok(!env.DB.dump().includes('"fan"'));
 });
 

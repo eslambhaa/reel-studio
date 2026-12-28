@@ -157,6 +157,72 @@ test("a story that fails is said, and is not tried for ever", async () => {
   assert.equal(await env.VIDEOS.get(`${VIDEO}:meta`), null);
 });
 
+/// Out at its time, with what comes after it still waiting.
+const outWith = async (patch, sql = "") => {
+  await deliver(patch);
+  await run(-30, -29);
+  env.DB.sqlite.exec(`UPDATE posts SET state = 'published', external_id = '777', published_at = '2026-12-27T12:00:00.000Z'${sql}`);
+};
+const video = () => env.VIDEOS.get(`${VIDEO}:meta`);
+
+test("what comes after a reel never goes out on another account", async () => {
+  meta.answer = withStory();
+  await outWith({ firstComment: "إيه رأيكم؟", story: true }, ", account = '99'");
+  await run(1, 2, 3);
+  assert.deepEqual([comments().length, stories(), sentLast(), (await post()).error, await video()], [0, 0, 0, "comment story", null]);
+});
+
+test("a story nobody answered about is looked at, and not called missing", async () => {
+  let is = "FINISHED";
+  meta.answer = (c) => (c.path === "100/media_publish" ? Promise.reject(new Error("timeout")) : withStory(() => is)(c));
+  await outWith({ story: true });
+  await run(1, 2);
+  assert.deepEqual([sentLast(), (await post()).error], [1, null]);
+  is = "PUBLISHED";
+  await run(3, 4);
+  assert.deepEqual([sentLast(), (await post()).error, await video()], [1, null, null]);
+});
+
+test("a story that never went out is said once that is sure", async () => {
+  meta.answer = (c) => (c.path === "100/media_publish" ? Promise.reject(new Error("timeout")) : withStory()(c));
+  await outWith({ story: true });
+  await run(1, 2, 3);
+  assert.equal((await post()).error, null);
+  await run(9, 10);
+  assert.deepEqual([sentLast(), (await post()).error, await video()], [1, "story", null]);
+});
+
+test("a first comment nobody answered about is not called missing, and not sent again", async () => {
+  meta.answer = (c) => (c.name === "POST 777/comments" ? Promise.reject(new Error("timeout")) : null);
+  await outWith({ firstComment: "إيه رأيكم؟" });
+  await run(1, 2, 9);
+  assert.deepEqual([comments().length, (await post()).error], [1, "comment?"]);
+});
+
+test("a run that died in the middle of them is heard of", async () => {
+  meta.answer = (c) => (c.name === "GET 556" ? Promise.reject(new Error("timeout")) : withStory()(c));
+  await outWith({ firstComment: "إيه رأيكم؟", story: true }, `, commenting = '${+at(1)}', story = 's:${+at(1)}:556'`);
+  await run(2);
+  assert.equal((await post()).error, null);
+  await run(9);
+  assert.deepEqual([comments().length, (await post()).error], [0, "comment?"]);
+  await run(130);
+  assert.deepEqual([sentLast(), (await post()).error, await video()], [0, "comment? story?", null]);
+});
+
+test("without an account, or without the reel's number, they end too", async () => {
+  await outWith({ firstComment: "إيه رأيكم؟" }, ", external_id = NULL");
+  await run(1, 60);
+  assert.equal((await post()).error, null);
+  await run(130);
+  assert.deepEqual([comments().length, (await post()).error], [0, "comment"]);
+  await deliver({ story: true }, "11111111-0000-4000-8000-000000000002");
+  env.DB.sqlite.exec("UPDATE posts SET state = 'published', published_at = '2026-12-27T12:00:00.000Z' WHERE story IS NOT NULL");
+  env.DB.sqlite.exec("DELETE FROM settings WHERE key = 'connection'");
+  await run(60 * 30);
+  assert.equal((await post("11111111-0000-4000-8000-000000000002")).error, "story");
+});
+
 test("a story and a first comment are Instagram's, and a story needs a video", async () => {
   const pictures = { video: undefined, cover: undefined, images: [VIDEO, COVER] };
   for (const patch of [{ story: "yes" }, { firstComment: 5 }, { firstComment: "x".repeat(2201) }, { story: true, platform: "facebook" }, { firstComment: "x", platform: "facebook" }, { ...pictures, story: true }]) {

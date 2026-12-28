@@ -26,7 +26,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS claims (comment_id TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL, about TEXT)",
   "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT, images TEXT, first_comment TEXT, story TEXT)",
+  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT, images TEXT, first_comment TEXT, commenting TEXT, story TEXT)",
   "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, platform TEXT NOT NULL, caption TEXT NOT NULL, permalink TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS numbers (day TEXT NOT NULL, media TEXT NOT NULL, views INTEGER, reach INTEGER, saves INTEGER, shares INTEGER, likes INTEGER, comments INTEGER, PRIMARY KEY (day, media))",
   "CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, followers INTEGER)",
@@ -36,7 +36,7 @@ async function database(env) {
   if (!prepared.has(env.DB)) {
     const work = env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql))).then(async () => {
       // What came after the first version: the table of an older service is still there.
-      for (const column of ["account", "images", "first_comment", "story"]) {
+      for (const column of ["account", "images", "first_comment", "commenting", "story"]) {
         try { await env.DB.prepare(`ALTER TABLE posts ADD COLUMN ${column} TEXT`).run(); } catch (error) { if (!/duplicate column/i.test(error.message)) throw error; }
       }
     });
@@ -593,44 +593,74 @@ async function expired(env, post, now) {
 }
 
 /// What comes after an Instagram post is out: its first comment, and the same video as a story. Neither is worth the
-/// post, so what fails is only said. Each is written down before it is sent, so it is never sent twice.
-/// A story goes: wanted -> c:<container> -> sending -> done or failed.
+/// post, so what fails is only said, with a "?" when nobody knows. Each is written down before it is sent, so it is never
+/// sent twice, and one that was cut off in between is still heard of.
+/// A story goes: wanted -> c:<container> -> s:<when>:<container> -> done or failed.
+const STORY_IS_OPEN = "story IS NOT NULL AND story NOT IN ('done', 'failed')";
 async function finish(env, now) {
   const db = await database(env);
   const { results: posts } = await db.prepare(
-    `SELECT * FROM posts WHERE platform = 'instagram' AND state = 'published' AND external_id IS NOT NULL AND published_at > ?
-     AND (first_comment IS NOT NULL OR story = 'wanted' OR story LIKE 'c:%') ORDER BY published_at LIMIT ${POSTS}`).bind(new Date(+now - DAY).toISOString()).all();
+    `SELECT * FROM posts WHERE platform = 'instagram' AND state = 'published' AND (first_comment IS NOT NULL OR (${STORY_IS_OPEN})) ORDER BY published_at LIMIT ${POSTS}`).all();
   if (!posts.length) return 0;
   const { instagram: account } = await connected(env);
-  if (!account) return 0;
-  const failed = (post, what) => db.prepare("UPDATE posts SET error = TRIM(COALESCE(error, '') || ' ' || ?) WHERE id = ?").bind(what, post.id).run();
-  const story = async (post, to) => (await db.prepare("UPDATE posts SET story = ? WHERE id = ? AND story = ?").bind(to, post.id, post.story).run()).meta.changes === 1;
   for (const post of posts) {
-    if (post.first_comment && (await db.prepare("UPDATE posts SET first_comment = NULL WHERE id = ? AND first_comment IS NOT NULL").bind(post.id).run()).meta.changes === 1) {
-      try { await graph(account, "POST", `${post.external_id}/comments`, { body: { message: post.first_comment } }); } catch { await failed(post, "comment"); }
-    }
-    if (post.story !== "wanted" && !post.story?.startsWith("c:")) continue;
-    let end;
-    try {
-      if (post.story === "wanted") {
-        const { id } = await graph(account, "POST", `${account.userId}/media`, { body: { media_type: "STORIES", video_url: fileUrl(env, post.video, "mp4") } });
-        await story(post, `c:${id}`);
-      } else {
-        const { status_code: is } = await graph(account, "GET", post.story.slice(2), { query: { fields: "status_code" } });
-        if (is === "FINISHED" && await story(post, "sending")) {
-          end = "failed";
-          await graph(account, "POST", `${account.userId}/media_publish`, { body: { creation_id: post.story.slice(2) } });
-          end = "done";
-        } else if (["ERROR", "EXPIRED"].includes(is)) end = "failed";
-      }
-    } catch (error) { if (!end && error.code && !error.temporary) end = "failed"; }
-    if (!end && now - new Date(post.published_at) > LATEST) end = "failed";
-    if (!end) continue;
-    await db.prepare("UPDATE posts SET story = ? WHERE id = ?").bind(end, post.id).run();
-    if (end === "failed") await failed(post, "story");
-    await dropFiles(env, post);
+    // The reel went out on one account, and another is connected now: nothing of it goes there.
+    const isOver = now - new Date(post.published_at) > LATEST || !!(account && post.account && post.account !== idOf(account));
+    if (post.first_comment) await firstComment(db, account, post, now, isOver);
+    if (post.story && !["done", "failed"].includes(post.story)) await story(env, db, account, post, now, isOver);
   }
   return posts.length;
+}
+const note = (db, post, what) => db.prepare("UPDATE posts SET error = TRIM(COALESCE(error, '') || ' ' || ?) WHERE id = ?").bind(what, post.id).run();
+
+async function firstComment(db, account, post, now, isOver) {
+  const end = async (what) => {
+    const { meta } = await db.prepare("UPDATE posts SET first_comment = NULL WHERE id = ? AND first_comment IS NOT NULL").bind(post.id).run();
+    if (what && meta.changes === 1) await note(db, post, what);
+  };
+  if (post.commenting) { if (now - post.commenting > LOST) await end("comment?"); return; }
+  if (isOver) return end("comment");
+  if (!account || !post.external_id) return;
+  if ((await db.prepare("UPDATE posts SET commenting = ? WHERE id = ? AND commenting IS NULL").bind(String(+now), post.id).run()).meta.changes !== 1) return;
+  try {
+    await graph(account, "POST", `${post.external_id}/comments`, { body: { message: post.first_comment } });
+    await end();
+  } catch (error) { await end(error.code && !error.temporary ? "comment" : "comment?"); }
+}
+
+async function story(env, db, account, post, now, isOver) {
+  const move = async (to) => {
+    const { meta } = await db.prepare("UPDATE posts SET story = ? WHERE id = ? AND story = ?").bind(to, post.id, post.story).run();
+    if (meta.changes === 1) post.story = to;
+    return meta.changes === 1;
+  };
+  const end = async (to, what) => {
+    if (!(await move(to))) return;
+    if (what) await note(db, post, what);
+    await dropFiles(env, post);
+  };
+  const [, sent, container] = /^(?:c|s:(\d+)):(.+)$/.exec(post.story) || [];
+  if (isOver) return end("failed", sent ? "story?" : "story");
+  if (!account) return;
+  try {
+    if (!container) {
+      const { id } = await graph(account, "POST", `${account.userId}/media`, { body: { media_type: "STORIES", video_url: fileUrl(env, post.video, "mp4") } });
+      await move(`c:${id}`);
+      return;
+    }
+    const { status_code: is } = await graph(account, "GET", container, { query: { fields: "status_code" } });
+    if (is === "PUBLISHED") return await end("done");
+    if (["ERROR", "EXPIRED"].includes(is)) return await end("failed", "story");
+    if (is !== "FINISHED") return;
+    if (sent) { if (now - sent > LOST) await end("failed", "story"); return; }
+    if (!(await move(`s:${+now}:${container}`))) return;
+    await graph(account, "POST", `${account.userId}/media_publish`, { body: { creation_id: container } });
+    await end("done");
+  } catch (error) {
+    // After it was sent, only "you may not" is a no by itself. For the rest the container is asked next time.
+    const isNo = post.story.startsWith("s:") ? error.forbidden || error.notSent : error.code && !error.temporary;
+    if (isNo) await end("failed", "story");
+  }
 }
 
 /// It is public. Written down before anything else that could fail.
@@ -663,7 +693,7 @@ async function answerOn(env, reel, mediaId) {
 async function dropFiles(env, post) {
   if (post.images) { await Promise.all(JSON.parse(post.images).map((id) => dropFile(env, id))); return; }  // only on one platform
   if (!post.video) return;
-  const needed = await (await database(env)).prepare("SELECT 1 FROM posts WHERE video = ? AND (state NOT IN ('published', 'cancelled') OR (state = 'published' AND (story = 'wanted' OR story LIKE 'c:%'))) LIMIT 1").bind(post.video).first();
+  const needed = await (await database(env)).prepare(`SELECT 1 FROM posts WHERE video = ? AND (state NOT IN ('published', 'cancelled') OR (state = 'published' AND ${STORY_IS_OPEN})) LIMIT 1`).bind(post.video).first();
   if (!needed) await Promise.all([post.video, post.cover].map((id) => id && dropFile(env, id)));
 }
 /// `pieces`: for one that was never finished, which nothing here knows the size of.
@@ -869,7 +899,7 @@ const named = [
       `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover, account, images, first_comment, story) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET reel = excluded.reel, platform = excluded.platform, attempt = excluded.attempt, due = excluded.due, state = 'waiting',
          touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0, account = excluded.account, images = excluded.images,
-         first_comment = excluded.first_comment, story = excluded.story
+         first_comment = excluded.first_comment, commenting = NULL, story = excluded.story
        WHERE excluded.attempt > posts.attempt AND posts.state NOT IN ('publishing', 'confirming', 'published', 'unknown')`,
     ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video ?? null, p.cover ?? null, account, p.images ? JSON.stringify(p.images) : null, p.firstComment ?? null, p.story ? "wanted" : null).run();
     const now = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
@@ -1011,7 +1041,7 @@ const routes = {
     const db = await database(env);
     await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), 
       // Those with a person's number in them go whole. The rest only lose the name: a comment is not answered twice.
-      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('f:', 'g:', 't:')").bind(username),
+      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('a:', 'f:', 'g:', 't:')").bind(username),
       db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
     return json({ ok: true });
   },
