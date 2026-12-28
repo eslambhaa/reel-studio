@@ -31,6 +31,36 @@
       }
     }
 
+    /// One step back from the review. The video can still be another one.
+    @Test func anOpenedReelIsChangedAndNotDoubled() async throws {
+      try await with { library, file in
+        let new = NewReel()
+        await new.choose(file, in: library.media)
+        let id = try #require(await new.save(in: library, at: now))
+        var draft = try #require(ReelEntry.group(try await library.store.reels(), try await library.store.posts()).first).draft
+        draft.reel.caption = "الكابشن"
+        draft.reel.captions = [.facebook: "لفيسبوك"]
+        let entry = try await library.store.save(draft, at: now)
+        let opened = NewReel(opening: entry, video: library.media.url(entry.reel.videoPath)!)
+        await opened.look()
+        #expect(opened.info?.height == 960 && opened.isOpened)
+        opened.draft.reel.replyKeyword = "دليل"
+        opened.linkText = "example.com/file"
+        #expect(await opened.save(in: library, at: now.addingTimeInterval(60)) == id)
+        var reel = try #require(try await library.store.reels().first)
+        #expect(reel.caption == "الكابشن" && reel.captions == [.facebook: "لفيسبوك"] && reel.replyKeyword == "دليل" && reel.createdAt == now)
+        let other = directory.appending(path: "تاني.mp4")
+        try await SampleVideo.make(at: other, seconds: 5, width: 540, height: 960)
+        await opened.choose(other, in: library.media)
+        #expect(opened.draft.reel.title == reel.title, "it has a name already")
+        #expect(await opened.save(in: library, at: now) == id)
+        let reels = try await library.store.reels()
+        reel = try #require(reels.first)
+        #expect(reels.count == 1)
+        #expect(try Data(contentsOf: library.media.url(reel.videoPath)!) == Data(contentsOf: other))
+      }
+    }
+
     @Test func theTitleComesFromTheFile() async throws {
       try await with { library, file in
         let new = NewReel()

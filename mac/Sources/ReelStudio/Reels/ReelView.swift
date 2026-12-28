@@ -20,7 +20,7 @@ struct ReelView: View {
 
   var body: some View {
     let problems = editor.videoIsLoaded ? editor.problems(at: model.now) : []
-    StepPage {
+    StepPage(model: model) {
       header
       if let failure = editor.failure { WarningRow(text: failure, isBad: true) }
       if editor.entry.status == .missed && !editor.isLocked {

@@ -12,6 +12,18 @@ final class CarouselForm {
   var linkText = ""
   private(set) var failure: String?
   private(set) var isSaving = false
+  /// The pictures of the carousel it was opened from again, where the app keeps them.
+  @ObservationIgnored private let opened: [URL: String]
+  var isOpened: Bool { !opened.isEmpty }
+
+  init() { opened = [:] }
+
+  /// One that is saved and was never approved.
+  init(opening entry: ReelEntry, files: [URL]) {
+    (draft, images) = (entry.draft, files)
+    opened = Dictionary(zip(files, entry.reel.slides)) { first, _ in first }
+    linkText = entry.reel.replyLink?.absoluteString ?? ""
+  }
 
   var isUntouched: Bool { images.isEmpty && draft.reel.caption.isEmpty && linkText.isEmpty && draft.scheduledAt == nil }
   var canSave: Bool { Reel.slideCount.contains(images.count) && !isSaving }
@@ -52,9 +64,11 @@ final class CarouselForm {
       if reel.title.allSatisfy(\.isWhitespace) { reel.title = "كاروسيل \(ArabicDate.day(now))" }
       let keyword = reel.replyKeyword?.trimmingCharacters(in: .whitespacesAndNewlines)
       (reel.replyKeyword, reel.replyLink) = (keyword?.isEmpty == false ? keyword : nil, link)
+      reel.slides = []
       for image in images {
         number += 1
-        reel.slides.append(try await library.media.addSlide(image, to: id))
+        let path = if let path = opened[image] { path } else { try await library.media.addSlide(image, to: id) }
+        reel.slides.append(path)
       }
       let entry = try await library.store.save(ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: draft.scheduledAt), at: now)
       isStored = true
@@ -62,7 +76,7 @@ final class CarouselForm {
       for post in entry.posts { _ = try? await library.store.apply(.submit, to: post.id, at: now) }  // a draft can still be approved
       return id
     } catch {
-      if !isStored { library.media.undoAdding(id) }
+      if !isStored && !isOpened { library.media.undoAdding(id) }
       failure = (error is MediaError ? "الصورة رقم \(number): " : "") + Failure.text(error)
       return nil
     }
@@ -72,10 +86,9 @@ final class CarouselForm {
 struct CarouselView: View {
   let model: AppModel
   @Bindable var form: CarouselForm
-  @State private var isChoosing = false
 
   var body: some View {
-    StepPage {
+    StepPage(model: model) {
       PageHeader("كاروسيل صور", "من صورتين لـ 10، بينزلوا مع بعض على إنستجرام.")
       if let failure = form.failure { WarningRow(text: failure, isBad: true) }
       Card("الصور", .image) {
@@ -84,7 +97,7 @@ struct CarouselView: View {
           HStack(spacing: 12) {
             ForEach(Array(form.images.enumerated()), id: \.element) { index, file in tile(file, index) }
             Button {
-              isChoosing = true
+              Task { form.add(await FilePanel.pick([.image])) }
             } label: {
               VStack(spacing: 8) {
                 IconView(.add)
@@ -122,9 +135,6 @@ struct CarouselView: View {
       Button("كمّل للمراجعة") { Task { await model.saveCarousel() } }.buttonStyle(PrimaryButton()).disabled(!form.canSave)
     }
     .disabled(form.isSaving)
-    .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
-      if case .success(let files) = result { form.add(files) }
-    }
   }
 
   private func tile(_ file: URL, _ index: Int) -> some View {

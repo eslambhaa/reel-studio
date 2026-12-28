@@ -20,7 +20,7 @@ struct NewReelView: View {
   let media: MediaStore
 
   var body: some View {
-    StepPage {
+    StepPage(model: model) {
       PageHeader("ريل جديد", "الفيديو والرد بتاعه في خطوة واحدة.")
       if let failure = new.failure { WarningRow(text: failure, isBad: true) }
       HStack(alignment: .top, spacing: 16) {

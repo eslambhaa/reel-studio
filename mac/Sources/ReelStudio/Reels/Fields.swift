@@ -484,15 +484,25 @@ struct TimePicker: View {
   }
 }
 
-/// A page with its next step fixed at the bottom.
+/// A page with its next step fixed at the bottom, and the way back beside it.
 struct StepPage<Content: View, Bar: View>: View {
+  let model: AppModel
   @ViewBuilder let content: Content
   @ViewBuilder let bar: Bar
 
   var body: some View {
     VStack(spacing: 12) {
       PageScroll { content }
-      HStack(spacing: 10) { bar }
+      HStack(spacing: 10) {
+        Button { Task { await model.goBack() } } label: {
+          HStack(spacing: 6) {
+            IconView(.previous, size: 18)
+            Text("رجوع")
+          }
+        }
+        .buttonStyle(QuietButton()).keyboardShortcut("[", modifiers: .command)
+        bar
+      }
         .font(.plex(15)).foregroundStyle(.token(.fg))
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity)

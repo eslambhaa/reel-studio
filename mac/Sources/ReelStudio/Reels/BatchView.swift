@@ -6,10 +6,11 @@ struct BatchView: View {
   let model: AppModel
   @Bindable var form: BatchForm
   let media: MediaStore
-  @State private var isChoosing = false
+
+  private func pick() { Task { await form.add(await FilePanel.pick([.movie]), in: media) } }
 
   var body: some View {
-    StepPage {
+    StepPage(model: model) {
       PageHeader("كذا ريل مرة واحدة", "اختار الفيديوهات، والتطبيق يوزّعها على الأيام. مش هينزل حاجة غير لما توافق.")
       if !form.refused.isEmpty { WarningRow(text: "مش قادرين نفتح: \(form.refused.joined(separator: "، ")).") }
       if form.extra > 0 { WarningRow(text: "آخر \(form.extra) فيديو ما اتضافوش: المرة الواحدة لحد \(BatchForm.most). احفظ دول وضيف الباقي.") }
@@ -43,14 +44,11 @@ struct BatchView: View {
         Text(summary)
       }
       Spacer()
-      if !form.isUntouched { Button("ضيف فيديوهات") { isChoosing = true }.buttonStyle(QuietButton()) }
+      if !form.isUntouched { Button("ضيف فيديوهات") { pick() }.buttonStyle(QuietButton()) }
       Button("احفظهم للمراجعة") { Task { await model.saveBatch() } }.buttonStyle(PrimaryButton())
         .disabled(form.isUntouched || form.dates.isEmpty || form.shared.platforms.isEmpty || form.isAdding)
     }
     .disabled(form.isSaving)
-    .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
-      if case .success(let files) = result { Task { await form.add(files, in: media) } }
-    }
   }
 
   private var summary: String {
@@ -65,7 +63,7 @@ struct BatchView: View {
       IconView(.upload, size: 40).foregroundStyle(.token(.muted))
       Text("اختار كل الفيديوهات مرة واحدة").font(.plex(18, .semibold))
       Text("هيترتبوا بأسماء الملفات، وتقدر تغيّر الترتيب.").font(.plex(15)).foregroundStyle(.token(.muted))
-      Button("اختار الفيديوهات") { isChoosing = true }.buttonStyle(QuietButton())
+      Button("اختار الفيديوهات") { pick() }.buttonStyle(QuietButton())
     }
     .foregroundStyle(.token(.fg))
     .frame(maxWidth: .infinity, minHeight: 360)
