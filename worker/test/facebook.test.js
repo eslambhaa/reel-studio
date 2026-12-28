@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import service, { sweepPage } from "../worker.js";
+import service, { sweep, sweepPage } from "../worker.js";
 import { D1, KV, refusal } from "./cloudflare.js";
 
 const REEL = "3F2504E0-4F89-41D3-9A0C-0305E82C3301", LINK = "https://example.com/guide", SECRET = "app-secret-456";
@@ -237,4 +237,21 @@ test("the page can be on another app of Meta's than Instagram", async () => {
   assert.equal(await event(wrote("555_2", { from: { id: "8", name: "علي" } }), "page-app-secret"), 200);
   assert.equal(messages().length, 2);
   assert.equal((await read("/status")).pageSigned, true);
+});
+
+test("why Meta turned a message down is kept, as numbers only", async () => {
+  await on();
+  const why = async () => JSON.parse((await env.DB.prepare("SELECT value FROM settings WHERE key = 'lastFailure'").first("value")) ?? "null");
+  await event(wrote("555_1"));
+  assert.equal(await why(), null);
+  answer = ({ name }) => name === "POST 900/messages" && Response.json({ error: { code: 100, error_subcode: 2534025, message: "منى" } }, { status: 400 });
+  await event(wrote("555_2"));
+  const { at: when, ...rest } = await why();
+  assert.ok(Date.now() - Date.parse(when) < 60_000);
+  assert.deepEqual(rest, { platform: "facebook", status: 400, code: 100, subcode: 2534025, comment: "555_2" });
+  assert.deepEqual((await log()).at(-1), ["منى", "failed"]);
+  await sweep(env, at(89 * 24 * 60));
+  assert.ok(await why());
+  await sweep(env, at(91 * 24 * 60));
+  assert.equal(await why(), null, "the privacy page promises 90 days");
 });
