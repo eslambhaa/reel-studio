@@ -152,6 +152,29 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
     #expect(total(nil) == 20 && total(.instagram) == 10 && total(.youtube) == 10 && total(.facebook) == nil)
   }
 
+  /// The app began to count two days ago. The platforms know what was before.
+  @Test func theDaysBeforeTheAppComeFromThePlatforms() {
+    let video = AccountNumbers.Media(id: "v", platform: .youtube, at: "\(day(300))T09:00:00.000Z")
+    var numbers = AccountNumbers(
+      days: [.init(day: day(1), followers: 100), .init(day: day(0), followers: 110)],
+      media: [media("a", daysAgo: 300), video],
+      numbers: [line(1, "a", 5000), line(0, "a", 5040), line(0, "v", 700)])
+    numbers.past = [
+      .init(platform: .instagram, day: day(2), views: 30, followers: 4), .init(platform: .instagram, day: day(1), views: 20, followers: 3),
+      .init(platform: .instagram, day: day(0), views: 999, followers: 999),  // counted already
+      .init(platform: .youtube, day: day(200), views: 8, followers: 1), .init(platform: .youtube, day: day(1), views: 6, followers: 2), .init(platform: .youtube, day: day(0), views: 7, followers: nil),
+    ]
+    func stats(_ platform: Platform? = nil, _ period: Stats.Period = .week) -> Stats { Stats(numbers, files: [], period: period, platform: platform, now: now) }
+    #expect(stats(.instagram).views.points.suffix(4).map(\.value) == [nil, 30, 20, 40])
+    #expect(stats(.instagram).followers.points.suffix(3).map(\.value) == [4, 3, 10])
+    #expect(stats().views.points.suffix(3).map(\.value) == [30, 26, 47])
+    #expect(stats().followers.points.suffix(3).map(\.value) == [4, 5, 10])
+    let all = stats(nil, .all)
+    #expect(all.views.points.count == 201 && all.views.points.first?.value == 8 && all.views.total == 111 && all.views.totalBefore == nil)
+    #expect(all.best.map(\.gained) == [5040, 700], "all that they have")
+    #expect(Stats(AccountNumbers(), files: [], period: .all, now: now).views.total == nil)
+  }
+
   @Test func totalsAreOfEverythingNow() {
     let video = AccountNumbers.Media(id: "v", platform: .youtube, at: "\(day(9))T09:00:00.000Z")
     let numbers = AccountNumbers(
@@ -174,10 +197,13 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
       let reel = AccountNumbers.Media(id: "f", platform: .facebook, at: "\(day(1))T09:00:00.000Z")
       var numbers = AccountNumbers(days: [.init(day: day(0), followers: 7)], media: [media("a", daysAgo: 1), reel], numbers: [line(0, "a", 1), line(0, "f", 2)])
       numbers.pageDays = [.init(day: day(0), followers: 70)]
+      numbers.past = [.init(platform: .facebook, day: day(3), views: 5, followers: nil), .init(platform: .instagram, day: day(3), views: 6, followers: 1)]
       try await store.absorb(numbers)
       #expect(Totals(try await store.numbers(at: now)).rows.count == 2)
       #expect(try await store.startNumbers(forPage: "900") == false)
+      #expect(try await store.numbers(at: now).past?.count == 2)
       #expect(try await store.startNumbers(forPage: "901"))
+      #expect(try await store.numbers(at: now).past?.map(\.platform) == [.instagram])
       #expect(Totals(try await store.numbers(at: now)).rows.map(\.platform) == [.instagram])
     }
   }
@@ -199,7 +225,7 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
         AccountNumbers(days: [.init(day: day(0), followers: nil)], media: [media("a", daysAgo: 1)], numbers: [line(400, "a", 1), first]))
       try await store.absorb(AccountNumbers(numbers: [line(0, "a", 9)]))
       let read = try await store.numbers(at: now)
-      #expect(read.numbers == [line(0, "a", 9)] && read.media == [media("a", daysAgo: 1)])
+      #expect(read.numbers == [line(400, "a", 1), line(0, "a", 9)] && read.media == [media("a", daysAgo: 1)])
       #expect(read.days == [.init(day: day(0), followers: nil, platform: .instagram)])
       #expect(try await store.lastNumberDay() == day(0))
       #expect(try await store.startNumbers(for: "1") == false)

@@ -20,7 +20,7 @@ private func client(
     let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
     // SHA-256 of "v", as base64 without padding.
     #expect(values["code_challenge"] == "TJRIXgwhrmxBzh3-e2v6zupato5AokdvUCCOUm9QYIA")
-    #expect(values["code_challenge_method"] == "S256" && values["scope"] == "https://www.googleapis.com/auth/youtube.force-ssl")
+    #expect(values["code_challenge_method"] == "S256" && values["scope"]?.split(separator: " ").count == 3)
     #expect(!values.values.contains("v"))
 
     let fake = FakeHTTP { call, _ in

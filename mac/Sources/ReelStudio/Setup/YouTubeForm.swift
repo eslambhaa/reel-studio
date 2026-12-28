@@ -13,7 +13,8 @@ struct YouTubeForm: View {
     @Bindable var signIn = model.youTubeSignIn
     let isAgain = model.publisher.channel != nil
     if isAgain {
-      Note("لو نفس مشروع جوجل، سيب الخانتين فاضيين وادخل بحساب القناة على طول.")
+      Note("لو نفس مشروع جوجل، سيب الخانتين فاضيين وادخل بحساب القناة على طول. عشان تاريخ المشاهدات يظهر، شغّل خدمة الأرقام الأول، ووافق على كل الصلاحيات.")
+      Button(Self.pages[2].title) { if let url = URL(string: Self.pages[2].url) { NSWorkspace.shared.open(url) } }.buttonStyle(QuietButton())
     } else {
       Steps(Self.steps)
       HStack(spacing: 12) {
@@ -46,11 +47,13 @@ struct YouTubeForm: View {
     "اختار Desktop app، ووافق على سياسة جوجل، ودوس Continue.",
     "هيظهر Client ID وClient secret. انسخ الاتنين هنا قبل ما تقفل النافذة، لأن التاني مابيظهرش غير مرة واحدة.",
     "افتح تاني صفحة، واتأكد إن اسم المشروع اللي فوق personal-mode-app، ودوس Enable.",
+    "افتح تالت صفحة، ودوس Enable كمان. دي اللي بتجيب تاريخ المشاهدات والمشتركين.",
     "دوس «ادخل بحساب جوجل» تحت، واختار نفس الحساب، ووافق على كل الصلاحيات.",
   ]
   static let pages = [
     (title: "1. اعمل المفتاحين", url: "https://console.cloud.google.com/auth/overview/personal"),
     (title: "2. شغّل خدمة يوتيوب", url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com"),
+    (title: "3. شغّل خدمة الأرقام", url: "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com"),
   ]
 }
 
@@ -81,6 +84,7 @@ final class YouTubeSignIn {
         (clientID, secret) = ("", "")
         onDone()
         model.handOver()
+        await model.pullNumbers()
       } catch { if !Task.isCancelled { failure = Failure.youTube(error) } }
       isWaiting = false
     }

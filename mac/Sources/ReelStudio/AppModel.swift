@@ -163,6 +163,8 @@ final class AppModel {
   /// What the replies did in the longest period, for the way from a comment to the file.
   private(set) var recentReplies: [ReplyLogEntry] = []
   /// Why there are no views, when waiting will not bring them.
+  /// The page's history needs one more permission.
+  private(set) var numbersLackPage = false
   enum NumbersProblem { case permission, oldService }
   private(set) var numbersProblem: NumbersProblem?
 
@@ -180,7 +182,7 @@ final class AppModel {
     numbers = read
     bestTime = BestTime(read, now: .now)
     recentReplies = (try? await store.replyLog(since: .now.addingTimeInterval(-91 * 86400))) ?? []
-    filesSent = (try? await store.filesSent(since: .now.addingTimeInterval(-181 * 86400))) ?? []
+    filesSent = (try? await store.filesSent(since: Date(timeIntervalSince1970: 0))) ?? []
   }
 
   /// Copies what the service has written down since the last time.
@@ -201,6 +203,7 @@ final class AppModel {
         }
         try await store.absorb(page)
         numbersProblem = page.refused == true ? .permission : nil
+        numbersLackPage = page.pageRefused == true
         guard page.more, let last = page.numbers.last?.day, last > since else { break }
         since = last
       }

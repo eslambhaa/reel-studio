@@ -219,11 +219,13 @@ test("the page's last two years are asked for once, and then only the end", asyn
   await send("PUT", "/facebook", { token: "U", pageId: "900" });
   await untilDone(at(26));
   assert.equal((await numbers()).past.filter((d) => d.platform === "facebook").length, 0);
+  assert.equal((await numbers()).pageRefused, true);
   isRefused = false;
   await untilDone(at(27));
   let all = await numbers("2024-01-01");
   const page = all.past.filter((d) => d.platform === "facebook");
   assert.ok(page.length >= 700 && page.length <= 730 && windows.every((n) => n <= 90), `${page.length}`);
+  assert.equal(all.pageRefused, false);
   assert.deepEqual([page[0].views, all.pageDays.at(-1), all.pageDays.at(-3).followers], [30, { day: "2026-12-27", followers: 70 }, 60]);
   windows = [];
   await untilDone(at(28));

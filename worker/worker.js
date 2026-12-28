@@ -1092,7 +1092,7 @@ const routes = {
     const { results: past } = await db.prepare("SELECT platform, day, views, followers FROM past_days ORDER BY day DESC LIMIT 1000").all();
     const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 700").all();
     const [state, online] = await settings(env, "measure", "online");
-    return json({ ok: true, more, online, account: state?.account ?? null, page: state?.page ?? null, refused: !!state?.refused, days: days.reverse(), pageDays: pageDays.reverse(), past: past.reverse(), media, numbers });
+    return json({ ok: true, more, online, account: state?.account ?? null, page: state?.page ?? null, pageRefused: !!state?.page && !!state.pastPage && !state.hasPagePast, refused: !!state?.refused, days: days.reverse(), pageDays: pageDays.reverse(), past: past.reverse(), media, numbers });
   },
   async "GET /posts"(env) {
     const db = await database(env);

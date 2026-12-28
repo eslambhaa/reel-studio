@@ -73,6 +73,8 @@ public struct YouTube: Sendable {
   private struct Token: Decodable { let access_token, refresh_token, scope: String? }
   /// The one that takes a video, takes it back, and answers comments.
   static let scope = "https://www.googleapis.com/auth/youtube.force-ssl"
+  /// And the two that show its history.
+  static let scopes = [scope, "https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly"]
 
   /// `verifier` stays here. Only its fingerprint goes through the browser, so the code that comes back is worth nothing
   /// to anyone else on this Mac.
@@ -81,7 +83,7 @@ public struct YouTube: Sendable {
       .replacing("+", with: "-").replacing("/", with: "_").replacing("=", with: "")
     var url = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
     url.queryItems = [
-      ("client_id", clientID), ("redirect_uri", redirect), ("response_type", "code"), ("scope", scope), ("state", state),
+      ("client_id", clientID), ("redirect_uri", redirect), ("response_type", "code"), ("scope", scopes.joined(separator: " ")), ("state", state),
       ("code_challenge", challenge), ("code_challenge_method", "S256"), ("access_type", "offline"), ("prompt", "consent"),
     ].map { URLQueryItem(name: $0, value: $1) }
     return url.url!
@@ -221,6 +223,45 @@ public struct YouTube: Sendable {
       all.numbers.append(line)
     }
     return all
+  }
+
+  /// What the channel gained on each day, from `day` on. nil: since it was made. Google asks for a permission and an API of
+  /// their own for this, so a refusal is only a missing history.
+  public func past(from day: String?, at now: Date) async throws(YouTubeError) -> [AccountNumbers.Past] {
+    struct Page: Decodable {
+      struct Item: Decodable {
+        struct Snippet: Decodable { let publishedAt: String }
+        let snippet: Snippet
+      }
+      let items: [Item]?
+    }
+    var start: Date
+    if let day, let known = NumberDay.date(day) {
+      start = NumberDay.adding(-10, to: known)  // the last days come late
+    } else {
+      let (data, _) = try await call("GET", "channels", [("part", "snippet"), ("mine", "true")])
+      let made = (try? JSONDecoder().decode(Page.self, from: data))?.items?.first?.snippet.publishedAt
+      guard let first = made.flatMap({ NumberDay.date(String($0.prefix(10))) }) else { throw .refused("no channel") }
+      start = first
+    }
+    var found: [AccountNumbers.Past] = []
+    while start < now {
+      let end = min(NumberDay.adding(364, to: start), now)
+      let query = [
+        ("ids", "channel==MINE"), ("startDate", NumberDay.name(start)), ("endDate", NumberDay.name(end)), ("dimensions", "day"),
+        ("metrics", "views,subscribersGained,subscribersLost"),
+      ]
+      let url = URL(string: "https://youtubeanalytics.googleapis.com/v2/reports")!.appending(queryItems: query.map { URLQueryItem(name: $0, value: $1) })
+      let (data, _) = try await signed(URLRequest(url: url))
+      let rows = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["rows"] as? [[Any]] ?? []
+      found += rows.compactMap { row in
+        guard row.count == 4, let day = row[0] as? String, NumberDay.date(day) != nil, let views = row[1] as? Int else { return nil }
+        let followers = (row[2] as? Int).flatMap { more in (row[3] as? Int).map { more - $0 } }
+        return AccountNumbers.Past(platform: .youtube, day: day, views: views, followers: followers)
+      }
+      start = NumberDay.adding(1, to: end)
+    }
+    return found
   }
 
   // MARK: Uploading

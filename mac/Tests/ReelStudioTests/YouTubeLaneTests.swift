@@ -385,10 +385,15 @@ private final class FakeYouTube: Sendable {
     }
     try connect("A")
     let views = OSAllocatedUnfairLock(initialState: 100)
+    let isAllowed = OSAllocatedUnfairLock(initialState: false)
     let fake = FakeHTTP { call, _ in
       switch call.path {
       case "/token": .json(#"{"access_token": "T"}"#)
-      case let path where path.contains("/channels"): .json(#"{"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU"}}, "statistics": {"subscriberCount": "1230", "viewCount": "9000"}}]}"#)
+      case let path where path.contains("/channels"): .json(#"{"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU"}}, "statistics": {"subscriberCount": "1230", "viewCount": "9000"}, "snippet": {"publishedAt": "2025-10-01T10:00:00Z"}}]}"#)
+      case let path where path.contains("/v2/reports"):
+        isAllowed.withLock(\.self)
+          ? path.contains("startDate=2025-10-01") ? .json(#"{"rows": [["2025-10-03", 12, 4, 1]]}"#) : .json(#"{"columnHeaders": []}"#)
+          : .json(#"{"error": {"errors": [{"reason": "insufficientPermissions"}]}}"#, 403)
       case let path where path.contains("/playlistItems") && path.contains("pageToken"): .json(#"{"items": [{"contentDetails": {"videoId": "v2"}}]}"#)
       case let path where path.contains("/playlistItems"): .json(#"{"items": [{"contentDetails": {"videoId": "v1"}}], "nextPageToken": "N"}"#)
       default:
@@ -399,6 +404,8 @@ private final class FakeYouTube: Sendable {
     let publisher = Publisher(replies: Replies(secrets: secrets, http: fake.http, script: { nil }, pause: {}), secrets: secrets, http: fake.http)
     let now = Date.now
     await publisher.pullYouTubeNumbers(to: library.store, now: now.addingTimeInterval(-3 * 86400))
+    #expect(publisher.lacksYouTubeHistory)
+    isAllowed.withLock { $0 = true }
     views.withLock { $0 = 150 }
     await publisher.pullYouTubeNumbers(to: library.store, now: now.addingTimeInterval(-2 * 86400))
     await publisher.pullYouTubeNumbers(to: library.store, now: now.addingTimeInterval(-2 * 86400 + 3600))
@@ -406,6 +413,7 @@ private final class FakeYouTube: Sendable {
     #expect(asked == 2, "not every half an hour")
     let read = try await library.store.numbers(at: now)
     #expect(read.media.map(\.id) == ["v1"] && Stats(read, files: [], period: .week, platform: .youtube, now: now).views.total == 50)
+    #expect(!publisher.lacksYouTubeHistory && read.past == [.init(platform: .youtube, day: "2025-10-03", views: 12, followers: 3)])
     let row = Totals(read).rows.first
     #expect(Totals(read).rows.count == 1 && row?.followers == 1230 && row?.views == 9000 && row?.posts == 1)
     #expect(await fake.calls.contains { $0.path.contains("v1,v2") || $0.path.contains("v1%2Cv2") }, "from both pages")

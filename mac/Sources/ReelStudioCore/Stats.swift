@@ -14,6 +14,15 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
     }
     public var place: Platform { platform ?? .instagram }
   }
+  /// What a whole account gained on a day, for the days before posts were counted one by one.
+  public struct Past: Codable, Equatable, Sendable {
+    public let platform: Platform
+    public let day: String
+    public let views, followers: Int?
+    public init(platform: Platform, day: String, views: Int?, followers: Int?) {
+      (self.platform, self.day, self.views, self.followers) = (platform, day, views, followers)
+    }
+  }
   public struct Media: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let platform: Platform
@@ -41,6 +50,9 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
   /// The Facebook page's, and which page it is.
   public var pageDays: [Day]?
   public var page: String?
+  /// Meta does not let the app see the page's history: read_insights is missing.
+  public var pageRefused: Bool?
+  public var past: [Past]?
   public var media: [Media]
   public var numbers: [Line]
   /// Pairs: an hour, counted from 1970, and how many followers were online in it.
@@ -67,7 +79,11 @@ public enum NumberDay {
 
 /// What the numbers say about a period, and the one before it.
 public struct Stats: Sendable {
-  public enum Period: Int, CaseIterable, Sendable { case week = 7, month = 30, quarter = 90 }
+  public enum Period: Int, CaseIterable, Sendable {
+    case week = 7, month = 30, quarter = 90
+    /// From the first day that is known.
+    case all = 0
+  }
 
   /// How much was gained on each day. nil: not measured.
   public struct Series: Equatable, Sendable {
@@ -117,10 +133,14 @@ public struct Stats: Sendable {
       let ours = Set(all.media.filter { $0.platform == platform }.map(\.id))
       numbers.numbers.removeAll { !ours.contains($0.media) }
       numbers.days.removeAll { $0.place != platform }
+      numbers.past?.removeAll { $0.platform != platform }
       if platform != .instagram { files = [] }  // only Instagram has these
     }
     let today = NumberDay.calendar.startOfDay(for: now)
-    let days = (0..<period.rawValue * 2).map { NumberDay.adding($0 - period.rawValue * 2, to: today) }
+    let first = [numbers.numbers.lazy.map(\.day).min(), numbers.days.lazy.map(\.day).min(), numbers.past?.lazy.map(\.day).min(), files.min().map(NumberDay.name)]
+      .compactMap(\.self).min().flatMap(NumberDay.date)
+    let length = period == .all ? max(7, first.map { Int((today.timeIntervalSince($0) / 86400).rounded()) } ?? 0) : period.rawValue
+    let days = (0..<length * 2).map { NumberDay.adding($0 - length * 2, to: today) }
     let dayBefore = NumberDay.name(NumberDay.adding(-1, to: days[0]))
 
     /// `wasSeen`: a gain on the first day is that day's own only if the day before it was measured too.
@@ -129,11 +149,11 @@ public struct Stats: Sendable {
         let name = NumberDay.name(day)
         return isMeasured(name) ? gains[name] ?? 0 : nil
       }
-      let (old, new) = (values.prefix(period.rawValue), values.suffix(period.rawValue))
+      let (old, new) = (values.prefix(length), values.suffix(length))
       let isFair = !values.contains(nil) && wasSeen(dayBefore)
       let known = new.compactMap(\.self)
       return Series(
-        points: zip(days.suffix(period.rawValue), zip(new, old)).map {
+        points: zip(days.suffix(length), zip(new, old)).map {
           Series.Point(date: $0, value: $1.0, before: $1.1)
         },
         total: known.isEmpty ? nil : known.reduce(0, +), totalBefore: isFair ? old.compactMap(\.self).reduce(0, +) : nil)
@@ -142,17 +162,38 @@ public struct Stats: Sendable {
     let media = Dictionary(numbers.media.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
     let lines = Dictionary(grouping: numbers.numbers, by: \.media).mapValues { $0.sorted { $0.day < $1.day } }
 
+    /// Every platform on its own, and then together: each began to be measured on a day of its own. `past` is only for the
+    /// days up to then. After it, a day that was missed is already in the one that came next.
+    func together(_ gains: [Platform: [String: Int]], seen: [Platform: Set<String>], past: KeyPath<AccountNumbers.Past, Int?>?) -> Series {
+      var (gains, seen) = (gains, seen)
+      let firsts = seen.compactMapValues { $0.min() }
+      for (platform, first) in firsts { gains[platform]?[first] = nil }  // nothing to be compared with, so it only counts as seen
+      if let past {
+        for day in numbers.past ?? [] {
+          guard let count = day[keyPath: past], firsts[day.platform].map({ day.day <= $0 }) ?? true else { continue }
+          gains[day.platform, default: [:]][day.day] = count
+          seen[day.platform, default: []].insert(day.day)
+        }
+      }
+      let all = gains.values.reduce(into: [:]) { $0.merge($1, uniquingKeysWith: +) }
+      // A platform that came in the middle would look like a rise.
+      return series(all, isMeasured: { all[$0] != nil }, wasSeen: { day in !seen.isEmpty && seen.values.allSatisfy { $0.contains(day) } })
+    }
+
     /// What a post had when it was first seen was gained before, unless it had just gone out.
-    func gained(_ count: KeyPath<AccountNumbers.Line, Int?>, canFall: Bool = false) -> (series: Series, byMedia: [String: [(day: String, gained: Int)]], last: [String: Int]) {
-      var gains: [String: Int] = [:]
+    func gained(_ count: KeyPath<AccountNumbers.Line, Int?>, canFall: Bool = false, past: KeyPath<AccountNumbers.Past, Int?>? = nil)
+      -> (series: Series, byMedia: [String: [(day: String, gained: Int)]], last: [String: Int])
+    {
+      var gains: [Platform: [String: Int]] = [:]
+      var seen: [Platform: Set<String>] = [:]
       var byMedia: [String: [(day: String, gained: Int)]] = [:]
       var latest: [String: Int] = [:]
-      var measured: Set<String> = []
-      let seen = Set(numbers.numbers.lazy.filter { $0[keyPath: count] != nil }.map(\.day))
       for (id, lines) in lines {
+        let platform = media[id]?.platform ?? .instagram
         var last: Int?
         for line in lines {
           guard let number = line[keyPath: count] else { continue }
+          seen[platform, default: []].insert(line.day)
           let isNew =
             last == nil
             && (media[id].flatMap { NumberDay.date(String($0.at.prefix(10))) }.flatMap { out in
@@ -160,20 +201,17 @@ public struct Stats: Sendable {
             } ?? false)
           if last != nil || isNew {
             let more = max(0, number - (last ?? 0))
-            gains[line.day, default: 0] += more
+            gains[platform, default: [:]][line.day, default: 0] += more
             byMedia[id, default: []].append((line.day, more))
-            measured.insert(line.day)
           }
           // Comments can be deleted, and the next ones are new all the same. Views only ever grow.
           last = canFall ? number : max(number, last ?? 0)
         }
         latest[id] = last
       }
-      // The first day has nothing to be compared with, so it only counts as seen.
-      if let first = seen.min() { measured.remove(first) }
-      return (series(gains, isMeasured: measured.contains, wasSeen: seen.contains), byMedia, latest)
+      return (together(gains, seen: seen, past: past), byMedia, latest)
     }
-    let (viewed, commented) = (gained(\.views), gained(\.comments, canFall: true))
+    let (viewed, commented) = (gained(\.views, past: \.views), gained(\.comments, canFall: true))
     (views, comments) = (viewed.series, commented.series)
 
     let fileDays = Dictionary(grouping: files.map(NumberDay.name), by: \.self).mapValues(\.count)
@@ -181,20 +219,20 @@ public struct Stats: Sendable {
     let hasFiles = { (day: String) in firstFile.map { $0 <= day } ?? false }
     self.files = series(fileDays, isMeasured: hasFiles, wasSeen: { _ in true })
 
-    var followerGains: [String: Int] = [:]
-    let followerDays = Dictionary(grouping: numbers.days.filter { $0.followers != nil }, by: \.place)
-    for days in followerDays.values {
+    var followerGains: [Platform: [String: Int]] = [:]
+    var followerDays: [Platform: Set<String>] = [:]
+    for (platform, days) in Dictionary(grouping: numbers.days, by: \.place) {
       var last: Int?
       for day in days.sorted(by: { $0.day < $1.day }) {
         guard let count = day.followers else { continue }
-        if let last { followerGains[day.day, default: 0] += count - last }
+        if let last { followerGains[platform, default: [:]][day.day] = count - last }
+        followerDays[platform, default: []].insert(day.day)
         last = count
       }
     }
-    // A platform that came in the middle would look like a rise.
-    followers = series(followerGains, isMeasured: { followerGains[$0] != nil }, wasSeen: { day in followerDays.values.allSatisfy { $0.contains { $0.day == day } } })
+    followers = together(followerGains, seen: followerDays, past: \.followers)
 
-    let start = NumberDay.name(days[period.rawValue])
+    let start = NumberDay.name(days[length])
     let latest = lines.compactMapValues(\.last)
     let newComments = commented.byMedia.mapValues { $0.filter { $0.day >= start }.map(\.gained).reduce(0, +) }
     if viewed.last.isEmpty {
@@ -203,8 +241,9 @@ public struct Stats: Sendable {
         return Best(media: media, gained: nil, views: nil, likes: line.likes, comments: line.comments, gainedComments: newComments[id])
       }.sorted { (($0.likes ?? 0) + ($0.comments ?? 0), $1.id) > (($1.likes ?? 0) + ($1.comments ?? 0), $0.id) }
     } else {
-      best = viewed.byMedia.compactMap { id, days -> Best? in
-        let gained = days.filter { $0.day >= start }.map(\.gained).reduce(0, +)
+      best = viewed.last.keys.compactMap { id -> Best? in
+        let days = viewed.byMedia[id] ?? []
+        let gained = period == .all ? viewed.last[id] ?? 0 : days.filter { $0.day >= start }.map(\.gained).reduce(0, +)
         guard gained > 0, let media = media[id], let line = latest[id] else { return nil }
         return Best(media: media, gained: gained, views: viewed.last[id], likes: line.likes, comments: line.comments, gainedComments: newComments[id])
       }.sorted { ($0.gained ?? 0, $1.id) > ($1.gained ?? 0, $0.id) }
@@ -260,7 +299,8 @@ public struct Journey: Equatable, Sendable {
       let name: String
     }
     let today = NumberDay.calendar.startOfDay(for: now)
-    let start = NumberDay.adding(-period.rawValue, to: today)
+    let length = period == .all ? Stats.Period.quarter.rawValue : period.rawValue  // names are kept no longer
+    let start = NumberDay.adding(-length, to: today)
     // The names of those from long ago are gone, so they cannot be told apart.
     let recent = log.filter { $0.at >= start && $0.at < today && $0.result != .answered }
     let visits = Dictionary(grouping: recent.filter { !$0.username.isEmpty }) {
@@ -285,6 +325,13 @@ extension ReelStore {
         try database.run(
           "INSERT OR REPLACE INTO follower_days (platform, day, followers, views) VALUES (?, ?, ?, ?)",
           [.text(day.place.rawValue), .text(day.day), SQLValue(day.followers), SQLValue(day.views)])
+      }
+      for day in numbers.past ?? [] {
+        try database.run(
+          """
+          INSERT INTO past_days (platform, day, views, followers) VALUES (?, ?, ?, ?)
+          ON CONFLICT (platform, day) DO UPDATE SET views = COALESCE(excluded.views, views), followers = COALESCE(excluded.followers, followers)
+          """, [.text(day.platform.rawValue), .text(day.day), SQLValue(day.views), SQLValue(day.followers)])
       }
       for media in numbers.media {
         try database.run(
@@ -332,7 +379,7 @@ extension ReelStore {
   }
 
   private func forgetNumbers(where which: String) throws {
-    try database.execute("DELETE FROM follower_days WHERE \(which)")
+    for table in ["follower_days", "past_days"] { try database.execute("DELETE FROM \(table) WHERE \(which)") }
     try database.execute("DELETE FROM media_numbers WHERE media IN (SELECT id FROM account_media WHERE \(which))")
     try database.execute("DELETE FROM account_media WHERE \(which)")
   }
@@ -352,16 +399,20 @@ extension ReelStore {
     try absorb(numbers)
   }
 
+  /// The last day of the channel's history that is here.
+  public func lastPastDay(_ platform: Platform) throws -> String? {
+    try database.query("SELECT MAX(day) FROM past_days WHERE platform = ?", [.text(platform.rawValue)]) { $0.text(0) }.first.flatMap(\.self)
+  }
+
   /// The day to ask the service from: the last one it gave, which may not have been over.
   public func lastNumberDay() throws -> String {
     try database.query("SELECT MAX(day) FROM media_numbers WHERE media NOT IN (SELECT id FROM account_media WHERE platform = 'youtube')") { $0.text(0) }.first.flatMap(\.self) ?? "2026-01-01"
   }
 
-  /// Enough for the longest period, the one before it, and the day before that.
+  /// shortcut: all of them at once, fine for some hundreds of posts over a few years. After that old days want adding up.
   public func numbers(at now: Date) throws -> AccountNumbers {
-    let since = NumberDay.name(NumberDay.adding(-Stats.Period.quarter.rawValue * 2 - 1, to: now))
     var all = AccountNumbers(
-      days: try database.query("SELECT day, followers, platform, views FROM follower_days WHERE day >= ? ORDER BY day", [.text(since)]) {
+      days: try database.query("SELECT day, followers, platform, views FROM follower_days ORDER BY day") {
         AccountNumbers.Day(
           day: try $0.requiredText(0), followers: $0.optionalInteger(1), platform: $0.text(2).flatMap(Platform.init(rawValue:)), views: $0.optionalInteger(3))
       },
@@ -374,8 +425,8 @@ extension ReelStore {
       }.compactMap(\.self),
       numbers: try database.query(
         """
-        SELECT day, media, views, reach, saves, shares, likes, comments FROM media_numbers WHERE day >= ? ORDER BY day
-        """, [.text(since)]
+        SELECT day, media, views, reach, saves, shares, likes, comments FROM media_numbers ORDER BY day
+        """
       ) { row in
         var line = AccountNumbers.Line(
           day: try row.requiredText(0), media: try row.requiredText(1), views: row.optionalInteger(2),
@@ -384,6 +435,11 @@ extension ReelStore {
           (row.optionalInteger(3), row.optionalInteger(4), row.optionalInteger(5), row.optionalInteger(6))
         return line
       })
+    all.past = try database.query("SELECT platform, day, views, followers FROM past_days ORDER BY day") { row in
+      Platform(rawValue: try row.requiredText(0)).map {
+        AccountNumbers.Past(platform: $0, day: row.text(1) ?? "", views: row.optionalInteger(2), followers: row.optionalInteger(3))
+      }
+    }.compactMap(\.self)
     all.online = try setting(.online, as: [[Int]].self)
     return all
   }
