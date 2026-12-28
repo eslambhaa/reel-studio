@@ -34,12 +34,14 @@ public struct PostOrder: Encodable, Equatable, Sendable {
   public let attempt: Int
   public let due: String
   public let caption: String
-  public let video: String
+  /// nil with `images`.
+  public let video: String?
   public let cover: String?
+  public let images: [String]?
   /// The service refuses it when another account is connected there.
   public let account: String?
 
-  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, account }
+  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, images, account }
 
   public func encode(to encoder: any Encoder) throws {
     var values = encoder.container(keyedBy: Key.self)
@@ -50,6 +52,7 @@ public struct PostOrder: Encodable, Equatable, Sendable {
     try values.encode(caption, forKey: .caption)
     try values.encode(video, forKey: .video)
     try values.encode(cover, forKey: .cover)  // null, not missing: the service wants to be told
+    try values.encode(images, forKey: .images)
     try values.encode(account, forKey: .account)
   }
 }
@@ -57,16 +60,20 @@ public struct PostOrder: Encodable, Equatable, Sendable {
 /// A reel's files on their way to the service. Kept, so closing the app halfway loses nothing.
 public struct Upload: Codable, Equatable, Sendable {
   public static let piece = 2 * 1024 * 1024
+  /// Meta takes 300 MB. Less, for the free space the service has.
+  public static let largest = 250_000_000
 
   /// The names of the files at the service. Long and random: whoever has one can watch the video.
   public let video: String
   public let cover: String?
+  /// The same for pictures, when it is a carousel.
+  public let images, imagePaths: [String]
   /// What they were made from.
   public let videoPath: String
   public let coverPath: String?
   /// The service throws them away after this.
   public let until: Date
-  /// The converted video's size. 0: not converted yet.
+  /// The video's size. 0: not looked at yet.
   public var size = 0
   /// Pieces that arrived.
   public var done = 0
@@ -80,12 +87,26 @@ public struct Upload: Codable, Equatable, Sendable {
       return (0..<2).map { _ in String(format: "%016llx", random.next() as UInt64) }.joined()
     }
     (video, cover) = (name(), reel.coverPath.map { _ in name() })
+    (images, imagePaths) = (reel.slides.map { _ in name() }, reel.slides)
     (videoPath, coverPath, self.until) = (reel.videoPath, reel.coverPath, until.wholeMilliseconds)
+  }
+
+  /// One from an older version has no pictures, and goes on from where it was.
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    (video, videoPath) = (try values.decode(String.self, forKey: .video), try values.decode(String.self, forKey: .videoPath))
+    cover = try values.decodeIfPresent(String.self, forKey: .cover)
+    coverPath = try values.decodeIfPresent(String.self, forKey: .coverPath)
+    images = try values.decodeIfPresent([String].self, forKey: .images) ?? []
+    imagePaths = try values.decodeIfPresent([String].self, forKey: .imagePaths) ?? []
+    until = try values.decode(Date.self, forKey: .until)
+    (size, done) = (try values.decode(Int.self, forKey: .size), try values.decode(Int.self, forKey: .done))
+    (isWhole, misses) = (try values.decode(Bool.self, forKey: .isWhole), try values.decode(Int.self, forKey: .misses))
   }
 
   /// Can it still be used for this reel, for a post at this time?
   public func fits(_ reel: Reel, due: Date) -> Bool {
-    videoPath == reel.videoPath && coverPath == reel.coverPath && until > due.addingTimeInterval(Post.latestStart)
+    videoPath == reel.videoPath && coverPath == reel.coverPath && imagePaths == reel.slides && until > due.addingTimeInterval(Post.latestStart)
   }
 
   public var pieces: Int { (size + Self.piece - 1) / Self.piece }
@@ -103,8 +124,9 @@ extension Post {
   public func order(for reel: Reel, _ upload: Upload) -> PostOrder? {
     guard let scheduledAt, status == .scheduled else { return nil }
     return PostOrder(
-      reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption,
-      video: upload.video, cover: upload.cover, account: account)
+      reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption(for: platform),
+      video: upload.images.isEmpty ? upload.video : nil, cover: upload.cover, images: upload.images.isEmpty ? nil : upload.images,
+      account: account)
   }
 
   /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.

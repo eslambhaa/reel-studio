@@ -83,6 +83,27 @@ public struct ReplyTexts: Codable, Equatable, Sendable {
   }
 }
 
+/// What the service answers by itself besides comments with a word. Both start off: they speak to people in the
+/// customer's name.
+public struct AutoReplies: Codable, Equatable, Sendable {
+  /// The word in a private message brings the file too.
+  public var messages = false
+  /// A comment without any word gets one of these under it.
+  public var comments = false
+  public var commentReplies = ["نورتنا", "تسلم", "شكرًا ليك"]
+  /// Older comments are left alone.
+  public var since = "2026-01-01T00:00:00.000Z"
+
+  public init() {}
+
+  public mutating func turnOnComments(at now: Date) { (comments, since) = (true, StoredDate.text(now)) }
+
+  public var isGood: Bool {
+    (1...ReplyTexts.mostPublicReplies).contains(commentReplies.count)
+      && commentReplies.allSatisfy { !$0.allSatisfy(\.isWhitespace) && $0.unicodeScalars.count <= ReplyTexts.Part.publicReplies.longest }
+  }
+}
+
 /// The whole list, as the service takes it.
 public struct RulesPayload: Codable, Equatable, Sendable {
   public struct Line: Codable, Equatable, Sendable {
@@ -96,14 +117,15 @@ public struct RulesPayload: Codable, Equatable, Sendable {
   }
 
   public let texts: ReplyTexts
+  public let auto: AutoReplies
   public let reels: [Line]
 
   /// The most the service takes.
   public static let most = 1000
 
   /// Leaves out what the service would refuse, and past the most it takes, the ones turned off and then the oldest.
-  public init(texts: ReplyTexts, rules: [ReplyRule]) {
-    self.texts = texts
+  public init(texts: ReplyTexts, auto: AutoReplies = AutoReplies(), rules: [ReplyRule]) {
+    (self.texts, self.auto) = (texts, auto)
     let first = rules.enumerated().sorted { ($0.element.isOn ? 0 : 1, $0.offset) < ($1.element.isOn ? 0 : 1, $1.offset) }
     reels = first.map(\.element).compactMap { rule in
       guard ReplyRule.isGood(keyword: rule.keyword), let link = ReplyLink.parse(rule.link.absoluteString) else {
@@ -127,6 +149,8 @@ public struct SentRules: Codable, Equatable, Sendable {
 
 public enum ReplyResult: String, Codable, Sendable {
   case sent, failed
+  /// One of the customer's own answers, under a comment without a word.
+  case answered
   case askedToFollow = "asked_to_follow"
   case fileSent = "file_sent"
 }
@@ -147,7 +171,7 @@ public struct ReplyLogEntry: Identifiable, Equatable, Sendable {
 }
 
 public enum SettingKey: String, Sendable {
-  case replyTexts
+  case replyTexts, autoReplies
   /// Where the customer's service answers.
   case serviceAddress
   /// The rules the service last said it took.
@@ -158,6 +182,10 @@ public enum SettingKey: String, Sendable {
   case setup
   /// Whose numbers are kept here.
   case numbersAccount
+  /// The channel whose numbers are kept here, and when they were last asked for.
+  case numbersChannel, numbersChannelAt
+  /// When followers are online.
+  case online
   /// Which account each platform is connected to, by its number there.
   case accounts
 }

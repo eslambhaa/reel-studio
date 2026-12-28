@@ -22,6 +22,12 @@ import Testing
         ("home-small", .paper, CGSize(width: 1000, height: 680)),
         ("settings-small", .mint, CGSize(width: 1000, height: 680)),
         ("settings-whole", .paper, CGSize(width: 1280, height: 2000)),
+        ("stats-whole", .paper, CGSize(width: 1280, height: 2300)),
+        ("ideas", .paper, CGSize(width: 1280, height: 820)),
+        ("profile", .paper, CGSize(width: 1280, height: 820)),
+        ("carousel", .paper, CGSize(width: 1280, height: 1000)),
+        ("batch", .paper, CGSize(width: 1280, height: 1000)),
+        ("replies-whole", .paper, CGSize(width: 1280, height: 1700)),
         ("accounts", .paper, CGSize(width: 1280, height: 1000)),
         ("accounts-working", .paper, CGSize(width: 1280, height: 1000)),
         ("licence", .paper, CGSize(width: 1280, height: 820)),
@@ -71,7 +77,7 @@ import Testing
         await model.show(.newReel)
         if name == "new-filled", let library = model.library {
           let file = directory.appending(path: "أول ريل.mp4")
-          try await SampleVideo.make(at: file, seconds: 95, width: 180, height: 320)
+          try await SampleVideo.make(at: file, seconds: 95, width: 540, height: 960)
           await model.newReel.choose(file, in: library.media)
           model.newReel.draft.reel.replyKeyword = "دليل"
         model.newReel.draft.platforms = Set(Platform.allCases)
@@ -85,12 +91,34 @@ import Testing
         let store = try #require(model.library?.store)
         try await model.replies.install(key: "k", in: store)
         await model.show(name == "replies-working" ? .replies : .accounts)
-      case "replies": await model.show(.replies)
+      case "replies", "replies-whole": await model.show(.replies)
+      case "carousel": await model.show(.carousel)
+      case "ideas", "profile":
+        let store = try #require(model.library?.store)
+        for (title, day) in [("3 أخطاء في الإضاءة، الجزء التاني", 1), ("إزاي أختار الغلاف", 3), ("جولة في الاستوديو", nil)] as [(String, Int?)] {
+          try await store.save(Idea(title: title, day: day.map { Idea.name(of: .now.addingTimeInterval(Double($0) * 86400)) }))
+        }
+        await model.load()
+        model.reelsWay = name == "ideas" ? .ideas : .profile
+        await model.show(.reels)
+      case "batch":
+        if let library = model.library {
+          var files: [URL] = []
+          for number in 1...3 {
+            let file = directory.appending(path: "ريل \(number).mp4")
+            try await SampleVideo.make(at: file, seconds: 5, width: 540, height: 960)
+            files.append(file)
+          }
+          await model.batch.add(files, in: library.media)
+          model.batch.start = .now.addingTimeInterval(86400)
+          #expect(model.batch.items.count == 3 && model.batch.dates.count == 3)
+        }
+        await model.show(.batch)
       case "setup":
         await model.noteSetup()
         await model.confirmAccount()
         await model.show(.setup)
-      case "stats":
+      case "stats", "stats-whole":
         let store = try #require(model.library?.store)
         try await store.absorb(Demo.numbers(now: .now))
         try await store.add(Demo.replies(now: .now))

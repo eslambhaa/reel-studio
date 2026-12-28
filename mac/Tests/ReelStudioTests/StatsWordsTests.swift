@@ -46,6 +46,8 @@ import Testing
   @Test func thePeriodIsNamedByItsDays() {
     let views = Stats(numbers([0, 1, 2], start: "2026-12-26"), files: [], period: .week, now: now).views
     #expect(views.days == "22 ديسمبر - 28 ديسمبر")
+    let last = views.points[6].date
+    #expect(views.nearest(to: last.addingTimeInterval(23 * 3600)) == last && views.nearest(to: last.addingTimeInterval(-3600)) == views.points[5].date)
   }
 
   /// Something wrong always has a way out, and nothing after it is called fine.

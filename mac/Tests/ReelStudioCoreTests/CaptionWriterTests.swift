@@ -35,4 +35,19 @@ import Testing
       await #expect(throws: error) { try await writer.suggest(title: "", draft: "", keyword: nil) }
     }
   }
+
+  @Test func ideasComeWithoutTheirNumbers() async throws {
+    let (writer, fake) = writer(.json(#"{"candidates": [{"content": {"parts": [{"text": "1. فكرة أولى\n- فكرة تانية\n\n* 3 أخطاء"}]}}]}"#))
+    #expect(try await writer.ideas(best: ["ناجح"], have: ["قديم"]) == ["فكرة أولى", "فكرة تانية", "3 أخطاء"])
+    let call = try #require(await fake.calls.first)
+    #expect(call.body.contains("ناجح") && call.body.contains("قديم"))
+  }
+
+  @Test func theTalkGoesWithItsNumbers() async throws {
+    let (writer, fake) = writer(.json(#"{"candidates": [{"content": {"parts": [{"text": "إجابة"}]}}]}"#))
+    let talk = [CaptionWriter.Line(isQuestion: true, text: "س1"), .init(isQuestion: false, text: "ج1"), .init(isQuestion: true, text: "س2")]
+    #expect(try await writer.answer(talk, numbers: "views 10") == "إجابة")
+    let call = try #require(await fake.calls.first)
+    #expect(call.body.contains("views 10") && call.body.contains(#""role":"model""#) && call.body.contains("س2"))
+  }
 }

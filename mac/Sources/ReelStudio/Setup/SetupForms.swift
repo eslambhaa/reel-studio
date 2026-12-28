@@ -73,7 +73,7 @@ struct InstagramForm: View {
     let typed = Bindable(model.replies).typedKeys
     VStack(alignment: .leading, spacing: 12) {
       if let forMeta = model.replies.forMeta {
-        Note("Meta هتطلب منك التلات حاجات دول في صفحة تطبيقك:")
+        Note("التلات حاجات دول هتلصقهم في صفحة تطبيقك عند Meta:")
         CopyRow(title: "عنوان الإشعارات", value: forMeta.webhook)
         CopyRow(title: "كلمة التأكيد", value: forMeta.word, isSecret: true)
         CopyRow(title: "عنوان سياسة الخصوصية", value: forMeta.privacy)
@@ -86,6 +86,7 @@ struct InstagramForm: View {
         LabeledField(title: "رقم حساب إنستجرام", text: typed.userID, isLatin: true)
       }
       Note("المفاتيح بتتقفل بتشفير على حسابك انت. مش بتوصل لحد تاني.")
+      if let missing = Self.missing(keys) { Note(missing) }
       if let failure { WarningRow(text: failure, isBad: true) }
       HStack(spacing: 12) {
         Button("اربط إنستجرام") { connect() }.buttonStyle(PrimaryButton()).disabled(!keys.isComplete)
@@ -95,6 +96,14 @@ struct InstagramForm: View {
       if isWorking { Working() }
     }
     .disabled(isWorking)
+  }
+
+  /// Why the button is off, once something is typed. nil: nothing to say.
+  static func missing(_ keys: InstagramKeys) -> String? {
+    let numbers = keys.isFacebook ? [(keys.appID, "رقم التطبيق"), (keys.userID, "رقم حساب إنستجرام")] : []
+    let fields = [(keys.token, "مفتاح إنستجرام"), (keys.appSecret, "المفتاح السري")] + numbers
+    let empty = fields.filter { $0.0.allSatisfy(\.isWhitespace) }.map(\.1)
+    return empty.isEmpty || empty.count == fields.count ? nil : "لسه مش مربوط. فاضل: \(empty.joined(separator: "، "))."
   }
 
   private func connect() {

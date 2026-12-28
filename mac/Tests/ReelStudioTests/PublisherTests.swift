@@ -16,6 +16,7 @@ private final class FakeService: Sendable {
     var losesAnswers = false
     var facebook = true
     var account = "100"
+    var version = 5
     var cancels: [String: Int] = [:]
     var stopAtPiece: Int?
     var store = "one"
@@ -47,7 +48,7 @@ private final class FakeService: Sendable {
       switch (call.method, call.path) {
       case ("GET", "/status"):
         let page = state.facebook ? #""صفحتي""# : "null"
-        return .json(#"{"version": 1, "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "account": \#(state.account.isEmpty ? "null" : "\"\(state.account)\""), "facebook": \#(page), "page": \#(state.facebook ? "\"900\"" : "null"), "reels": 0}"#)
+        return .json(#"{"version": \#(state.version), "connected": true, "lastEvent": "2026-12-27T12:00:00.000Z", "account": \#(state.account.isEmpty ? "null" : "\"\(state.account)\""), "facebook": \#(page), "page": \#(state.facebook ? "\"900\"" : "null"), "reels": 0}"#)
       case ("GET", "/posts"): return .json(#"{"ok": true, "store": "\#(state.store)", "posts": [\#(state.orders.values.joined(separator: ","))]}"#)
       case ("PUT", let path) where path.hasPrefix("/posts/"):
         if state.hasNoFile { return .json(#"{"ok": false, "error": "no file"}"#, 400) }
@@ -59,7 +60,7 @@ private final class FakeService: Sendable {
         let attempt = call.path.firstMatch(of: /attempt=(\d+)/).map { String($0.1) } ?? "0"
         state.orders[id] = #"{"id": "\#(id)", "attempt": \#(attempt), "state": "cancelled"}"#
         state.cancels[id, default: 0] += 1
-        return state.losesCancels ? .offline : .json(#"{"ok": true}"#)
+        return state.losesCancels ? .offline : .json(#"{"ok": true, "kept": \#(state.version >= 7 && path.contains("keep=1"))}"#)
       case ("DELETE", let path) where path.hasPrefix("/files/"):
         state.drops.append(path)
         return .json(#"{"ok": true}"#)
@@ -86,7 +87,6 @@ private final class FakeService: Sendable {
   let replies: Replies
   let library: Library
   let service: FakeService
-  let conversions: OSAllocatedUnfairLock<Int>
   let entry: ReelEntry
 
   func posts() async throws -> [Post] { try await library.store.posts() }
@@ -108,7 +108,7 @@ private final class FakeService: Sendable {
   let id = UUID()
   let folder = directory.appending(path: "media/\(id)")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-  try Data("original".utf8).write(to: folder.appending(path: "video.mp4"))
+  try Data(count: size).write(to: folder.appending(path: "video.mp4"))
   try Data("cover".utf8).write(to: folder.appending(path: "cover-1.jpg"))
   let reel = Reel(id: id, title: "ريل", videoPath: "media/\(id)/video.mp4", coverPath: "media/\(id)/cover-1.jpg", caption: "ك")
   let start = min(Date.now, due.addingTimeInterval(-60))
@@ -118,12 +118,8 @@ private final class FakeService: Sendable {
   let fake = FakeHTTP { call, _ in service.answer(call) }
   let replies = Replies(secrets: secrets, http: fake.http, script: { Data("s".utf8) }, pause: {})
   if installed { try await replies.install(key: "k", in: library.store) }
-  let conversions = OSAllocatedUnfairLock(initialState: 0)
-  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http, convert: { _, output, _ in
-    conversions.withLock { $0 += 1 }
-    try Data(count: size).write(to: output)
-  })
-  try await body(Stage(publisher: publisher, replies: replies, library: library, service: service, conversions: conversions, entry: entry))
+  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http)
+  try await body(Stage(publisher: publisher, replies: replies, library: library, service: service, entry: entry))
 }
 
 @MainActor @Suite struct PublisherTests {
@@ -132,14 +128,14 @@ private final class FakeService: Sendable {
       await stage.step()
       let posts = try await stage.posts()
       #expect(posts.allSatisfy { $0.isHandedOver && $0.delivery.deliveredAt != nil && $0.status == .scheduled })
-      #expect(stage.conversions.withLock(\.self) == 1)
       let state = stage.service.state.withLock(\.self)
       #expect(state.orders.count == 2)
       #expect(state.files.count == 6 && state.files.values.allSatisfy { $0 == 1 })  // 3 pieces, the cover, and two ends
       #expect(stage.publisher.steps.isEmpty && stage.publisher.problems.isEmpty)
-      #expect(!FileManager.default.fileExists(atPath: stage.library.media.outgoing(stage.entry.id).path))
+      let folder = try #require(stage.library.media.url(stage.entry.reel.videoPath)).deletingLastPathComponent()
+      #expect(try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["video.mp4", "cover-1.jpg"], "sent as it is, and left as it was")
       await stage.step()
-      #expect(stage.service.state.withLock(\.files.count) == 6 && stage.conversions.withLock(\.self) == 1)
+      #expect(stage.service.state.withLock(\.files.count) == 6)
     }
   }
 
@@ -153,7 +149,6 @@ private final class FakeService: Sendable {
       stage.service.state.withLock { $0.stopAtPiece = nil }
       await stage.step()
       let files = stage.service.state.withLock(\.files).filter { !$0.key.hasSuffix("meta") }
-      #expect(stage.conversions.withLock(\.self) == 1)
       #expect(files.filter { $0.key.hasSuffix("/1") || $0.key.hasSuffix("/2") }.values.allSatisfy { $0 == 1 })
       let seen2 = try await stage.one(.instagram)
       #expect(seen2.delivery.deliveredAt != nil)
@@ -206,6 +201,35 @@ private final class FakeService: Sendable {
     }
   }
 
+  /// Opened to change a word: the video is already there, so it does not go up again.
+  @Test func aChangedCaptionDoesNotSendTheVideoAgain() async throws {
+    for (version, isKept) in [(7, true), (6, false)] {
+      try await withStage(on: [.instagram]) { stage in
+        stage.service.state.withLock { $0.version = version }
+        await stage.step()
+        let store = stage.library.store, id = stage.entry.id
+        #expect(stage.service.state.withLock(\.files.count) == 6)
+        try await stage.publisher.recall(stage.entry, in: stage.library, forEditing: true)
+        #expect(stage.service.state.withLock(\.drops).isEmpty == isKept)
+        var draft = try await store.cancelApproval(id, at: .now).draft
+        draft.reel.caption = "كابشن جديد"
+        let again = try await store.approve(try await store.save(draft, at: .now), at: .now)
+        await stage.step()
+        let post = try await stage.one(.instagram)
+        #expect(post.delivery.deliveredAt != nil)
+        #expect(stage.service.state.withLock(\.files.count) == (isKept ? 6 : 12), "service \(version)")
+        // Another cover is another set of files. The old ones do not stay behind.
+        guard isKept else { return }
+        try await stage.publisher.recall(again, in: stage.library, forEditing: true)
+        draft = try await store.cancelApproval(id, at: .now).draft
+        draft.reel.coverPath = nil
+        _ = try await store.approve(try await store.save(draft, at: .now), at: .now)
+        await stage.step()
+        #expect(stage.service.state.withLock(\.drops.count) == 2, "the video and its cover")
+      }
+    }
+  }
+
   @Test func withoutInternetNothingIsRecalled() async throws {
     try await withStage(on: [.instagram]) { stage in
       await stage.step()
@@ -248,7 +272,7 @@ private final class FakeService: Sendable {
     try await withStage(due: .now.addingTimeInterval(45 * 86400)) { stage in
       await stage.step()
       #expect(stage.publisher.problems[stage.entry.id] == .tooEarly)
-      #expect(stage.conversions.withLock(\.self) == 0)
+      #expect(stage.service.state.withLock(\.files).isEmpty)
     }
   }
 
@@ -292,10 +316,11 @@ private final class FakeService: Sendable {
     try await withStage(on: [.instagram]) { stage in
       stage.service.state.withLock { $0.hasNoFile = true }
       for _ in 0..<3 { await stage.step() }
-      #expect(stage.conversions.withLock(\.self) == 1)
+      let once = stage.service.state.withLock(\.files.count)
+      #expect(once == 6)
       stage.service.state.withLock { $0.hasNoFile = false }
       await stage.step()
-      #expect(stage.conversions.withLock(\.self) == 2)
+      #expect(stage.service.state.withLock(\.files.count) == once * 2)
       let post = try await stage.one(.instagram)
       #expect(post.delivery.deliveredAt != nil)
     }
@@ -437,6 +462,35 @@ private final class FakeService: Sendable {
         #expect(!out.isHandedOver && stage.publisher.problems[stage.entry.id] == .notConnected(missing))
         #expect(other.delivery.deliveredAt != nil)
       }
+    }
+  }
+
+  @Test func aCarouselSendsItsPicturesAndNoVideo() async throws {
+    try await withStage(on: [.instagram]) { stage in
+      let id = UUID()
+      let folder = try #require(stage.library.media.url("media/\(id)"))
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      var reel = Reel(id: id, title: "صور", videoPath: "", caption: "ك")
+      for name in ["slide-1.jpg", "slide-2.jpg"] {
+        try Data(name.utf8).write(to: folder.appending(path: name))
+        reel.slides.append("media/\(id)/\(name)")
+      }
+      try await stage.library.store.delete(stage.entry.id)
+      let draft = ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: .now.addingTimeInterval(7200))
+      #expect(draft.problems(video: nil, now: .now).isEmpty, "it has no video to miss")
+      let approved = try await stage.library.store.approve(try await stage.library.store.save(draft, at: .now), at: .now)
+      #expect(approved.reel.slides == reel.slides)
+      stage.service.state.withLock { $0.version = 4 }
+      await stage.step()
+      #expect(stage.publisher.problems[id] == .oldService && stage.service.state.withLock(\.files).isEmpty)
+      stage.service.state.withLock { $0.version = 5 }
+      await stage.step()
+      let post = try await stage.one(.instagram)
+      let files = stage.service.state.withLock(\.files)
+      #expect(post.delivery.deliveredAt != nil)
+      #expect(files.count == 4 && files.values.allSatisfy { $0 == 1 }, "a piece and an end for each")
+      try await stage.publisher.recall(approved, in: stage.library)
+      #expect(stage.service.state.withLock(\.drops).count == 2)
     }
   }
 }

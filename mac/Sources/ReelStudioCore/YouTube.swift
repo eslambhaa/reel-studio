@@ -148,6 +148,55 @@ public struct YouTube: Sendable {
     return (found.snippet.title, found.id)
   }
 
+  /// The newest 50 videos that people can see, with their numbers as they are now.
+  public func numbers(at now: Date) async throws(YouTubeError) -> AccountNumbers {
+    struct Page<Item: Decodable>: Decodable { let items: [Item]? }
+    struct Channel: Decodable {
+      struct Details: Decodable { let relatedPlaylists: [String: String] }
+      let contentDetails: Details
+    }
+    struct Upload: Decodable {
+      struct Details: Decodable { let videoId: String }
+      let contentDetails: Details
+    }
+    struct Seen: Decodable {
+      struct Snippet: Decodable { let title, publishedAt: String }
+      struct Counts: Decodable { let viewCount, likeCount, commentCount: String? }
+      struct Status: Decodable { let privacyStatus: String? }
+      let id: String
+      let snippet: Snippet
+      let statistics: Counts?
+      let status: Status?
+    }
+    func read<Item: Decodable>(_ path: String, _ query: [(String, String)], _ type: Item.Type) async throws(YouTubeError) -> [Item] {
+      let (data, _) = try await call("GET", path, query)
+      guard let page = try? JSONDecoder().decode(Page<Item>.self, from: data) else { throw .refused("no numbers") }
+      return page.items ?? []
+    }
+    var all = AccountNumbers()
+    guard let list = try await read("channels", [("part", "contentDetails"), ("mine", "true")], Channel.self).first?.contentDetails.relatedPlaylists["uploads"]
+    else { return all }
+    let ids: [String]
+    // A channel without any video answers that its list is not there.
+    do { ids = try await read("playlistItems", [("part", "contentDetails"), ("playlistId", list), ("maxResults", "50")], Upload.self).map(\.contentDetails.videoId) } catch {
+      if error == .missing { return all }
+      throw error
+    }
+    guard !ids.isEmpty else { return all }
+    for video in try await read("videos", [("part", "snippet,statistics,status"), ("id", ids.joined(separator: ","))], Seen.self)
+    where video.status?.privacyStatus == "public" {
+      guard let out = ISO8601DateFormatter().date(from: video.snippet.publishedAt) else { continue }
+      all.media.append(
+        AccountNumbers.Media(
+          id: video.id, platform: .youtube, caption: video.snippet.title, permalink: "https://www.youtube.com/watch?v=\(video.id)", at: StoredDate.text(out)))
+      var line = AccountNumbers.Line(
+        day: NumberDay.name(now), media: video.id, views: video.statistics?.viewCount.flatMap { Int($0) }, comments: video.statistics?.commentCount.flatMap { Int($0) })
+      line.likes = video.statistics?.likeCount.flatMap { Int($0) }
+      all.numbers.append(line)
+    }
+    return all
+  }
+
   // MARK: Uploading
 
   private struct Video: Codable {
@@ -164,7 +213,7 @@ public struct YouTube: Sendable {
   /// Opens a place for the bytes. No video exists before the last one arrives. `due`: nil for right away.
   public func start(_ reel: Reel, size: Int, due: Date?) async throws(YouTubeError) -> URL {
     let video = Video(
-      snippet: .init(title: reel.title, description: reel.caption, categoryId: "22"),
+      snippet: .init(title: reel.title, description: reel.caption(for: .youtube), categoryId: "22"),
       // Whether it is made for children is the owner's to say, so it is left to what they chose for the channel.
       status: .init(privacyStatus: due == nil ? "public" : "private", publishAt: due.map(StoredDate.text)))
     let (_, response) = try await call(

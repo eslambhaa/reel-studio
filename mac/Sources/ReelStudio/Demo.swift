@@ -5,6 +5,8 @@
   /// Sample reels in a temporary folder. Debug builds only.
   enum Demo {
     static let directory = FileManager.default.temporaryDirectory.appending(path: "ReelStudioDemo-\(UUID())")
+    /// Made once. The screenshots fill a new library 60 times, and making the videos each time took over 5 minutes.
+    @MainActor private static var samples: [String: URL] = [:]
 
     /// Half a year of made-up numbers: a reel a week, each with a good start and a long tail.
     static func numbers(now: Date) -> AccountNumbers {
@@ -46,16 +48,18 @@
       }
     }
 
-    static func fill(_ library: Library, now: Date = .now) async throws {
+    @MainActor static func fill(_ library: Library, now: Date = .now) async throws {
       func add(
         _ title: String, _ keyword: String?, _ hours: Double, _ events: [PostEvent], _ platforms: [Platform],
         color: (Double, Double, Double), seconds: Double = 42
       ) async throws {
         let id = UUID()
-        let file = FileManager.default.temporaryDirectory.appending(path: "\(id).mp4")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try await SampleVideo.make(
-          at: file, seconds: seconds, width: 180, height: 320, red: color.0, green: color.1, blue: color.2)
+        let file = samples[title] ?? FileManager.default.temporaryDirectory.appending(path: "\(id).mp4")
+        if samples[title] == nil {
+          try await SampleVideo.make(
+            at: file, seconds: seconds, width: 540, height: 960, red: color.0, green: color.1, blue: color.2)
+          samples[title] = file
+        }
         let reel = Reel(
           id: id, title: title, videoPath: try await library.media.addVideo(file, to: id),
           caption: keyword.map { "لو عايز الدليل كامل، اكتب «\($0)» في الكومنتات وهبعتهولك." } ?? "",

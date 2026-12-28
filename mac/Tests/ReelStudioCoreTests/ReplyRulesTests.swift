@@ -185,4 +185,17 @@ extension ReplyRulesTests {
     let sent = RulesPayload(texts: ReplyTexts(), rules: off + on).reels
     #expect(sent.map(\.id) == on.map(\.id))
   }
+
+  /// It speaks to people in the customer's name, so nothing is on until they turn it on.
+  @Test func otherAnswersStartOffAndGoWithTheRules() throws {
+    var auto = AutoReplies()
+    #expect(!auto.messages && !auto.comments && auto.isGood)
+    auto.turnOnComments(at: Date(timeIntervalSince1970: 0))
+    let json = String(decoding: try JSONEncoder().encode(RulesPayload(texts: ReplyTexts(), auto: auto, rules: [])), as: UTF8.self)
+    #expect(json.contains(#""comments":true"#) && json.contains("1970-01-01"))
+    for bad in [[], ["تمام", " "], Array(repeating: "س", count: 6), [String(repeating: "س", count: 301)]] {
+      auto.commentReplies = bad
+      #expect(!auto.isGood)
+    }
+  }
 }

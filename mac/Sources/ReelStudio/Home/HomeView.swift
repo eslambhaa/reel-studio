@@ -105,7 +105,20 @@ private struct Week: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .frame(height: 96)
           .background(.token(.fill), in: .rect(cornerRadius: 14))
+          ForEach(model.ideas.filter { !$0.isDone && $0.day == Idea.name(of: day.date) }.prefix(2)) { idea in
+            Button {
+              model.reelsWay = .ideas
+              Task { await model.show(.reels) }
+            } label: {
+              Text(idea.title).font(.plex(12)).foregroundStyle(.token(.muted)).lineLimit(1)
+                .padding(.horizontal, 8).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
+                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.token(.border), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.bare(9)).help(idea.title).accessibilityLabel("فكرة: \(idea.title)")
+          }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
       }
     }
   }

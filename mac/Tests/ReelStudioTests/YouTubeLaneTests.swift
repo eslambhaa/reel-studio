@@ -121,7 +121,7 @@ private final class FakeYouTube: Sendable {
   let youTube = FakeYouTube(size: size)
   let fake = FakeHTTP { call, _ in youTube.answer(call) }
   let replies = Replies(secrets: secrets, http: fake.http, script: { nil }, pause: {})
-  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http) { _, _, _ in }
+  let publisher = Publisher(replies: replies, secrets: secrets, http: fake.http)
   let stage = Stage(publisher: publisher, library: library, youTube: youTube, entries: entries, secrets: secrets)
   if connected { try stage.connect("A") }
   try await body(stage)
@@ -367,6 +367,52 @@ private final class FakeYouTube: Sendable {
       let post = try await stage.post()
       #expect(!post.isHandedOver)
     }
+  }
+
+  /// From this Mac, because the service has nothing to do with YouTube. Private videos are nobody's views.
+  @Test func theChannelsNumbersAreCountedToo() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+    let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.\(UUID())")
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      for name in SecretName.allCases { try? secrets.remove(name) }
+    }
+    func connect(_ channel: String) throws {
+      let keys = YouTubeKeys(clientID: "c", clientSecret: "s", refreshToken: "r", channel: channel, channelID: channel)
+      try secrets.set(String(decoding: JSONEncoder().encode(keys), as: UTF8.self), for: .youtube)
+    }
+    try connect("A")
+    let views = OSAllocatedUnfairLock(initialState: 100)
+    let fake = FakeHTTP { call, _ in
+      switch call.path {
+      case "/token": .json(#"{"access_token": "T"}"#)
+      case let path where path.contains("/channels"): .json(#"{"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU"}}}]}"#)
+      case let path where path.contains("/playlistItems"): .json(#"{"items": [{"contentDetails": {"videoId": "v1"}}, {"contentDetails": {"videoId": "v2"}}]}"#)
+      default:
+        .json(#"{"items": [{"id": "v1", "snippet": {"title": "فيديو", "publishedAt": "2026-11-01T10:00:00Z"}, "statistics": {"viewCount": "\#(views.withLock(\.self))", "commentCount": "3"}, "status": {"privacyStatus": "public"}}, {"id": "v2", "snippet": {"title": "خاص", "publishedAt": "2026-11-01T10:00:00Z"}, "status": {"privacyStatus": "private"}}]}"#)
+      }
+    }
+    let library = try Library(directory: directory)
+    let publisher = Publisher(replies: Replies(secrets: secrets, http: fake.http, script: { nil }, pause: {}), secrets: secrets, http: fake.http)
+    let now = Date.now
+    await publisher.pullYouTubeNumbers(to: library.store, now: now.addingTimeInterval(-3 * 86400))
+    views.withLock { $0 = 150 }
+    await publisher.pullYouTubeNumbers(to: library.store, now: now.addingTimeInterval(-2 * 86400))
+    await publisher.pullYouTubeNumbers(to: library.store, now: now.addingTimeInterval(-2 * 86400 + 3600))
+    let asked = await fake.calls.filter { $0.path.contains("/videos") }.count
+    #expect(asked == 2, "not every half an hour")
+    let read = try await library.store.numbers(at: now)
+    #expect(read.media.map(\.id) == ["v1"] && Stats(read, files: [], period: .week, platform: .youtube, now: now).views.total == 50)
+    // The service is still asked from its own last day, and another Instagram account does not take these away.
+    #expect(try await library.store.lastNumberDay() == "2026-01-01")
+    _ = try await library.store.startNumbers(for: "1")
+    #expect(try await library.store.startNumbers(for: "2"))
+    let kept = try await library.store.numbers(at: now)
+    #expect(kept.media.count == 1)
+    try connect("B")
+    await publisher.pullYouTubeNumbers(to: library.store, now: now)
+    let other = try await library.store.numbers(at: now)
+    #expect(other.numbers.count == 1, "only the new channel's")
   }
 
   @Test func isOfferedOnlyWithAChannel() {

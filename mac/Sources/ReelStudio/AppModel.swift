@@ -3,7 +3,7 @@ import Observation
 import ReelStudioCore
 
 enum Screen: Hashable {
-  case home, reels, newReel
+  case home, reels, newReel, batch, carousel
   case reel(UUID)
   case replies, stats, accounts, settings, setup
 
@@ -11,7 +11,7 @@ enum Screen: Hashable {
 
   var tab: Screen {
     switch self {
-    case .newReel, .reel: .reels
+    case .newReel, .batch, .carousel, .reel: .reels
     case .setup: .accounts
     default: self
     }
@@ -21,7 +21,7 @@ enum Screen: Hashable {
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 
 /// `uploading`: a reel is on its way, and stops with the app. `unfinishedReel` has no video yet, so it cannot be saved.
-enum QuitQuestion { case uploading, unsavedReel, unfinishedReel, saveFailed }
+enum QuitQuestion { case uploading, unsavedBatch, unsavedReel, unfinishedReel, saveFailed }
 /// `save` also means "try again" when a save has failed.
 enum QuitAnswer { case save, discard, cancel }
 
@@ -40,6 +40,11 @@ final class AppModel {
   private(set) var now = Date.now
   /// Kept while the user looks at other pages, until it is saved.
   private(set) var newReel = NewReel()
+  /// The same for many at once.
+  private(set) var batch = BatchForm()
+  private(set) var carousel = CarouselForm()
+  /// Which side of the reels page is open.
+  var reelsWay = ReelsView.Way.list
   let replies: Replies
   let publisher: Publisher
   let licensing: Licensing
@@ -51,7 +56,7 @@ final class AppModel {
   /// Kept while its reel is on screen, even if the window is closed and opened again.
   func editor(for entry: ReelEntry, in library: Library) -> ReelEditor {
     if let openEditor, openEditor.entry.id == entry.id { return openEditor }
-    let editor = ReelEditor(entry, in: library) { [publisher] in try await publisher.recall($0, in: library) }
+    let editor = ReelEditor(entry, in: library) { [publisher] in try await publisher.recall($0, in: library, forEditing: $1) }
     openEditor = editor
     return editor
   }
@@ -137,6 +142,13 @@ final class AppModel {
 
   private(set) var numbers = AccountNumbers()
   private(set) var filesSent: [Date] = []
+  /// When reels do best here. Worked out when the numbers change, not on every drawing.
+  private(set) var bestTime = BestTime(AccountNumbers(), now: .now)
+  /// The talk about the numbers. Kept until the app closes, and nowhere else.
+  var talk: [CaptionWriter.Line] = []
+  /// Kept here, so opening another form does not lose it.
+  let youTubeSignIn = YouTubeSignIn()
+  private(set) var ideas: [Idea] = []
   /// What the replies did in the longest period, for the way from a comment to the file.
   private(set) var recentReplies: [ReplyLogEntry] = []
   /// Why there are no views, when waiting will not bring them.
@@ -155,13 +167,17 @@ final class AppModel {
   func loadNumbers() async {
     guard let store = library?.store, let read = try? await store.numbers(at: .now) else { return }
     numbers = read
+    bestTime = BestTime(read, now: .now)
     recentReplies = (try? await store.replyLog(since: .now.addingTimeInterval(-91 * 86400))) ?? []
     filesSent = (try? await store.filesSent(since: .now.addingTimeInterval(-181 * 86400))) ?? []
   }
 
   /// Copies what the service has written down since the last time.
   func pullNumbers() async {
-    guard let store = library?.store, let service = try? await replies.service(store) else { return }
+    guard let store = library?.store else { return }
+    await publisher.pullYouTubeNumbers(to: store)
+    await loadNumbers()
+    guard let service = try? await replies.service(store) else { return }
     do {
       var since = try await store.lastNumberDay()
       for _ in 0..<20 {
@@ -205,6 +221,7 @@ final class AppModel {
     }
     every(.seconds(1800)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
+      await model.loadNumbers()
       await model.pullNumbers()
     }
     every(.seconds(6 * 3600)) { await $0.readFeed() }
@@ -212,9 +229,15 @@ final class AppModel {
 
   /// To where something is put right: the guide until Instagram was connected once, and then the accounts page.
   func open(_ fix: Replies.State.Fix) async {
-    if hasReadSetup && !setup.done.contains(.instagram) && fix != .facebook { return await show(.setup) }
-    wantedForm = fix
+    // Only while the guide stands at that very step: it never goes back to one that is over.
+    let isInGuide =
+      switch (fix, setup.current) {
+      case (.install, .account?), (.install, .service?), (.connect, .account?), (.connect, .service?), (.connect, .instagram?): true
+      default: false
+      }
+    if hasReadSetup && isInGuide { return await show(.setup) }
     await show(.accounts)
+    if screen == .accounts { wantedForm = fix }
   }
 
   /// Without waiting: it can take many minutes. Each lane is shown as soon as it ends.
@@ -237,6 +260,7 @@ final class AppModel {
       let read = try await library.store.library(at: now)
       entries = ReelEntry.group(read.reels, read.posts)
       unreadable = read.unreadable
+      ideas = (try? await library.store.ideas()) ?? ideas
       self.now = now
       (problem, isStale) = (nil, false)
       if case .reel(let id) = screen, !entries.contains(where: { $0.id == id }) {
@@ -278,7 +302,7 @@ final class AppModel {
     if let leave, await !leave() { return }
     leave = nil
     openEditor = nil
-    if next == .newReel && newReel.isUntouched { newReel = NewReel() }  // settings may have changed
+    if next == .newReel && newReel.isUntouched { newReel = NewReel(from: startingIdea) }  // settings may have changed
     if next == .newReel && publisher.channel == nil { newReel.draft.platforms.remove(.youtube) }
     screen = next
   }
@@ -294,6 +318,55 @@ final class AppModel {
     await show(thenReview ? .reel(id) : .reels)
   }
 
+  /// false: another new reel is being written, and it stays.
+  func startReel(from idea: Idea) async -> Bool {
+    guard newReel.isUntouched else { return false }
+    startingIdea = idea
+    await show(.newReel)
+    startingIdea = nil
+    return true
+  }
+  @ObservationIgnored private var startingIdea: Idea?
+
+  func saveBatch() async {
+    guard let library else { return }
+    await batch.save(in: library, at: .now)
+    await load()
+    guard batch.isUntouched else { return }  // what could not be saved stays, with its reason
+    batch = BatchForm()
+    reelsWay = .list
+    await show(.reels)
+  }
+
+  func saveCarousel() async {
+    guard let library, let id = await carousel.save(in: library, at: .now) else { return }
+    carousel = CarouselForm()
+    await load()
+    await show(.reel(id))
+  }
+
+  /// Exactly the ones that were shown. Returns those that could not be approved, and why.
+  func approveAll(_ seen: [ReelEntry]) async -> [String] {
+    guard let library else { return [] }
+    var left: [String] = []
+    for entry in seen {
+      var info: VideoInfo?
+      if let file = library.media.url(entry.reel.videoPath), !entry.reel.isCarousel { info = try? await MediaStore.info(of: file) }
+      if !([entry.reel.coverPath].compactMap(\.self) + entry.reel.slides).allSatisfy(library.media.isThere) {
+        left.append("«\(entry.reel.title)»: الغلاف أو صورة من الصور مش موجودة.")
+        continue
+      }
+      if let problem = entry.draft.problems(video: info, now: .now).first(where: \.blocks) {
+        left.append("«\(entry.reel.title)»: \(problem.text)")
+        continue
+      }
+      do { _ = try await library.store.approve(entry, at: .now) } catch { left.append("«\(entry.reel.title)»: \(Failure.text(error))") }
+    }
+    await load()
+    handOver()
+    return left
+  }
+
   /// Nothing the user typed is lost without asking.
   func canQuit(ask: (QuitQuestion) async -> QuitAnswer) async -> Bool {
     if publisher.isUploading, await ask(.uploading) != .discard { return false }
@@ -303,6 +376,10 @@ final class AppModel {
       case .cancel: return false
       case .discard: self.leave = nil
       }
+    }
+    if !batch.isUntouched || !carousel.isUntouched {
+      await show(batch.isUntouched ? .carousel : .batch)
+      guard await ask(.unsavedBatch) == .discard else { return false }
     }
     while newReel.isSaving { try? await Task.sleep(for: .milliseconds(20)) }
     if newReel.video == nil && !newReel.isUntouched {

@@ -12,9 +12,15 @@ extension ReelFilter {
 }
 
 struct ReelsView: View {
-  let model: AppModel
+  enum Way: CaseIterable {
+    case list, profile, ideas
+    var title: String { [.list: "الريلز", .profile: "شكل البروفايل", .ideas: "الأفكار"][self]! }
+  }
+  @Bindable var model: AppModel
+  /// Those that were waiting when the button was pressed: what is listed is what gets approved.
+  @State private var approving: [ReelEntry]?
+  @State private var notApproved: [String] = []
   @State private var filter = ReelFilter.all
-  @Namespace private var selection
 
   var body: some View {
     HStack {
@@ -22,10 +28,51 @@ struct ReelsView: View {
       Spacer()
       NewReelButton(model: model)
     }
+    HStack {
+      Choices(options: Way.allCases, choice: $model.reelsWay, title: \.title)
+      Spacer()
+      if model.reelsWay == .list && !model.entries.isEmpty {
+        Menu(filter == .all ? "عرض الكل" : "عرض: \(filter.title)") {
+          ForEach(ReelFilter.allCases, id: \.self) { choice in Button(choice.title) { filter = choice } }
+        }
+        .menuStyle(.borderlessButton).fixedSize().font(.plex(15)).padding(.horizontal, 4)
+      }
+    }
+    switch model.reelsWay {
+    case .list: list
+    case .profile: ProfileGrid(model: model)
+    case .ideas: if let store = model.library?.store { IdeasView(model: model, store: store) }
+    }
+  }
+
+  /// Each is named with its time before the one button that approves them.
+  @ViewBuilder private var waiting: some View {
+    let ready = model.entries.filter { $0.status == .awaitingApproval && $0.draft.scheduledAt.map { $0 > model.now } ?? false }
+      .sorted { $0.draft.scheduledAt! < $1.draft.scheduledAt! }
+    if ready.count > 1 {
+      HStack(spacing: 12) {
+        IconView(.eye)
+        Text("\(ready.count) ريلز مستنية موافقتك.").font(.plex(15, .semibold))
+        Spacer()
+        Button("وافق عليهم مرة واحدة") { approving = ready }.buttonStyle(PrimaryButton())
+      }
+      .foregroundStyle(.token(.fg)).padding(.horizontal, 20).padding(.vertical, 14).card()
+      .sheet(isPresented: Binding(get: { approving != nil }, set: { if !$0 { approving = nil } })) {
+        ApproveSheet(model: model, entries: approving ?? []) { isYes in
+          let entries = approving ?? []
+          approving = nil
+          if isYes { Task { notApproved = await model.approveAll(entries) } }
+        }
+      }
+    }
+    ForEach(notApproved, id: \.self) { WarningRow(text: $0) }
+  }
+
+  @ViewBuilder private var list: some View {
+    waiting
     if model.entries.isEmpty {
       Text("ريلزك هتظهر هنا.").font(.plex(15)).foregroundStyle(.token(.muted)).padding(.horizontal, 4)
     } else {
-      filters
       let shown = model.entries.filter { filter.includes($0, now: model.now) }
       if shown.isEmpty {
         Text(filter == .problems ? "مفيش أخطاء." : "مفيش ريلز ناقصة.")
@@ -53,28 +100,52 @@ struct ReelsView: View {
       }
     }
   }
+}
 
-  private var filters: some View {
-    HStack(spacing: 0) {
-      ForEach(ReelFilter.allCases, id: \.self) { choice in
-        let selected = choice == filter
-        Button {
-          filter = choice
-        } label: {
-          ChoiceLabel(selected: selected) { Text(choice.title).font(.plex(15, $0)) }
-            .padding(.horizontal, 18).frame(minHeight: 44)
-            .matchedGeometryEffect(id: choice, in: selection)
-            .contentShape(.capsule)
+/// Everything that will go out, before the one button that lets it.
+private struct ApproveSheet: View {
+  let model: AppModel
+  let entries: [ReelEntry]
+  let answer: (Bool) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text("هتوافق على \(entries.count) ريلز").font(.plex(22, .semibold)).accessibilityAddTraits(.isHeader)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(entries) { entry in
+            if entry.id != entries.first?.id { Rectangle().fill(.token(.border)).frame(height: 1) }
+            row(entry)
+          }
         }
-        .buttonStyle(.bare(999))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+      }
+      HStack(spacing: 12) {
+        Button("وافق وجدولهم") { answer(true) }.buttonStyle(PrimaryButton())
+        Button("إلغاء") { answer(false) }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
       }
     }
-    .background {
-      Capsule().fill(.token(.card)).matchedGeometryEffect(id: filter, in: selection, isSource: false)
+    .foregroundStyle(.token(.fg)).padding(24).frame(width: 620, height: 560).background(.token(.card))
+    .environment(\.layoutDirection, .rightToLeft)
+  }
+
+  private func row(_ entry: ReelEntry) -> some View {
+    let reel = entry.reel
+    let platforms = entry.draft.platforms
+    return HStack(alignment: .top, spacing: 14) {
+      CoverTile(picture: model.library?.media.picture(of: reel)).frame(width: 54, height: 76)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(reel.title).font(.plex(15, .semibold))
+        Text("\(platforms.names)، \(entry.draft.scheduledAt.map { ArabicDate.text($0, now: model.now) } ?? "")").font(.plex(13))
+        Text(reel.caption.isEmpty ? "من غير كابشن" : reel.caption).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(3)
+        ForEach(Platform.allCases.filter { platforms.contains($0) && reel.caption(for: $0) != reel.caption }, id: \.self) { platform in
+          Text("\(platform.title): \(reel.caption(for: platform))").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(3)
+        }
+        if let word = reel.replyKeyword, let link = reel.replyLink {
+          Text("«\(word)» توصّل: \(link.host() ?? "")").font(.plex(13)).foregroundStyle(.token(.muted))
+        }
+      }
+      Spacer(minLength: 0)
     }
-    .selectionMotion(filter)
-    .padding(4)
-    .background(.token(.fill), in: .capsule)
+    .padding(.vertical, 12).accessibilityElement(children: .combine)
   }
 }

@@ -103,18 +103,24 @@ struct SetupView: View {
       Button("اعمل حساب Cloudflare") { NSWorkspace.shared.open(SetupLinks.cloudflareAccount) }.buttonStyle(QuietButton())
       ServiceForm(model: model, store: library.store)
     case .instagram:
-      Steps([
-        "افتح صفحة Meta للمطورين بحساب فيسبوك بتاعك، واعمل تطبيق جديد لإدارة المحتوى والرسايل على إنستجرام.",
-        "ضيف حساب إنستجرام للتطبيق، واسمحله بالصلاحيات: الأساسية، النشر، الكومنتات، الرسايل، والأرقام.",
-        "في الإشعارات (Webhooks): الصق العنوان وكلمة التأكيد اللي تحت، وافتح الاشتراك في comments وmessages وmessaging_postbacks.",
-        "في الإعدادات الأساسية: الصق عنوان سياسة الخصوصية، وانسخ المفتاح السري (App secret).",
-        "انشر التطبيق (Publish)، وبعدها اعمل مفتاح الوصول (Access token) وانسخه.",
-      ])
+      Steps(Self.instagramSteps)
       if model.replies.state != .notConnected { RepliesStatus(model: model) }
       InstagramForm(model: model, store: library.store)
     case .test: test
     }
   }
+
+  /// Meta's own names, as its pages showed them on 2026-12-28.
+  static let instagramSteps = [
+    "افتح صفحة Meta بحساب فيسبوك بتاعك، ودوس Create App، واختار Manage messaging & content on Instagram.",
+    "افتح API setup with Unified login. هيطلب Business portfolio: اعمل واحد جديد باسمك، مجاني، واربط بيه التطبيق.",
+    "من Permissions and features دوس Add قدام الخمسة دول: instagram_basic وinstagram_content_publish وinstagram_manage_comments وinstagram_manage_messages وinstagram_manage_insights.",
+    "من App roles دوس Add People، واختار Instagram Tester، واكتب اسم حسابك. بعدها اقبل الدعوة من إنستجرام في المتصفح: الإعدادات، وبعدها التطبيقات ومواقع الويب، وبعدها دعوات المختبرين.",
+    "من Facebook Login for Business افتح Configurations ودوس Create configuration. اختار General، وSystem-user access token، وNever، وInstagram accounts، ونفس الصلاحيات الخمسة.",
+    "ارجع لـ Unified login وافتح Configure webhooks. الصق العنوان وكلمة التأكيد اللي تحت ودوس Verify and save، وافتح الاشتراك في comments وmessages وmessaging_postbacks.",
+    "من App settings افتح Basic. الصق عنوان سياسة الخصوصية واحفظ، وانسخ هنا رقم التطبيق (App ID) والمفتاح السري (App secret).",
+    "ارجع لـ Unified login، ودوس Generate token قدام حسابك. انسخ المفتاح على طول لأنه بيظهر مرة واحدة، وانسخ الرقم اللي تحت اسم حسابك.",
+  ]
 
   @ViewBuilder private var test: some View {
     let hasWord = model.replies.rules.contains { $0.isOn && !$0.mediaIDs.isEmpty }
@@ -138,7 +144,7 @@ struct SetupView: View {
 
   static func waiting(_ last: ReplyResult?) -> String {
     switch last {
-    case nil: "مستنيين الكومنت. ممكن ياخد لحد 10 دقايق."
+    case nil, .answered: "مستنيين الكومنت. ممكن ياخد لحد 10 دقايق."
     case .sent: "الكومنت وصل والرسالة اتبعتت. فاضل يدوس الزرار."
     case .askedToFollow: "داس الزرار، وطلبنا منه يتابع. يتابع ويدوس تاني."
     case .failed: "الكومنت وصل، والرسالة ما اتأكدش إرسالها. جرّب كومنت جديد من حساب تاني."

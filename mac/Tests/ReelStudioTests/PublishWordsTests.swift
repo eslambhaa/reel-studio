@@ -32,6 +32,20 @@ import Testing
     }
   }
 
+  /// Its time came and the service has it. "Scheduled" then looks like it is stuck.
+  @Test func afterItsTimeItIsBeingMadeReady() async throws {
+    try await withApproved([.instagram]) { store, entry in
+      #expect(!entry.posts[0].isBeingMadeReady(at: now.addingTimeInterval(90)), "the service does not have it yet")
+      try await store.markSent(entry.posts[0], at: now)
+      try await store.absorb([.taken(entry.posts[0])], at: now)
+      let post = try await store.posts()[0]
+      #expect(!post.isBeingMadeReady(at: now) && post.isBeingMadeReady(at: now.addingTimeInterval(90)))
+      #expect(post.badge(at: now).text == PostStatus.scheduled.badge.text)
+      #expect(post.badge(at: now.addingTimeInterval(90)).text != PostStatus.scheduled.badge.text)
+      #expect(!post.isBeingMadeReady(at: now.addingTimeInterval(3600)), "minutes were promised, and home already asks about it")
+    }
+  }
+
   @Test func tiktokNeverPromisesToGoOutByItself() async throws {
     try await withApproved([.tiktok]) { _, entry in
       #expect(entry.posts.badge.text != PostStatus.scheduled.badge.text)
@@ -63,7 +77,7 @@ import Testing
       let store = library.store
       let entry = try await store.approve(try await store.save(draft, at: now), at: now)
       try await store.markSent(entry.posts[0], at: now)
-      let editor = ReelEditor(entry, in: library) { entry in
+      let editor = ReelEditor(entry, in: library) { entry, _ in
         guard allowed else { throw ServiceError.offline }
         try await store.markRecalled(entry.posts.map(\.id))
       }

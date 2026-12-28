@@ -150,3 +150,20 @@ test("Facebook alone is measured too, and a post nobody is sure about does not s
   await Promise.all(waiting);
   assert.deepEqual((await numbers()).numbers.map((n) => n.views), [40]);
 });
+
+test("when followers are online, asked once a day and given by the hour", async () => {
+  ig.media = [post(1)];
+  ig.answer = (c) => (c.query.get("metric") === "online_followers"
+    ? Response.json({ data: [{ values: [{ value: { 0: 5, 13: 40 }, end_time: "2026-12-26T08:00:00+0000" }, { value: {}, end_time: "2026-12-27T08:00:00+0000" }] }] }) : null);
+  await measure(env, at(27, "08"));
+  await measure(env, at(27, 15));
+  assert.equal(calls.filter((c) => c.query.get("metric") === "online_followers").length, 1);
+  const hour = (iso) => Date.parse(iso) / 3600_000;
+  assert.deepEqual((await numbers()).online, [[hour("2026-12-25T08:00:00Z"), 5], [hour("2026-12-25T21:00:00Z"), 40]]);
+  // An account too small for it, or without the permission, keeps the rest.
+  ig.answer = (c) => (c.query.get("metric") === "online_followers" ? refusal(100) : null);
+  await measure(env, at(28, "09"));
+  const all = await numbers();
+  assert.equal(all.numbers.at(-1).day, "2026-12-28");
+  assert.equal(all.online.length, 2, "what was known stays");
+});

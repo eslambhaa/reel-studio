@@ -67,8 +67,9 @@ public struct InstagramKeys: Sendable {
     (self.token, self.appSecret, self.appID, self.userID) = (token, appSecret, appID, userID)
   }
 
-  /// Meta has two kinds of keys, each with its own address. This kind needs the two numbers too.
-  public var isFacebook: Bool { trimmed(token).hasPrefix("EA") }
+  /// Meta has two kinds of keys, each with its own address. This kind needs the two numbers too, and it is the only one
+  /// an app made since late 2026 can get.
+  public var isFacebook: Bool { !trimmed(token).hasPrefix("IG") }
 
   public var isComplete: Bool {
     let needed = [token, appSecret] + (isFacebook ? [appID, userID] : [])
@@ -199,9 +200,14 @@ public struct ReplyService: Sendable {
   }
 
   /// Returning means it will not go out. `sure`: also when nobody knew whether it went out, and the user looked.
-  public func cancel(_ id: UUID, attempt: Int, sure: Bool = false) async throws(ServiceError) {
+  /// `keep`: its files stay for the next order. Returns whether they did: a service before 7 throws them away.
+  @discardableResult
+  public func cancel(_ id: UUID, attempt: Int, sure: Bool = false, keep: Bool = false) async throws(ServiceError) -> Bool {
+    struct Cancelled: Decodable { let kept: Bool? }
     let query = [URLQueryItem(name: "attempt", value: "\(attempt)")] + (sure ? [URLQueryItem(name: "sure", value: "1")] : [])
-    let _: Fine = try await call("DELETE", "posts/\(id.uuidString)", query: query)
+      + (keep ? [URLQueryItem(name: "keep", value: "1")] : [])
+    let answer: Cancelled = try await call("DELETE", "posts/\(id.uuidString)", query: query)
+    return answer.kept ?? false
   }
 
   public func put(_ piece: Data, _ number: Int, of file: String, until: Date) async throws(ServiceError) {

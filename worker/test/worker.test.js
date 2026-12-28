@@ -276,9 +276,24 @@ test("renews a token after a week and keeps the old one when that fails", async 
 
 test("a Facebook token is renewed Facebook's way", async () => {
   await ready([reel()], { host: "graph.facebook.com", appId: "555" });
+  ig.answer = (c) => (c.path === "debug_token" ? Response.json({ data: { expires_at: 1_900_000_000 } }) : null);
   await sweep(env, new Date(Date.now() + 8 * 86400_000));
   const call = calls.find((c) => /access_token/.test(c.path));
   assert.deepEqual([call.host, call.path, call.query.get("grant_type"), call.query.get("client_id")], ["graph.facebook.com", "oauth/access_token", "fb_exchange_token", "555"]);
+});
+
+test("a token that never ends is never exchanged for one that does", async () => {
+  await ready([reel()], { host: "graph.facebook.com", appId: "555" });
+  const asked = (path) => calls.filter((c) => c.path === path).length, later = (days) => new Date(Date.now() + days * 86400_000);
+  ig.answer = (c) => (c.path === "debug_token" ? Response.json({ data: { expires_at: 0 } }) : null);
+  await sweep(env, later(8));
+  await sweep(env, later(9.5));
+  assert.deepEqual([asked("debug_token"), asked("oauth/access_token")], [1, 0]);
+  // Meta answers this for the app itself. Not every key may ask about itself.
+  assert.match(calls.find((c) => c.path === "debug_token").headers.Authorization, /^Bearer 555\|./);
+  ig.answer = () => null;  // nobody can say how long it lasts
+  await sweep(env, later(16));
+  assert.equal(asked("oauth/access_token"), 0);
 });
 
 test("lists the account's posts for choosing an old one", async () => {
@@ -461,4 +476,120 @@ test("a name stuck in a message that never ended goes too, also with nothing con
   put("old", new Date(Date.now() - 86400_000).toISOString());
   await sweep(env, new Date(Date.now() + 86400_000 * 2));
   assert.equal(left(), 0);
+});
+
+const auto = (patch = {}) => ({ messages: false, comments: false, commentReplies: ["نورتنا"], since: "2026-12-01T00:00:00.000Z", ...patch });
+const withAuto = async (patch, reels = [reel()]) => {
+  await ready();
+  assert.equal((await send("PUT", "/rules", { texts, reels, auto: auto(patch) })).status, 200);
+};
+const wrote = (text, mid = "m1", patch = {}) => ({ entry: [{ id: "100", messaging: [{ sender: { id: "7" }, message: { mid, text, ...patch } }] }] });
+const under = () => calls.filter((c) => c.path.endsWith("/replies"));
+
+test("the word in a private message brings the file, with the same condition", async () => {
+  await withAuto({ messages: true });
+  await event(wrote("عايز الإضاءة"));
+  assert.ok(!JSON.stringify(messages()).includes(LINK), "not a follower yet");
+  ig.follows = true;
+  await event(wrote("إضاءة", "m2"));
+  assert.ok(JSON.stringify(messages().at(-1).body).includes(LINK));
+  assert.deepEqual(await results(), ["asked_to_follow", "file_sent"]);
+  // Meta sends a slow one twice, and people write twice.
+  await event(wrote("إضاءة", "m2"));
+  await event(wrote("إضاءة", "m3"));
+  assert.equal(messages().length, 2);
+});
+
+test("private messages without the word, from ourselves, or with it turned off, get nothing", async () => {
+  await withAuto({ messages: true });
+  for (const body of [wrote("سلام"), wrote("إضاءة", "e", { is_echo: true }), wrote("إضاءة", "d", { is_deleted: true })]) await event(body);
+  await withAuto({ messages: true }, [reel({ on: false })]);
+  await event(wrote("إضاءة", "x"));
+  await withAuto({ messages: false });
+  await event(wrote("إضاءة", "y"));
+  await ready();
+  await event(wrote("إضاءة", "z"));
+  assert.equal(messages().length, 0);
+});
+
+test("other comments get one of the customer's answers, once, and never each other", async () => {
+  await withAuto({ comments: true });
+  await event(comment("c1", "جميل أوي"));
+  await event(comment("c1", "جميل أوي"));
+  assert.deepEqual(under().map((c) => c.body.message), ["نورتنا"]);
+  await event(comment("own", "نورتنا", "17900000000000001", { id: "100", username: "creator" }));
+  const inThread = comment("t", "تسلم");
+  inThread.entry[0].changes[0].value.parent_id = "c1";
+  await event(inThread);
+  assert.equal(under().length, 1);
+  assert.deepEqual(await results(), ["answered"]);
+  await event(comment("c2"));
+  assert.equal(messages().length, 1, "the word still brings the file");
+  await withAuto({ comments: false });
+  await event(comment("c3", "حلو"));
+  assert.equal(under().filter((c) => c.path.startsWith("c3")).length, 0);
+});
+
+test("the numbers have a name also when the file is for everyone", async () => {
+  await ready([reel({ followersOnly: false })]);
+  await event(tap());
+  const { rows } = await read("GET", "/log?after=0");
+  assert.deepEqual(rows.map((r) => [r.username, r.result]), [["fan", "file_sent"]]);
+});
+
+test("the word never brings the file of a reel that is not out", async () => {
+  ig.follows = true;
+  await withAuto({ messages: true }, [reel(), reel({ id: ID2, link: "https://example.com/next", since: "2026-12-20T00:00:00.000Z", mediaIds: [] })]);
+  await event(wrote("إضاءة"));
+  assert.ok(JSON.stringify(messages()).includes(LINK) && !JSON.stringify(messages()).includes("next"));
+});
+
+test("one file and one request to follow for a person, however fast they write or press", async () => {
+  await withAuto({ messages: true });
+  for (const n of [1, 2, 3]) await event(wrote("إضاءة", `g${n}`));
+  assert.equal(messages().length, 1, "asked to follow once");
+  ig.follows = true;
+  await Promise.all([event(wrote("إضاءة", "p1")), event(wrote("إضاءة", "p2")), event(tap())]);
+  assert.equal(messages().filter((c) => JSON.stringify(c.body).includes(LINK)).length, 1);
+});
+
+test("the button answers again: only a double press is one press", async () => {
+  await ready();
+  const later = (seconds) => env.DB.prepare("UPDATE claims SET at = ?").bind(new Date(Date.now() - seconds * 1000).toISOString()).run();
+  ig.follows = true;
+  await event(tap()); await event(tap());
+  assert.deepEqual(await results(), ["file_sent"]);
+  await later(20);
+  ig.follows = false;
+  await event(tap());
+  ig.follows = true;
+  await event(tap());
+  assert.deepEqual(await results(), ["file_sent", "asked_to_follow", "file_sent"]);
+});
+
+test("one public answer for a person on a post", async () => {
+  await withAuto({ comments: true });
+  for (const n of [1, 2, 3]) await event(comment(`x${n}`, "جميل"));
+  assert.equal(under().length, 1);
+  await event(comment("y", "جميل", "17900000000000001", { id: "8", username: "other" }));
+  assert.equal(under().length, 2);
+});
+
+test("a permission that is missing is not hidden by the other answers", async () => {
+  await withAuto({ comments: true });
+  ig.answer = (c) => (c.path.endsWith("/replies") ? refusal(10, 403) : null);
+  await event(comment("n1", "جميل"));
+  assert.deepEqual(await results(), []);
+  await sweep(env, new Date());
+  assert.equal((await read("GET", "/status")).problem, "permission");
+});
+
+test("whoever is forgotten leaves nothing behind, not even their number", async () => {
+  ig.follows = true;
+  await withAuto({ messages: true, comments: true });
+  await event(wrote("إضاءة"));
+  await event(comment("z", "جميل"));
+  await send("DELETE", "/person?username=fan");
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims WHERE comment_id LIKE '%:7:%'").get().n, 0);
+  assert.ok(!env.DB.dump().includes('"fan"'));
 });

@@ -151,16 +151,18 @@ public actor ReelStore {
     // An update, not a replace: replacing the row would delete the reel's posts.
     try database.run(
       """
-      INSERT INTO reels (id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO reels (id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET title = excluded.title, video_path = excluded.video_path,
         cover_path = excluded.cover_path, caption = excluded.caption, reply_keyword = excluded.reply_keyword,
-        reply_link = excluded.reply_link, followers_only = excluded.followers_only
+        reply_link = excluded.reply_link, followers_only = excluded.followers_only, captions = excluded.captions, slides = excluded.slides
       """,
       [
         .text(reel.id.uuidString), .text(reel.title), .text(reel.videoPath), SQLValue(reel.coverPath),
         .text(reel.caption), SQLValue(reel.replyKeyword), SQLValue(reel.replyLink?.absoluteString),
         .integer(reel.followersOnly ? 1 : 0), .text(StoredDate.text(reel.createdAt)),
+        SQLValue(reel.captions.isEmpty ? nil : try Self.json(reel.captions)),
+        SQLValue(reel.slides.isEmpty ? nil : String(decoding: try JSONEncoder().encode(reel.slides), as: UTF8.self)),
       ])
   }
 
@@ -176,6 +178,18 @@ public actor ReelStore {
     return (goodReels, goodPosts, reels.count + posts.count - goodReels.count - goodPosts.count)
   }
 
+  private static func json(_ captions: [Platform: String]) throws -> String {
+    let byName = Dictionary(uniqueKeysWithValues: captions.map { ($0.key.rawValue, $0.value) })
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return String(decoding: try encoder.encode(byName), as: UTF8.self)
+  }
+
+  private static func captions(_ json: String?) -> [Platform: String] {
+    let byName = json.flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:]
+    return Dictionary(byName.compactMap { name, text in Platform(rawValue: name).map { ($0, text) } }, uniquingKeysWith: { $1 })
+  }
+
   /// Newest first.
   public func reels() throws -> [Reel] { try storedReels().compactMap(\.self) }
   public func posts() throws -> [Post] { try storedPosts().compactMap(\.self) }
@@ -183,15 +197,23 @@ public actor ReelStore {
   private func storedReels() throws -> [Reel?] {
     try database.query(
       """
-      SELECT id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at
+      SELECT id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides
       FROM reels ORDER BY created_at DESC, id
       """
     ) { row in
-      try? Reel(
+      guard var reel = try? Reel(
         id: StoredID.uuid(row.requiredText(0)), title: row.requiredText(1), videoPath: row.requiredText(2),
         coverPath: row.text(3), caption: row.requiredText(4), replyKeyword: row.text(5),
         replyLink: row.text(6).flatMap(URL.init(string:)), followersOnly: row.integer(7) != 0,
         createdAt: StoredDate.date(row.requiredText(8)))
+      else { return nil }
+      reel.captions = Self.captions(row.text(9))
+      if let slides = row.text(10) {
+        // Without its pictures it would look like a video that is missing.
+        guard let paths = try? JSONDecoder().decode([String].self, from: Data(slides.utf8)) else { return nil }
+        reel.slides = paths
+      }
+      return reel
     }
   }
 

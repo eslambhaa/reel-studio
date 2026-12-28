@@ -98,3 +98,11 @@ import Testing
   let bar = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)
   #expect(content.minX - bounds.minX >= bar && bounds.maxX - content.maxX >= bar)
 }
+
+/// On a crowded page the box was squeezed and the text was not, so what was typed showed above it.
+@MainActor @Test(arguments: [1, 3, 5]) func aFieldIsNeverSmallerThanItsText(lines: Int) {
+  let field = NSHostingController(rootView: LabeledField(title: "الكابشن", text: .constant("كلام"), lines: lines, hidesTitle: true))
+  let free = field.sizeThatFits(in: CGSize(width: 400, height: 1000)).height
+  #expect(field.sizeThatFits(in: CGSize(width: 400, height: 50)).height == free)
+  #expect(lines == 1 || free >= CGFloat(lines) * 24 + 22)
+}

@@ -7,18 +7,19 @@ import ReelStudioCore
 @MainActor @Observable
 final class Publisher {
   enum Step: Equatable {
-    case converting(Double)
     case uploading(Double)
     case toYouTube(Double)
   }
   /// Why a reel is not handed over yet.
   enum Problem: Hashable, CaseIterable {
     static let allCases: [Problem] =
-      [.noService, .offline, .service, .full, .youTubeUsedUp, .youTubeRefused, .youTubeExpired, .youTubeUnseen, .noSpace, .video, .tooEarly]
+      [.noService, .offline, .service, .oldService, .full, .youTubeUsedUp, .youTubeRefused, .youTubeExpired, .youTubeUnseen, .noSpace, .video, .tooEarly]
       + Platform.allCases.filter(\.isAutomatic).flatMap { [.notConnected($0), .otherAccount($0)] }
     case noService, offline
     /// The service answers with an error.
     case service
+    /// It is older than what this post needs.
+    case oldService
     /// No free space left at the service.
     case full
     case youTubeUsedUp, youTubeRefused, youTubeExpired
@@ -51,24 +52,19 @@ final class Publisher {
   private(set) var facebook: Page?
   enum Page: Equatable { case none, on, expired }
 
-  typealias Convert = @Sendable (URL, URL, @escaping @Sendable (Double) -> Void) async throws -> Void
-
   static let earliest: TimeInterval = 30 * 86400
+  static let carouselVersion = 5
   @ObservationIgnored private let replies: Replies
   @ObservationIgnored private let secrets: SecretStore
   @ObservationIgnored private let http: HTTP
-  @ObservationIgnored private let convert: Convert
   @ObservationIgnored private var work: [Lane: Task<Void, Never>] = [:]
   /// The reel being handed over now.
   @ObservationIgnored private var current: [Lane: UUID] = [:]
   /// Being taken back: nothing of these is sent.
   @ObservationIgnored private var recalling: Set<UUID> = []
 
-  init(
-    replies: Replies, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http,
-    convert: @escaping Convert = { try await VideoConverter.convert($0, to: $1, progress: $2) }
-  ) {
-    (self.replies, self.secrets, self.http, self.convert) = (replies, secrets, http, convert)
+  init(replies: Replies, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http) {
+    (self.replies, self.secrets, self.http) = (replies, secrets, http)
     channel = (try? youTubeKeys())?.channel
   }
 
@@ -120,6 +116,10 @@ final class Publisher {
       for entry in waiting {
         // As it is after what was just heard.
         guard let entry = try await stored(entry.id, in: store) else { continue }
+        if entry.reel.isCarousel && status.version < Self.carouselVersion {
+          problems[entry.id] = .oldService
+          continue
+        }
         try await handOver(entry, listed: listed, to: service, library, now: now)
         if Task.isCancelled { return }
       }
@@ -178,6 +178,8 @@ final class Publisher {
       }
     } catch ServiceError.refused("no file") {
       try await sendAgain(entry.reel, in: store)
+    } catch ServiceError.refused {
+      problems[entry.id] = .service  // this one's own: the others go on
     } catch ServiceError.full {
       problems[entry.id] = .full
     } catch let error as ServiceError where error != .conflict {
@@ -202,32 +204,33 @@ final class Publisher {
     if let old = try await store.upload(of: reel.id), old.fits(reel, due: due) {
       upload = old
     } else {
+      try await dropFiles(of: reel.id, in: store)
       upload = Upload(of: reel, until: due.addingTimeInterval(4 * 86400))
       try await store.save(upload, of: reel.id)
     }
     if upload.isWhole { return upload }
 
-    let file = media.outgoing(reel.id)
-    if upload.size == 0 || !FileManager.default.fileExists(atPath: file.path) {
-      guard let original = media.url(reel.videoPath) else { throw MediaError.failed }
-      let id = reel.id
-      steps[id] = .converting(0)
-      try await convert(original, file) { done in
-        Task { @MainActor in
-          if case .converting = self.steps[id] { self.steps[id] = .converting(done) }
-        }
+    if reel.isCarousel {
+      for (index, (name, path)) in zip(upload.images, upload.imagePaths).enumerated().dropFirst(upload.done) {
+        try Task.checkCancellation()
+        steps[reel.id] = .uploading(Double(index) / Double(upload.images.count))
+        guard let picture = media.url(path) else { throw MediaError.failed }
+        try await put(try Data(contentsOf: picture), as: name, until: upload.until, to: service)
+        upload.done = index + 1
+        try await store.save(upload, of: reel.id)
       }
+      upload.isWhole = true
+      try await store.save(upload, of: reel.id)
+      return upload
+    }
+    // As it is. The app's own copy never changes, so it can go on from any piece.
+    guard let file = media.url(reel.videoPath) else { throw MediaError.failed }
+    if upload.size == 0 {
       upload.size = try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int ?? 0
-      upload.done = 0
       try await store.save(upload, of: reel.id)
     }
     if let name = upload.cover, let path = reel.coverPath, let cover = media.url(path) {
-      let bytes = try Data(contentsOf: cover)
-      for (number, start) in stride(from: 0, to: bytes.count, by: Upload.piece).enumerated() {
-        let piece = Data(bytes[start..<min(start + Upload.piece, bytes.count)])
-        try await service.put(piece, number, of: name, until: upload.until)
-      }
-      try await service.finish(name, size: bytes.count, type: "image/jpeg", until: upload.until)
+      try await put(try Data(contentsOf: cover), as: name, until: upload.until, to: service)
     }
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
@@ -243,8 +246,14 @@ final class Publisher {
     try await service.finish(upload.video, size: upload.size, type: "video/mp4", until: upload.until)
     upload.isWhole = true
     try await store.save(upload, of: reel.id)
-    try? FileManager.default.removeItem(at: file)
     return upload
+  }
+
+  private func put(_ picture: Data, as name: String, until: Date, to service: ReplyService) async throws {
+    for (number, start) in stride(from: 0, to: picture.count, by: Upload.piece).enumerated() {
+      try await service.put(Data(picture[start..<min(start + Upload.piece, picture.count)]), number, of: name, until: until)
+    }
+    try await service.finish(name, size: picture.count, type: "image/jpeg", until: until)
   }
 
   private func mark(_ entries: [ReelEntry], _ problem: Problem) {
@@ -266,7 +275,8 @@ final class Publisher {
 
   /// After this returns, nothing of this reel will go out. Throws when that cannot be promised, and then nothing changed
   /// here either.
-  func recall(_ entry: ReelEntry, in library: Library) async throws {
+  /// `forEditing`: what went up stays there, so a changed caption does not send the video again.
+  func recall(_ entry: ReelEntry, in library: Library, forEditing: Bool = false) async throws {
     let store = library.store
     recalling.insert(entry.id)
     defer { recalling.remove(entry.id) }
@@ -274,11 +284,12 @@ final class Publisher {
     guard let entry = try await stored(entry.id, in: store) else { return }
     var sent: [Post] = []
     for post in entry.posts where try await isAway(post, in: store) { sent.append(post) }
+    var isKept = forEditing
     if !sent.isEmpty {
       var recalled: [UUID] = []
       do {
         for post in sent {
-          try await take(back: post, in: store)
+          isKept = try await take(back: post, in: store, keepingFiles: forEditing) && isKept
           recalled.append(post.id)
         }
       } catch {
@@ -288,8 +299,7 @@ final class Publisher {
       }
       try await store.markRecalled(recalled)
     }
-    try await dropFiles(of: entry.id, in: store)
-    try? FileManager.default.removeItem(at: library.media.outgoing(entry.id))
+    if !isKept { try await dropFiles(of: entry.id, in: store) }
     (problems[entry.id], youTubeProblems[entry.id]) = (nil, nil)
   }
 
@@ -304,7 +314,8 @@ final class Publisher {
   private func dropFiles(of reel: UUID, in store: ReelStore) async throws {
     guard let upload = try await store.upload(of: reel) else { return }
     if let service = try? await replies.service(store) {
-      try? await service.drop(upload.video, pieces: upload.pieces)
+      for name in upload.images { try? await service.drop(name, pieces: 4) }
+      if upload.images.isEmpty { try? await service.drop(upload.video, pieces: upload.pieces) }
       if let cover = upload.cover { try? await service.drop(cover, pieces: 8) }
     }
     try await store.save(Upload?.none, of: reel)
@@ -339,10 +350,15 @@ final class Publisher {
   }
 
   /// Returning means it will not go out.
-  private func take(back post: Post, in store: ReelStore) async throws {
-    if post.platform == .youtube { return try await takeBackFromYouTube(post, in: store) }
+  /// Returns whether its files are still at the service.
+  @discardableResult
+  private func take(back post: Post, in store: ReelStore, keepingFiles: Bool = false) async throws -> Bool {
+    if post.platform == .youtube {
+      try await takeBackFromYouTube(post, in: store)
+      return keepingFiles  // they were never there
+    }
     guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
-    guard try await isCancelled(post, at: service) else {
+    do { return try await service.cancel(post.id, attempt: post.attempt, keep: keepingFiles) } catch ServiceError.conflict {
       if let orders = try? await service.orders().posts { try await store.absorb(orders, at: .now) }
       throw StoreError.notEditable
     }
@@ -383,6 +399,14 @@ final class Publisher {
     try secrets.set(String(decoding: JSONEncoder().encode(done), as: UTF8.self), for: .youtube)
     channel = done.channel
     try await store.know([.youtube: done.channelID])
+  }
+
+  /// Views and the rest, from the channel itself.
+  func pullYouTubeNumbers(to store: ReelStore, now: Date = .now) async {
+    guard let keys = try? youTubeKeys(), (try? await store.isTimeForYouTube(keys.channelID, at: now)) == true,
+      let youtube = try? await YouTube(keys, http: http), let numbers = try? await youtube.numbers(at: now)
+    else { return }  // again in half an hour
+    try? await store.absorbYouTube(numbers, of: keys.channelID, at: now)
   }
 
   func disconnectYouTube() throws {

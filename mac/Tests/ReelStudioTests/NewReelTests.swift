@@ -13,7 +13,7 @@
       defer { try? FileManager.default.removeItem(at: directory) }
       let library = try Library(directory: directory.appending(path: "data"))
       let file = directory.appending(path: "3 أخطاء في الإضاءة.mp4")
-      try await SampleVideo.make(at: file, seconds: 4, width: 90, height: 160)
+      try await SampleVideo.make(at: file, seconds: 4, width: 540, height: 960)
       try await body(library, file)
     }
 
@@ -23,7 +23,7 @@
         #expect(await new.save(in: library, at: now) == nil)
         #expect(try await library.store.reels().isEmpty)
         await new.choose(file, in: library.media)
-        #expect(new.info?.height == 160 && new.failure == nil)
+        #expect(new.info?.height == 960 && new.failure == nil)
         let id = try #require(await new.save(in: library, at: now))
         let entry = try #require(try await library.store.library(at: now).reels.first)
         #expect(entry.id == id && entry.createdAt == now)
@@ -158,7 +158,7 @@
     @Test func savingWaitsForTheVideoThatWasJustChosen() async throws {
       try await with { library, file in
         let other = directory.appending(path: "التاني.mp4")
-        try await SampleVideo.make(at: other, seconds: 5, width: 90, height: 160)
+        try await SampleVideo.make(at: other, seconds: 5, width: 540, height: 960)
         let new = NewReel()
         await new.choose(file, in: library.media)
         await during({ new.isChoosing }, of: { await new.choose(other, in: library.media) }) {
@@ -243,3 +243,36 @@
     }
   }
 #endif
+
+/// Needs videos, so it runs on GitHub.
+@MainActor @Suite(.serialized) struct NewReelBatchTests {
+  @Test func manyBecomeReelsOfTheirOwnAndAreApprovedByName() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel { try Library(directory: directory) }
+    await model.load()
+    let library = try #require(model.library)
+    var files: [URL] = []
+    for name in ["2.mp4", "1.mp4", "10.mp4"] {
+      let file = directory.appending(path: name)
+      try await SampleVideo.make(at: file, seconds: 4, width: 540, height: 960)
+      files.append(file)
+    }
+    let text = directory.appending(path: "notes.mp4")
+    try Data("x".utf8).write(to: text)
+    await model.batch.add(files + [text], in: library.media)
+    #expect(model.batch.items.map(\.draft.reel.title) == ["1", "2", "10"] && model.batch.refused == ["notes.mp4"])
+    model.batch.move(model.batch.items[2], by: -1)
+    (model.batch.start, model.batch.everyDays, model.batch.shared.reel.caption) = (.now.addingTimeInterval(7200), 2, "للكل")
+    model.batch.shared.platforms = [.instagram]
+    await model.saveBatch()
+    let ready = model.entries.sorted { $0.draft.scheduledAt! < $1.draft.scheduledAt! }
+    #expect(ready.map(\.reel.title) == ["1", "10", "2"] && ready.allSatisfy { $0.status == .awaitingApproval && $0.reel.caption == "للكل" })
+    #expect(model.screen == .reels && model.batch.isUntouched)
+    // One lost its video: it is named, and the others go on.
+    try FileManager.default.removeItem(at: try #require(library.media.url(ready[1].reel.videoPath)))
+    let left = await model.approveAll(ready)
+    #expect(left.count == 1 && left[0].contains("«10»"))
+    #expect(model.entries.filter { $0.status == .scheduled }.count == 2)
+  }
+}

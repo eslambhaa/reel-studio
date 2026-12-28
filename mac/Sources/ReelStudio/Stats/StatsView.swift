@@ -20,9 +20,9 @@ enum StatsMetric: CaseIterable {
   var title: String {
     switch self {
     case .views: "المشاهدات"
-    case .comments: "الكومنتات"
+    case .comments: "الكومنتات والردود"
     case .files: "ملفات وصلت"
-    case .followers: "متابعين جداد"
+    case .followers: "صافي المتابعين"
     }
   }
 
@@ -68,22 +68,39 @@ struct StatsView: View {
   @State private var period = Stats.Period.month
   @State private var platform: Platform?
   @State private var metric = StatsMetric.views
-  @State var hovered: Date?
+
+  /// Followers, files, and the way to them are Instagram's.
+  private var isOther: Bool { ![nil, .instagram].contains(platform) }
 
   var body: some View {
     let stats = Stats(model.numbers, files: model.filesSent, period: period, platform: platform, now: model.now)
-    let journey = Journey(platform == .facebook ? [] : model.recentReplies, period: period, now: model.now)
+    let journey = Journey(isOther ? [] : model.recentReplies, period: period, now: model.now)
     HStack(spacing: 12) {
       PageHeader(Screen.stats.title, "لحد امبارح. الأرقام بتتسجل كل يوم من خدمتك، حتى والجهاز مقفول.")
       Spacer()
-      if model.numbers.media.contains(where: { $0.platform == .facebook }) {
-        Choices(options: [nil, .instagram, .facebook], choice: $platform) { $0?.title ?? "الكل" }
+      let measured = Platform.allCases.filter { platform in model.numbers.media.contains { $0.platform == platform } }
+      if measured.count > 1 {
+        Choices(options: [nil] + measured.map(Optional.some), choice: $platform) { $0?.title ?? "الكل" }
       }
       Choices(options: Stats.Period.allCases, choice: $period, title: \.title)
     }
     HStack(spacing: 12) { ForEach(StatsMetric.allCases, id: \.self) { tile($0, stats) } }
       .fixedSize(horizontal: false, vertical: true)
     chart(metric.series(stats))
+    if isOther {
+      bestCard(stats, journey)
+    } else {
+      cards(stats, journey)
+    }
+    BestTimeCard(time: model.bestTime)
+    if let online = OnlineHours(model.numbers.online ?? []) { OnlineCard(online: online) }
+    AuditCard(audit: Audit(model.numbers, now: model.now))
+    LabCard(model: model)
+    Card("سجل النشر", .upload) { PublishHistory(model: model) }
+      .task { await model.loadNumbers() }
+  }
+
+  private func cards(_ stats: Stats, _ journey: Journey) -> some View {
     ViewThatFits(in: .horizontal) {
       HStack(alignment: .top, spacing: 16) {
         bestCard(stats, journey).frame(minWidth: 520)
@@ -95,21 +112,19 @@ struct StatsView: View {
         JourneyCard(journey: journey)
       }
     }
-    Card("سجل النشر", .upload) { PublishHistory(model: model) }
-      .task { await model.loadNumbers() }
   }
 
   private func tile(_ choice: StatsMetric, _ stats: Stats) -> some View {
     let series = choice.series(stats)
     let isOn = choice == metric
     return Button {
-      (metric, hovered) = (choice, nil)
+      metric = choice
     } label: {
       VStack(alignment: .leading, spacing: 2) {
         Text(choice.title).font(.plex(13)).foregroundStyle(.token(isOn ? .fg : .muted))
         HStack(spacing: 8) {
           Text(series.total?.shown ?? "—").font(.plex(28, .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-          if let percent = series.percent { TrendChip(percent: percent) }
+          if let percent = series.percent, percent != 0 { TrendChip(percent: percent) }
         }
         Text(series.beforeText).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(2).multilineTextAlignment(.leading)
       }
@@ -139,19 +154,21 @@ struct StatsView: View {
         }
       }
       if series.total == nil {
-        Text(Self.nothing(metric, model.numbersProblem))
+        Text(Self.nothing(metric, model.numbersProblem, platform))
           .font(.plex(15)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
           .padding(.vertical, 24)
       } else {
-        TrendChart(series: series, name: metric.title, hovered: $hovered)
+        TrendChart(series: series, name: metric.title)
       }
     }
     .foregroundStyle(.token(.fg))
     .padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
   }
 
-  static func nothing(_ metric: StatsMetric, _ problem: AppModel.NumbersProblem?) -> String {
+  static func nothing(_ metric: StatsMetric, _ problem: AppModel.NumbersProblem?, _ platform: Platform? = nil) -> String {
     switch (metric, problem) {
+    case (.files, _) where ![nil, .instagram].contains(platform), (.followers, _) where ![nil, .instagram].contains(platform): "الرقم ده من إنستجرام بس."
+    case (_, .permission?) where ![nil, .instagram].contains(platform): "لسه مفيش أرقام من \(platform!.title). أول ما الخدمة تقيس يومين كاملين ورا بعض، الرسم هيظهر هنا."
     case (.files, _): "أول ما ملف يوصل لحد، الرسم هيبدأ من يومها."
     case (_, .oldService?): "خدمتك أقدم من الصفحة دي. شغّلها تاني من صفحة الحسابات عشان تبدأ تقيس."
     case (.views, .permission?): "إنستجرام مش سامح للتطبيق يشوف المشاهدات. ضيف صلاحية الأرقام (insights) لتطبيقك عند Meta، واربط من جديد."
@@ -196,7 +213,7 @@ struct StatsView: View {
   }
 
   @ViewBuilder private func title(_ item: Stats.Best) -> some View {
-    let text = Text(item.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+    let text = Text("\(item.title) · \(item.media.platform.title)").lineLimit(1).frame(idealWidth: 180, maxWidth: .infinity, alignment: .leading)
     if let url = URL(string: item.media.permalink), url.scheme == "https" {
       Button { NSWorkspace.shared.open(url) } label: { text.contentShape(.rect) }
         .buttonStyle(.bare(8)).help("افتحه على \(item.media.platform.title)")
@@ -207,7 +224,9 @@ struct StatsView: View {
   }
 
   @ViewBuilder private func files(_ item: Stats.Best, _ journey: Journey) -> some View {
-    if let rule = model.replies.rules.first(where: { $0.mediaIDs.contains(item.media.id) }) {
+    if item.media.platform != .instagram {
+      Text("إنستجرام بس").foregroundStyle(.token(.muted))
+    } else if let rule = model.replies.rules.first(where: { $0.mediaIDs.contains(item.media.id) }) {
       Text((journey.files[rule.id] ?? 0).shown)
     } else {
       Text("من غير كلمة").foregroundStyle(.token(.muted))
@@ -291,7 +310,7 @@ private struct TrendChart: View {
   static let faint = 0.7
   let series: Stats.Series
   let name: String
-  @Binding var hovered: Date?
+  @State private var hovered: Date?
   @Environment(\.colorScheme) private var scheme
   @Environment(\.appTheme) private var theme
 
@@ -302,7 +321,7 @@ private struct TrendChart: View {
     Chart {
       // A day that was not measured breaks the line: it is not a day of zero.
       ForEach(Array(series.stretches(\.before).enumerated()), id: \.offset) { index, stretch in
-        ForEach(stretch) { before($0, line: index) }
+        ForEach(stretch) { before($0, line: index, isAlone: stretch.count == 1) }
       }
       ForEach(Array(series.stretches(\.value).enumerated()), id: \.offset) { index, stretch in
         ForEach(stretch) { now($0, line: index, isAlone: stretch.count == 1) }
@@ -351,9 +370,11 @@ private struct TrendChart: View {
   private var point: Stats.Series.Point? { series.points.first { $0.date == hovered } }
   private func day(_ date: Date) -> PlottableValue<Date> { .value("اليوم", date, unit: .day, calendar: NumberDay.calendar) }
 
-  @ChartContentBuilder private func before(_ point: Stats.Series.Point, line: Int) -> some ChartContent {
+  @ChartContentBuilder private func before(_ point: Stats.Series.Point, line: Int, isAlone: Bool) -> some ChartContent {
     LineMark(x: day(point.date), y: .value(name, point.before ?? 0), series: .value("خط", "before\(line)"))
       .foregroundStyle(.token(.chart).opacity(Self.faint)).lineStyle(Self.dots).interpolationMethod(.monotone)
+      .accessibilityHidden(true)  // its numbers are for other days than the ones under them
+    if isAlone { PointMark(x: day(point.date), y: .value(name, point.before ?? 0)).foregroundStyle(.token(.chart).opacity(Self.faint)).symbolSize(30) }
   }
 
   @ChartContentBuilder private func now(_ point: Stats.Series.Point, line: Int, isAlone: Bool) -> some ChartContent {
@@ -409,7 +430,7 @@ private struct JourneyCard: View {
         bar("كتبوا الكلمة", journey.wrote)
         bar("وصلتهم الرسالة", journey.messaged)
         bar("وصلهم الملف", journey.got)
-        Note(journey.messaged > journey.got ? "\((journey.messaged - journey.got).shown) وصلتهم الرسالة ولسه ما كملوش." : "كل اللي وصلتهم الرسالة خدوا الملف.")
+        Note(journey.messaged > journey.got ? "\((journey.messaged - journey.got).shown) وصلتهم الرسالة ولسه ما كملوش." : journey.messaged == 0 ? "ولا رسالة وصلت. شوف حالة الردود في صفحة الحسابات." : "كل اللي وصلتهم الرسالة خدوا الملف.")
       }
     }
   }
@@ -463,8 +484,9 @@ extension Stats.Series {
     return stride(from: points.count - 1, through: 0, by: -step).map { points[$0].date }.reversed()
   }
 
+  /// Each day is drawn at its middle.
   func nearest(to date: Date) -> Date? {
-    points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.date
+    points.min { abs($0.date.timeIntervalSince(date) + 43200) < abs($1.date.timeIntervalSince(date) + 43200) }?.date
   }
 }
 

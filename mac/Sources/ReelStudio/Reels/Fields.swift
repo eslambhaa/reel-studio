@@ -14,6 +14,12 @@ extension ReelProblem {
     case .badYouTubeTitle: "يوتيوب محتاج عنوان لحد 100 حرف، ومن غير علامتي < و>. عدّل العنوان اللي فوق."
     case .badYouTubeCaption: "يوتيوب مش بيقبل علامتي < و> في الكابشن. شيلهم أو اقفل يوتيوب."
     case .notVertical: "الفيديو مش بالطول، فممكن يتقص أو يظهر حواليه فراغ."
+    case .tooWide: "إنستجرام بياخد لحد 2K، والفيديو ده أكبر. صدّره 2K أو 1080، أو اقفل إنستجرام."
+    case .tooLarge: "الفيديو أكبر من \(Upload.largest / 1_000_000) ميجا. صدّره بحجم أصغر، أو اقفل إنستجرام وفيسبوك."
+    case .tooHeavy: "الفيديو تقيل، وإنستجرام ممكن يرفضه. الأضمن تصدّره بجودة لحد 25 ميجابت (25 Mbps)."
+    case .badFormat: "إنستجرام وفيسبوك مش هياخدوا الملف ده زي ما هو. صدّره MP4 بترميز H.264 ومسار صوت واحد AAC، وبسرعة 30 أو 60."
+    case .badFacebookShape: "فيسبوك مش هياخد المقاس ده. صدّره 1080×1920، أو اقفل فيسبوك."
+    case .hiddenCut: "فيه جزء مقصوص لسه جوه الملف، وممكن يظهر للناس. صدّر الفيديو من جديد بعد القص."
     case .captionTooLong: "الكابشن أطول من 2,200 حرف."
     case .tooManyHashtags: "الكابشن فيه أكتر من 30 هاشتاج."
     case .tooManyMentions: "الكابشن فيه أكتر من 20 منشن."
@@ -73,6 +79,7 @@ struct LabeledField: View {
       .font(.plex(15))
       .padding(.horizontal, 14).padding(.vertical, 11)
       .frame(minHeight: 46)
+      .fixedSize(horizontal: false, vertical: true)  // a crowded page would squeeze the box and not the text in it
       .background { if isEnabled { RoundedRectangle(cornerRadius: 14).fill(.token(.fill)) } }
       .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
       .focusMark(isFocused && isEnabled, radius: 14)
@@ -282,10 +289,12 @@ private struct PillToggle: ToggleStyle {
       HStack(spacing: 12) {
         configuration.label
         Spacer(minLength: 0)
-        Capsule().fill(.token(configuration.isOn ? .infoInk : .muted))
+        // Off is hollow. Filled in another dark colour it was taken for on.
+        Capsule().fill(.token(configuration.isOn ? .infoInk : .card))
+          .strokeBorder(.token(configuration.isOn ? .infoInk : .muted), lineWidth: 2)
           .frame(width: 48, height: 28)
           .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-            Circle().fill(.token(.card)).padding(3)
+            Circle().fill(.token(configuration.isOn ? .card : .muted)).padding(configuration.isOn ? 3 : 6)
           }
           .selectionMotion(configuration.isOn)
       }
@@ -302,6 +311,7 @@ private struct PillToggle: ToggleStyle {
 struct TimeField: View {
   @Binding var date: Date?
   let now: Date
+  var best: Date?
   @State private var isPicking = false
   @State private var choice = Date.now
 
@@ -326,7 +336,7 @@ struct TimeField: View {
       }
       .buttonStyle(.bare(14))
       .accessibilityLabel("الميعاد: \(date.map { ArabicDate.text($0, now: now) } ?? "لسه ما اخترتش")")
-      .popover(isPresented: $isPicking) { TimePicker(date: $date, choice: $choice, isPicking: $isPicking) }
+      .popover(isPresented: $isPicking) { TimePicker(date: $date, choice: $choice, isPicking: $isPicking, best: best) }
     }
   }
 
@@ -345,6 +355,8 @@ struct TimePicker: View {
   @Binding var date: Date?
   @Binding var choice: Date
   @Binding var isPicking: Bool
+  /// When this account does best, if that is known.
+  var best: Date?
   @State private var month: MonthGrid?
   @FocusState private var monthHasFocus: Bool
   private let calendar = Calendar.current
@@ -402,6 +414,13 @@ struct TimePicker: View {
         .frame(width: 92)
       }
       .labelsHidden()
+      if let best {
+        Button("أحسن وقت ليك: \(ArabicDate.text(best))") {
+          choice = best
+          self.month = MonthGrid(containing: best)
+        }
+        .buttonStyle(QuietButton())
+      }
       Button("تمام") {
         date = choice
         isPicking = false

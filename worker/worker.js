@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 4;
+const VERSION = 7;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -26,7 +26,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS claims (comment_id TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL, about TEXT)",
   "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT)",
+  "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT, images TEXT)",
   "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, platform TEXT NOT NULL, caption TEXT NOT NULL, permalink TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS numbers (day TEXT NOT NULL, media TEXT NOT NULL, views INTEGER, reach INTEGER, saves INTEGER, shares INTEGER, likes INTEGER, comments INTEGER, PRIMARY KEY (day, media))",
   "CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, followers INTEGER)",
@@ -34,7 +34,12 @@ const SCHEMA = [
 const prepared = new WeakMap();
 async function database(env) {
   if (!prepared.has(env.DB)) {
-    const work = env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+    const work = env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql))).then(async () => {
+      // What came after the first version: the table of an older service is still there.
+      for (const column of ["account", "images"]) {
+        try { await env.DB.prepare(`ALTER TABLE posts ADD COLUMN ${column} TEXT`).run(); } catch (error) { if (!/duplicate column/i.test(error.message)) throw error; }
+      }
+    });
     prepared.set(env.DB, work);
     work.catch(() => prepared.delete(env.DB));  // tried again next time, not remembered
   }
@@ -147,7 +152,7 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   if (String(comment.from?.id) === account.userId || username === account.username) return null;
   const reel = rules.reels.find((r) => r.on && r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)
     && !(comment.timestamp && new Date(comment.timestamp) < new Date(r.since)));
-  if (!reel) return null;
+  if (!reel) return rules.reels.some((r) => r.mediaIds.includes(mediaId) && matches(r.keyword, comment.text)) ? null : thank(env, account, rules, comment, mediaId, username, now);
 
   const db = await database(env), at = now.toISOString();
   const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
@@ -185,24 +190,72 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   return result;
 }
 
+const NO_REEL = "00000000-0000-0000-0000-000000000000";
+
+/// Takes a turn that nobody else has taken since `since`. One statement, so of two at once only one gets it. The name is
+/// kept with it for when the person asks to be forgotten.
+async function turn(db, key, now, since, username) {
+  return (await db.prepare(`INSERT INTO claims (comment_id, state, at, about) VALUES (?, 'answered', ?, ?)
+    ON CONFLICT (comment_id) DO UPDATE SET at = excluded.at, about = excluded.about WHERE claims.at < ?`)
+    .bind(key, now.toISOString(), JSON.stringify({ username: username || "" }), since).run()).meta.changes === 1;
+}
+const giveBack = (db, ...keys) => db.prepare("DELETE FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keys)).run();
+
+/// A comment without any word gets one of the customer's own answers under it, if they turned that on. One for each
+/// person on each post, whatever comes back: everyone sees them.
+async function thank(env, account, { auto }, comment, mediaId, username, now) {
+  if (!auto?.comments || !auto.commentReplies.length || comment.parent_id || !String(comment.text || "").trim()) return null;
+  if (comment.timestamp && new Date(comment.timestamp) < new Date(auto.since)) return null;
+  const db = await database(env), id = String(comment.id), person = `t:${comment.from?.id || username}:${mediaId}`;
+  if (!(await turn(db, id, now, "", username)) || !(await turn(db, person, now, "", username))) return null;
+  const message = auto.commentReplies[Math.floor(Math.random() * auto.commentReplies.length)];
+  try { await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }); } catch (error) {
+    if (error.notSent || error.expired) await giveBack(db, id, person);
+    // Said in the app: without this permission the word does not work either.
+    if (error.forbidden) await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(id).run();
+    return null;
+  }
+  await logged(db, NO_REEL, username, comment.text, "answered", now).run();
+  return "answered";
+}
+
+/// Someone wrote the word in a private message: the same as pressing the button. Only for a reel that is out: the file
+/// of one still being prepared was approved by nobody.
+async function hear(env, account, rules, event) {
+  const { mid, text, is_echo: isEcho, is_deleted: isDeleted } = event.message;
+  if (!rules.auto?.messages || !mid || isEcho || isDeleted || String(event.sender?.id) === account.userId) return null;
+  const reel = rules.reels.filter((r) => r.on && r.mediaIds.length && matches(r.keyword, text)).sort((a, b) => b.since.localeCompare(a.since))[0];
+  if (!reel || !(await turn(await database(env), `m:${String(mid).slice(0, 250)}`, new Date(), "", ""))) return null;
+  return give(env, account, rules, reel, String(event.sender?.id || ""), true);
+}
+
 /// Someone pressed the button in our message.
 async function deliver(env, account, rules, event) {
-  const userId = String(event.sender?.id || "");
   const id = /^R:([0-9A-Fa-f-]{36})$/.exec(String(event.postback?.payload || ""))?.[1];
   const reel = id && rules.reels.find((r) => r.id === id);
-  if (!reel || !/^\d{1,40}$/.test(userId)) return null;
+  return reel ? give(env, account, rules, reel, String(event.sender?.id || "")) : null;
+}
+
+/// The file, or the request to follow first. Whoever presses always gets an answer; only a double press is one press.
+/// `wrote`: they did not press, so both come once an hour: another account's automatic answer would go on forever.
+async function give(env, account, rules, reel, userId, wrote = false) {
+  if (!/^\d{1,40}$/.test(userId)) return null;
   let follows = !reel.followersOnly, username = "";
-  if (reel.followersOnly) {
-    try {
-      const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
-      [follows, username] = [person.is_user_follow_business === true, person.username || ""];
-    } catch { /* counted as not following: asked again, and the link stays safe */ }
-  }
+  try {
+    // The name also when the file is for everyone: the numbers count people, and someone can ask to be forgotten.
+    const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
+    [follows, username] = [follows || person.is_user_follow_business === true, person.username || ""];
+  } catch { /* counted as not following: asked again, and the link stays safe */ }
+  const db = await database(env), now = new Date(), again = new Date(+now - (wrote ? HOUR : 10_000)).toISOString(), key = `${follows ? "f" : "g"}:${userId}:${reel.id}`;
+  if ((follows || wrote) && !(await turn(db, key, now, again, username))) return null;
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
     await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel));
-  } catch { result = "failed"; }
-  await logged(await database(env), reel.id, username, "", result).run();
+  } catch (error) {
+    result = "failed";
+    if (error.notSent || error.forbidden || error.expired) await giveBack(db, key);  // it did not arrive, so they may ask again
+  }
+  await logged(db, reel.id, username, "", result).run();
   return result;
 }
 
@@ -214,7 +267,8 @@ async function webhook(env, body, account, rules) {
       if (await answer(env, account, rules, { ...value, id: value.id || value.comment_id }, String(value.media?.id || ""))) left--;
     }
     for (const event of entry.messaging || []) {
-      if (event.postback && left > 0 && await deliver(env, account, rules, event)) left--;
+      if (left <= 0) continue;
+      if (event.postback ? await deliver(env, account, rules, event) : event.message && await hear(env, account, rules, event)) left--;
     }
   }
 }
@@ -260,7 +314,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
         if (error.forbidden) forbidden = true; else if (!error.code || error.status >= 500) silent++;
       }
     }
-    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state != 'sending' ORDER BY at DESC LIMIT 1").first("state");
+    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state NOT IN ('sending', 'answered') ORDER BY at DESC LIMIT 1").first("state");
     state.lastCheck = now.toISOString();
     state.problem = forbidden || last === "refused" ? "permission" : silent && silent === turn.length ? "unreachable" : null;
   } catch (error) {
@@ -314,6 +368,7 @@ async function clean(env, now) {
   await tidy(env, now);  // it runs here too, because without a connection nothing else does
   const db = await database(env), old = new Date(+now - KEEP).toISOString();
   await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old),
+    db.prepare("DELETE FROM claims WHERE at < ? AND substr(comment_id, 1, 2) IN ('f:', 'g:', 'm:')").bind(new Date(+now - 2 * DAY).toISOString()),
     db.prepare("DELETE FROM numbers WHERE day < ?").bind(new Date(+now - 2 * KEEP).toISOString().slice(0, 10))]);
   await setSetting(env, "cleaned", now.toISOString().slice(0, 10));
 }
@@ -324,10 +379,14 @@ async function renewed(env, account, sealed, now) {
   if (age(account.renewedAt) < 7 * DAY || (account.triedAt && age(account.triedAt) < DAY)) return account;
   const next = { ...account, triedAt: now.toISOString() };
   try {
-    const { access_token: token } = account.host === HOSTS[0]
-      ? await graph(account, "GET", "refresh_access_token", { versioned: false, auth: false, query: { grant_type: "ig_refresh_token", access_token: account.token } })
-      : await graph(account, "GET", "oauth/access_token", { auth: false, query: { grant_type: "fb_exchange_token", client_id: account.appId, client_secret: account.appSecret, fb_exchange_token: account.token } });
-    if (token) Object.assign(next, { token, renewedAt: now.toISOString() });
+    // A system user's key can last forever, and an exchange could give one that ends.
+    if (account.host === HOSTS[1] && (await graph({ ...account, token: `${account.appId}|${account.appSecret}` }, "GET", "debug_token", { query: { input_token: account.token } })).data.expires_at === 0) next.renewedAt = now.toISOString();
+    else {
+      const { access_token: token } = account.host === HOSTS[0]
+        ? await graph(account, "GET", "refresh_access_token", { versioned: false, auth: false, query: { grant_type: "ig_refresh_token", access_token: account.token } })
+        : await graph(account, "GET", "oauth/access_token", { auth: false, query: { grant_type: "fb_exchange_token", client_id: account.appId, client_secret: account.appSecret, fb_exchange_token: account.token } });
+      if (token) Object.assign(next, { token, renewedAt: now.toISOString() });
+    }
   } catch { /* tomorrow again */ }
   await saveSealed(env, "connection", next, sealed);
   return next;
@@ -352,6 +411,13 @@ const platforms = {
   instagram: {
     knows: true,
     async prepare(env, account, post) {
+      if (post.images) {
+        // All of them or none: one that is refused stops the whole post.
+        const children = await Promise.all(JSON.parse(post.images).map((id) =>
+          graph(account, "POST", `${account.userId}/media`, { body: { image_url: fileUrl(env, id, "jpg"), is_carousel_item: true } })));
+        if (!children.every((c) => c.id)) throw new GraphError(200);
+        return { id: (await graph(account, "POST", `${account.userId}/media`, { body: { media_type: "CAROUSEL", children: children.map((c) => c.id).join(), caption: post.caption } })).id };
+      }
       const made = await graph(account, "POST", `${account.userId}/media`, { body: {
         media_type: "REELS", video_url: fileUrl(env, post.video, "mp4"), ...(post.cover ? { cover_url: fileUrl(env, post.cover, "jpg") } : {}),
         caption: post.caption, share_to_feed: true,
@@ -437,10 +503,12 @@ export async function publish(env, now = new Date()) {
   if (!posts.length) return 0;
   await db.prepare("UPDATE posts SET looked = ? WHERE id IN (SELECT value FROM json_each(?))").bind(+now, JSON.stringify(posts.map((p) => p.id))).run();
   const accounts = await connected(env);
+  let isHeavy = false;  // a carousel takes up to eleven requests to prepare: one a run, and nothing else beside it
   for (const post of posts) {
+    if (post.images && post.state === "waiting") { if (isHeavy) continue; isHeavy = true; }
     try { await step(env, accounts[post.platform], platforms[post.platform], post, now); } catch (error) { console.log(`post: ${error.message}`); }
   }
-  return posts.length;
+  return isHeavy ? Infinity : posts.length;
 }
 
 /// Whose account or page this is.
@@ -539,6 +607,7 @@ async function answerOn(env, reel, mediaId) {
 
 /// Once no other post needs them. A failed one may be sent again, so its files stay until they run out by themselves.
 async function dropFiles(env, post) {
+  if (post.images) { await Promise.all(JSON.parse(post.images).map((id) => dropFile(env, id))); return; }  // only on one platform
   if (!post.video) return;
   const needed = await (await database(env)).prepare("SELECT 1 FROM posts WHERE video = ? AND state NOT IN ('published', 'cancelled') LIMIT 1").bind(post.video).first();
   if (!needed) await Promise.all([post.video, post.cover].map((id) => id && dropFile(env, id)));
@@ -598,8 +667,8 @@ export async function measure(env, now = new Date()) {
   const state = saved || { next: null, left: [], refused: false, account: null };
   if (account && state.account && state.account !== account.userId) {
     // These are somebody else's numbers now, and a mix of the two would be nobody's.
-    await (await database(env)).batch(["DELETE FROM numbers WHERE media IN (SELECT id FROM media WHERE platform = 'instagram')", "DELETE FROM media WHERE platform = 'instagram'", "DELETE FROM days"].map((sql) => env.DB.prepare(sql)));
-    [state.left, state.next] = [[], null];
+    await (await database(env)).batch(["DELETE FROM numbers WHERE media IN (SELECT id FROM media WHERE platform = 'instagram')", "DELETE FROM media WHERE platform = 'instagram'", "DELETE FROM days", "DELETE FROM settings WHERE key = 'online'"].map((sql) => env.DB.prepare(sql)));
+    [state.left, state.next, state.onlineDay] = [[], null, null];
   }
   if (account) state.account = account.userId;
   if (!state.left.length && state.next && now < new Date(state.next)) return;
@@ -624,6 +693,7 @@ export async function measure(env, now = new Date()) {
           ...data.flatMap((m) => [about(String(m.id), "instagram", m.caption, m.permalink, new Date(m.timestamp).toISOString()), write(String(m.id), { likes: whole(m.like_count), comments: whole(m.comments_count) })]),
         ]);
         todo.push(...data.map((m) => ["instagram", String(m.id)]));
+        if (state.onlineDay !== day) { state.onlineDay = day; await online(env, account, now); }
       }
       if (facebook) {
         const { results } = await db.prepare("SELECT external_id, caption, url, published_at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL ORDER BY published_at DESC LIMIT 20").all();
@@ -645,6 +715,17 @@ export async function measure(env, now = new Date()) {
     [state.left, state.next] = [[], new Date(+now + HOUR / 2).toISOString()];
   }
   await setSetting(env, "measure", state);
+}
+
+/// How many followers were online, hour by hour, for the last month. Small accounts are refused, and then nothing changes.
+/// Without a range Instagram gives only the last two days, which are still empty. Its days are Pacific, and end at `end_time`.
+async function online(env, account, now) {
+  try {
+    const { data = [] } = await graph(account, "GET", `${account.userId}/insights`, { query: { metric: "online_followers", period: "lifetime", since: String(Math.floor(+now / 1000) - 29 * 86400), until: String(Math.floor(+now / 1000)) } });
+    const hours = (data[0]?.values || []).flatMap(({ value, end_time: end }) => Object.entries(value || {})
+      .map(([hour, n]) => [Math.round((Date.parse(end) - DAY) / HOUR) + Number(hour), whole(n)])).filter(([at, n]) => Number.isFinite(at) && n !== null);
+    if (hours.length) await setSetting(env, "online", hours);
+  } catch (error) { if (!(error instanceof GraphError)) throw error; }
 }
 
 /// null when Instagram gives nothing for this post, for example without the permission for numbers.
@@ -675,6 +756,9 @@ const LIMITS = { opening: 640, openingButton: 20, gate: 640, gateButton: 20, fin
 const goodTexts = (t) => !!t && Object.entries(LIMITS).every(([k, longest]) => text(t[k], longest))
   && Array.isArray(t.publicReplies) && t.publicReplies.length <= 5 && t.publicReplies.every((s) => text(s, 300));
 
+const goodAuto = (a) => a == null || (typeof a.messages === "boolean" && typeof a.comments === "boolean" && !Number.isNaN(Date.parse(a.since))
+  && Array.isArray(a.commentReplies) && a.commentReplies.length <= 5 && a.commentReplies.every((s) => text(s, 300)));
+
 function goodLink(value) {
   if (typeof value !== "string" || value.length > 1000) return false;
   try {
@@ -693,7 +777,8 @@ const refuse = (error) => json({ ok: false, error }, 400);
 const FILE = /^[0-9a-f]{32}$/;
 const goodPost = (p) => !!p && UUID.test(p.reel) && Object.hasOwn(platforms, p.platform) && Number.isSafeInteger(p.attempt) && p.attempt > 0
   && (p.account == null || /^\d{1,40}$/.test(p.account)) && !Number.isNaN(Date.parse(p.due)) && typeof p.caption === "string" && p.caption.length <= 2200
-  && FILE.test(p.video) && (p.cover === null || FILE.test(p.cover));
+  && (p.images == null ? FILE.test(p.video) && (p.cover === null || FILE.test(p.cover))
+    : p.platform === "instagram" && p.video == null && p.cover == null && Array.isArray(p.images) && p.images.length >= 2 && p.images.length <= 10 && p.images.every((f) => FILE.test(f)));
 
 /// Addresses with a name in them.
 const named = [
@@ -720,16 +805,16 @@ const named = [
     const before = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
     if (!before || (p.attempt > before.attempt && !["publishing", "confirming", "published", "unknown"].includes(before.state))) {
       // Another platform may have finished with them, or this may be a new service.
-      const files = await Promise.all([p.video, p.cover].map((f) => !f || env.VIDEOS.get(`${f}:meta`, "json")));
+      const files = await Promise.all([p.video, p.cover, ...(p.images || [])].map((f) => !f || env.VIDEOS.get(`${f}:meta`, "json")));
       if (!files.every(Boolean)) return refuse("no file");
     }
     // A newer order takes the place of an older one, but never of one that has started.
     await db.prepare(
-      `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover, account) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?)
+      `INSERT INTO posts (id, reel, platform, attempt, due, state, touched, caption, video, cover, account, images) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET reel = excluded.reel, platform = excluded.platform, attempt = excluded.attempt, due = excluded.due, state = 'waiting',
-         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0, account = excluded.account
+         touched = excluded.touched, caption = excluded.caption, video = excluded.video, cover = excluded.cover, tries = 0, container = NULL, error = NULL, looked = 0, account = excluded.account, images = excluded.images
        WHERE excluded.attempt > posts.attempt AND posts.state NOT IN ('publishing', 'confirming', 'published', 'unknown')`,
-    ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video, p.cover, account).run();
+    ).bind(id, p.reel, p.platform, p.attempt, due, new Date().toISOString(), p.caption, p.video ?? null, p.cover ?? null, account, p.images ? JSON.stringify(p.images) : null).run();
     const now = await db.prepare("SELECT attempt, state FROM posts WHERE id = ?").bind(id).first();
     const taken = now.attempt === p.attempt && now.state !== "cancelled";
     return json({ ok: taken, state: now.state, attempt: now.attempt }, taken ? 200 : 409);
@@ -754,10 +839,12 @@ const named = [
        ON CONFLICT (id) DO UPDATE SET state = 'cancelled', attempt = excluded.attempt, touched = excluded.touched
        WHERE excluded.attempt >= posts.attempt AND (posts.state IN ('waiting', 'preparing', 'ready', 'failed', 'missed', 'cancelled') OR (posts.state = 'unknown' AND ?))`,
     ).bind(id, attempt, new Date().toISOString(), sure ? 1 : 0).run();
-    const now = await db.prepare("SELECT state, attempt, video, cover FROM posts WHERE id = ?").bind(id).first();
+    const now = await db.prepare("SELECT state, attempt, video, cover, images FROM posts WHERE id = ?").bind(id).first();
     if (now.state !== "cancelled") return json({ ok: false, state: now.state, attempt: now.attempt }, 409);
-    await dropFiles(env, now);
-    return json({ ok: true });
+    // Taken back to be changed: the same video will most likely go out. If it does not, it runs out by itself.
+    const kept = new URL(req.url).searchParams.get("keep") === "1";
+    if (!kept) await dropFiles(env, now);
+    return json({ ok: true, kept });
   }],
 ];
 
@@ -772,8 +859,8 @@ const routes = {
     if (more) { const cut = numbers.at(-1).day; numbers = numbers.filter((n) => n.day !== cut); }
     const { results: days } = await db.prepare("SELECT day, followers FROM days WHERE day >= ? ORDER BY day LIMIT 400").bind(since).all();
     const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 500").all();
-    const [state] = await settings(env, "measure");
-    return json({ ok: true, more, account: state?.account ?? null, refused: !!state?.refused, days, media, numbers });
+    const [state, online] = await settings(env, "measure", "online");
+    return json({ ok: true, more, online, account: state?.account ?? null, refused: !!state?.refused, days, media, numbers });
   },
   async "GET /posts"(env) {
     const db = await database(env);
@@ -802,7 +889,7 @@ const routes = {
     return json({ ok: true });
   },
   async "PUT /rules"(env, body) {
-    if (!goodTexts(body?.texts)) return refuse("texts");
+    if (!goodTexts(body?.texts) || !goodAuto(body.auto)) return refuse("texts");
     if (!Array.isArray(body.reels) || body.reels.length > 1000) return refuse("reels");
     // One bad line must not stop the others, or keep a reel that was just turned off answering.
     const [reels, bad] = [body.reels.filter(goodReel), body.reels.filter((r) => !goodReel(r))];
@@ -812,7 +899,7 @@ const routes = {
       const rule = reels.find((r) => r.id === reel);
       if (rule && !rule.mediaIds.includes(id)) rule.mediaIds.push(id);
     }
-    await setSetting(env, "rules", { at: crypto.randomUUID(), texts: body.texts, reels });
+    await setSetting(env, "rules", { at: crypto.randomUUID(), texts: body.texts, auto: body.auto ?? null, reels });
     return json({ ok: true, reels: reels.length, bad: bad.map((r) => String(r?.id ?? "").slice(0, 36)) });
   },
   async "PUT /connection"(env, body) {
@@ -865,7 +952,10 @@ const routes = {
     const username = url.searchParams.get("username");
     if (!text(username, 100)) return refuse("username");
     const db = await database(env);
-    await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
+    await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), 
+      // Those with a person's number in them go whole. The rest only lose the name: a comment is not answered twice.
+      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('f:', 'g:', 't:')").bind(username),
+      db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
     return json({ ok: true });
   },
   async "GET /media"(env) {
@@ -881,7 +971,7 @@ const routes = {
 const PRIVACY = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>سياسة الخصوصية</title>
 <h1>سياسة الخصوصية</h1>
 <p>الخدمة دي بيشغلها صاحب حساب إنستجرام اللي علّقت عنده، عشان ترد على التعليقات وتبعت الملف المطلوب.</p>
-<p>بنحفظ اسم المستخدم ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
+<p>بنحفظ اسم المستخدم ورقم حسابه عند إنستجرام ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. الرسايل الخاصة بنقراها عشان نعرف طلبت ملف ولا لأ، ومش بنحفظ نصها. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
 <p>لو عايز بياناتك تتمسح قبل كده، ابعت رسالة خاصة لصاحب الحساب واطلب ده، وهو يقدر يمسحها.</p></html>`;
 
 const nothing = (status) => new Response(null, { status });
@@ -917,6 +1007,7 @@ export default {
     // Posts first. The two share one run's limits, so fewer comments are answered when there are posts.
     ctx.waitUntil((async () => {
       const busy = await publish(env).catch((error) => { console.log(`posts: ${error.message}`); return 1; });
+      if (busy === Infinity) return;
       const looked = await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => { console.log(`check: ${error.message}`); return []; });
       // Numbers can wait for a minute with nothing else in it.
       if (!looked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));

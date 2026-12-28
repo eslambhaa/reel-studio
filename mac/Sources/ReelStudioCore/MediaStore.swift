@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-public enum MediaError: Error, Equatable { case notAVideo, notAnImage, noSpace, failed }
+public enum MediaError: Error, Equatable { case notAVideo, notAnImage, badShape, noSpace, failed }
 
 /// The app's own copy of every video and cover: what was approved stays as it was, whatever happens to the original.
 /// Files are in media/<reel id>/ beside the database, and stored paths are relative to that folder's parent.
@@ -26,9 +26,6 @@ public struct MediaStore: Sendable {
   private var root: URL { directory.appending(path: "media") }
   func folder(of reel: UUID) -> URL { root.appending(path: reel.uuidString) }
 
-  /// The converted video, until all of it is at the service.
-  public func outgoing(_ reel: UUID) -> URL { folder(of: reel).appending(path: "outgoing.mp4") }
-
   /// nil for a path that would leave the media folder.
   public func url(_ path: String) -> URL? {
     let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -38,9 +35,11 @@ public struct MediaStore: Sendable {
     return directory.appending(path: path)
   }
 
+  public func isThere(_ path: String) -> Bool { url(path).map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+
   /// The chosen cover, else a frame of the video.
   public func picture(of reel: Reel) -> URL? {
-    [reel.coverPath.flatMap(url), folder(of: reel.id).appending(path: "frame.jpg")].compactMap(\.self)
+    [reel.coverPath.flatMap(url), reel.slides.first.flatMap(url), folder(of: reel.id).appending(path: "frame.jpg")].compactMap(\.self)
       .first { FileManager.default.fileExists(atPath: $0.path) }
   }
 
@@ -53,8 +52,43 @@ public struct MediaStore: Sendable {
       let seen = CGRect(origin: .zero, size: size).applying(turn)
       let seconds = try await asset.load(.duration).seconds
       guard try await asset.load(.isPlayable), seconds.isFinite, seconds > 0 else { throw MediaError.notAVideo }
-      return VideoInfo(seconds: seconds, width: Int(seen.width.rounded()), height: Int(seen.height.rounded()))
+      let bytes = try file.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      let sounds = try await asset.loadTracks(withMediaType: .audio)
+      return VideoInfo(
+        seconds: seconds, width: Int(seen.width.rounded()), height: Int(seen.height.rounded()), bytes: bytes,
+        hasGoodFormat: try await isForMeta(track, sounds), hasHiddenCut: try await hidesACut(track, sounds))
     } catch { throw MediaError.notAVideo }
+  }
+
+  /// H.264 or HEVC, 23 to 60 frames a second, and AAC sound: Meta's list on 2026-12-28.
+  /// One sound: here all of them play together, and nobody says which one a platform would take.
+  private static func isForMeta(_ picture: AVAssetTrack, _ sounds: [AVAssetTrack]) async throws -> Bool {
+    let (formats, rate) = try await picture.load(.formatDescriptions, .nominalFrameRate)
+    guard formats.allSatisfy({ [kCMVideoCodecType_H264, kCMVideoCodecType_HEVC].contains($0.mediaSubType.rawValue) }),
+      (23...60).contains(rate.rounded())
+    else { return false }
+    // Phones add the same sound again in another format, and turn that one off.
+    var heard = 0
+    for sound in sounds where try await sound.load(.isEnabled) {
+      heard += 1
+      let kinds = try await sound.load(.formatDescriptions).map(\.mediaSubType.rawValue)
+      guard kinds.allSatisfy({ [kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE].contains($0) }) else { return false }
+    }
+    return heard < 2
+  }
+
+  /// Some apps cut a video by only noting which part to play.
+  private static func hidesACut(_ picture: AVAssetTrack, _ sounds: [AVAssetTrack]) async throws -> Bool {
+    for track in [picture] + sounds {
+      let played = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.source)
+      guard played.count == 1, let part = played.first else { return true }
+      guard try await track.load(.canProvideSampleCursors), let first = track.makeSampleCursorAtFirstSampleInDecodeOrder(),
+        let last = track.makeSampleCursorAtLastSampleInDecodeOrder()
+      else { continue }
+      // Half a second: sound and picture never end at the very same moment.
+      if (part.start - first.presentationTimeStamp).seconds > 0.5 || (last.presentationTimeStamp - part.end).seconds > 0.5 { return true }
+    }
+    return false
   }
 
   /// Copies the video in, all of it or nothing, and returns the path to store.
@@ -94,6 +128,29 @@ public struct MediaStore: Sendable {
     let name = "cover-\(UUID()).jpg"
     try Self.disk { try FileManager.default.createDirectory(at: folder(of: reel), withIntermediateDirectories: true) }
     try Self.writeJPEG(picture, to: folder(of: reel).appending(path: name))
+    return "media/\(reel.uuidString)/\(name)"
+  }
+
+  /// A picture of a carousel. Instagram takes from 4:5 to 1.91:1.
+  public func addSlide(_ image: URL, to reel: UUID) async throws -> String {
+    let options =
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1440,
+      ] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+      let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    else { throw MediaError.notAnImage }
+    let ratio = Double(picture.width) / Double(picture.height)
+    guard (0.797...1.913).contains(ratio) else { throw MediaError.badShape }
+    let folder = folder(of: reel)
+    let isNew = !FileManager.default.fileExists(atPath: folder.path)
+    try Self.disk {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      if isNew { try Data().write(to: mark(folder)) }
+    }
+    let name = "slide-\(UUID()).jpg"
+    try Self.writeJPEG(picture, to: folder.appending(path: name))
     return "media/\(reel.uuidString)/\(name)"
   }
 

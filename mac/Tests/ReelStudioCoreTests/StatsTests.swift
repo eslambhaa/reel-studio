@@ -100,6 +100,9 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
     var numbers = AccountNumbers(media: [media("a", daysAgo: 40)], numbers: [line(2, "a", nil), line(1, "a", nil), line(0, "a", nil)])
     (numbers.numbers[0].comments, numbers.numbers[1].comments, numbers.numbers[2].comments) = (50, 57, 60)
     let stats = Stats(numbers, files: [], period: .week, now: now)
+    var fallen = numbers
+    (fallen.numbers[0].comments, fallen.numbers[1].comments, fallen.numbers[2].comments) = (100, 60, 75)
+    #expect(Stats(fallen, files: [], period: .week, now: now).comments.total == 15, "deleted ones do not hide the new")
     #expect(stats.comments.total == 10 && stats.comments.points.suffix(2).map(\.value) == [7, 3] && stats.views.total == nil)
   }
 
@@ -127,7 +130,7 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
       entry(9, one, "", .fileSent), entry(10, one, "today", .sent, daysAgo: 0),
     ]
     let journey = Journey(log, period: .week, now: now)
-    #expect([journey.wrote, journey.messaged, journey.got] == [4, 3, 2] && journey.files == [one: 1, two: 1])
+    #expect([journey.wrote, journey.messaged, journey.got] == [4, 3, 3] && journey.files == [one: 2, two: 1], "one of them without a name")
     #expect(Journey([], period: .week, now: now).wrote == 0)
   }
 

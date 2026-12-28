@@ -4,18 +4,25 @@ public struct VideoInfo: Equatable, Codable, Sendable {
   public let seconds: Double
   public let width: Int
   public let height: Int
+  public let bytes: Int
+  /// Picture, sound and speed are of the kinds Instagram and Facebook take.
+  public let hasGoodFormat: Bool
+  /// Something was cut off, and is still inside the file. A platform that reads the file its own way would show it.
+  public let hasHiddenCut: Bool
 
-  public init(seconds: Double, width: Int, height: Int) {
+  public init(seconds: Double, width: Int, height: Int, bytes: Int = 0, hasGoodFormat: Bool = true, hasHiddenCut: Bool = false) {
     (self.seconds, self.width, self.height) = (seconds, width, height)
+    (self.bytes, self.hasGoodFormat, self.hasHiddenCut) = (bytes, hasGoodFormat, hasHiddenCut)
   }
 }
 
 /// What stands between a draft and approval. Cases for Windows too: shared/cases/reel-check.json.
-/// File size, frame rate and codecs are left to the video conversion that comes with publishing.
+/// The user's video is never changed, so whatever a platform would refuse is said here, before it is approved.
 public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case noVideo, tooShort
   case tooLong(Platform)
   case notVertical
+  case tooWide, tooLarge, tooHeavy, badFormat, hiddenCut, badFacebookShape
   case badYouTubeTitle, badYouTubeCaption
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
@@ -23,13 +30,14 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
-      .notVertical, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
+      .notVertical, .tooWide, .tooLarge, .tooHeavy, .badFormat, .hiddenCut, .badFacebookShape, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
       .linkWithoutKeyword, .keywordTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
 
-  /// A wide video can go out, cropped or with bars. Everything else would be refused or useless.
-  public var blocks: Bool { self != .notVertical }
+  /// A wide video can go out, cropped or with bars. For a heavy one Meta names a limit and no refusal.
+  /// Everything else would be refused or useless.
+  public var blocks: Bool { self != .notVertical && self != .tooHeavy }
 
   /// The name in the shared cases.
   var name: String {
@@ -51,13 +59,33 @@ extension Platform {
 
 extension ReelDraft {
   public static let captionLimit = 2200
+  /// Instagram's, across: 2K goes out and 4K does not.
+  static let widest = 1920
+  /// Instagram's, in bits a second.
+  static let heaviest = 25_000_000.0
+
+  /// At least 540 by 960, and from 16:9 to 9:16. Exports are often a few points off, so one in a hundred is let through.
+  static func isForFacebook(_ video: VideoInfo) -> Bool {
+    let (short, long) = (min(video.width, video.height), max(video.width, video.height))
+    return short >= 540 && long >= 960 && Double(long) <= Double(short) * 16 / 9 * 1.01
+  }
 
   public func problems(video: VideoInfo?, now: Date) -> [ReelProblem] {
     var found: Set<ReelProblem> = []
-    if let video {
+    if reel.isCarousel {
+      // The pictures were checked when they were chosen.
+    } else if let video {
       if video.seconds < 3 { found.insert(.tooShort) }
       for platform in platforms where video.seconds > platform.longestSeconds { found.insert(.tooLong(platform)) }
       if video.width >= video.height { found.insert(.notVertical) }
+      if platforms.contains(.instagram), video.width > Self.widest { found.insert(.tooWide) }
+      if platforms.contains(.instagram), Double(video.bytes) * 8 > video.seconds * Self.heaviest { found.insert(.tooHeavy) }
+      if platforms.contains(.facebook), !Self.isForFacebook(video) { found.insert(.badFacebookShape) }
+      if platforms.contains(where: \.isPublishedByService) {
+        if video.bytes > Upload.largest { found.insert(.tooLarge) }
+        if !video.hasGoodFormat { found.insert(.badFormat) }
+        if video.hasHiddenCut { found.insert(.hiddenCut) }
+      }
     } else {
       found.insert(.noVideo)
     }
@@ -65,10 +93,11 @@ extension ReelDraft {
     if platforms.contains(.youtube), title.isEmpty || title.count > 100 || title.contains(where: "<>".contains) {
       found.insert(.badYouTubeTitle)
     }
-    if platforms.contains(.youtube), reel.caption.contains(where: "<>".contains) { found.insert(.badYouTubeCaption) }
-    if reel.caption.utf16.count > Self.captionLimit { found.insert(.captionTooLong) }
-    if CaptionMarks.count("#", in: reel.caption) > 30 { found.insert(.tooManyHashtags) }
-    if CaptionMarks.count("@", in: reel.caption) > 20 { found.insert(.tooManyMentions) }
+    let captions = platforms.isEmpty ? [reel.caption] : platforms.map(reel.caption(for:))
+    if platforms.contains(.youtube), reel.caption(for: .youtube).contains(where: "<>".contains) { found.insert(.badYouTubeCaption) }
+    if captions.contains(where: { $0.utf16.count > Self.captionLimit }) { found.insert(.captionTooLong) }
+    if captions.contains(where: { CaptionMarks.count("#", in: $0) > 30 }) { found.insert(.tooManyHashtags) }
+    if captions.contains(where: { CaptionMarks.count("@", in: $0) > 20 }) { found.insert(.tooManyMentions) }
     let hasKeyword = !(reel.replyKeyword ?? "").allSatisfy(\.isWhitespace)
     if hasKeyword && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
     if !hasKeyword && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }

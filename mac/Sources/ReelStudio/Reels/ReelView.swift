@@ -36,8 +36,12 @@ struct ReelView: View {
       }
       HStack(alignment: .top, spacing: 16) {
         VStack(spacing: 12) {
-          ReelPlayer(video: editor.videoURL, picture: editor.library.media.picture(of: editor.entry.reel))
-          if !editor.isLocked {
+          if editor.entry.reel.isCarousel {
+            Slides(files: editor.entry.reel.slides.map(editor.library.media.url))
+          } else {
+            ReelPlayer(video: editor.videoURL, picture: editor.library.media.picture(of: editor.entry.reel))
+          }
+          if !editor.isLocked && !editor.entry.reel.isCarousel {
             Button {
               isChoosingCover = true
             } label: {
@@ -59,6 +63,7 @@ struct ReelView: View {
             Text("\(editor.draft.reel.caption.utf16.count) من \(ReelDraft.captionLimit) حرف")
               .font(.plex(13)).foregroundStyle(.token(.muted))
             if !editor.isLocked { CaptionSuggestion(draft: $editor.draft) }
+            OtherCaptions(draft: $editor.draft)
           }
           Card("الرد على الكومنتات", .reply) {
             LabeledField(
@@ -76,7 +81,11 @@ struct ReelView: View {
               PublishRows(model: model, entry: editor.entry, library: editor.library)
             } else {
               ForEach(editor.entry.posts.compactMap(\.failureText), id: \.self) { WarningRow(text: $0, isBad: true) }
+              if editor.entry.reel.isCarousel {
+                Note("الكاروسيل بينزل على إنستجرام بس.")
+              } else {
               PlatformRows(draft: $editor.draft, hasYouTube: model.publisher.channel != nil)
+              }
             }
           }
         }
@@ -95,7 +104,8 @@ struct ReelView: View {
         }
         .buttonStyle(QuietButton())
         .popover(isPresented: $isPickingTime) {
-          TimePicker(date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime)
+          TimePicker(
+            date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime, best: model.bestTime.next(after: model.now))
         }
         Button("انشر دلوقتي") { isPublishing = true }.buttonStyle(QuietButton())
           .disabled(!editor.canPublishNow(at: model.now) || !editor.draft.platforms.contains(where: \.isAutomatic))

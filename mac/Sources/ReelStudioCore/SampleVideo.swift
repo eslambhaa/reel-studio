@@ -1,14 +1,27 @@
 #if DEBUG
   import AVFoundation
+  import VideoToolbox
 
   /// A short one-colour video, for tests and the demo.
   public enum SampleVideo {
+    /// Encodes on the processor. macOS itself crashed twice while the Mac's video chip encoded a hard video.
+    private static let withoutTheChip: [String: Bool] = [
+      kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false
+    ]
+
+    /// Slow, blocking work on a thread of its own. On Swift's few shared threads it stops everything.
+    private static func away(_ work: @escaping @Sendable () throws -> Void) async throws {
+      try await withCheckedThrowingContinuation { done in
+        DispatchQueue(label: "video", qos: .utility).async { done.resume(with: Result(catching: work)) }
+      }
+    }
+
     public static func make(
       at file: URL, seconds: Double, width: Int, height: Int, rotated: Bool = false, red: Double = 0.2,
       green: Double = 0.4, blue: Double = 0.6, sound: Bool = false, noise: Int = 0, half: Bool = false
     ) async throws {
       nonisolated(unsafe) let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
-      try await VideoConverter.away {
+      try await away {
         try write(
           with: writer, seconds: seconds, width: width, height: height, rotated: rotated, red: red, green: green,
           blue: blue, sound: sound, noise: noise, half: half)
@@ -23,9 +36,12 @@
     ) throws {
       var settings: [String: Any] = [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-        AVVideoEncoderSpecificationKey: VideoConverter.withoutTheChip,
+        AVVideoEncoderSpecificationKey: withoutTheChip,
       ]
-      if noise > 0 { settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: 60_000_000] }
+      // One whole picture at the start and none after it, so a cut without encoding always hides what came before.
+      var compression: [String: Any] = [AVVideoMaxKeyFrameIntervalKey: 100_000]
+      if noise > 0 { compression[AVVideoAverageBitRateKey] = 60_000_000 }
+      settings[AVVideoCompressionPropertiesKey] = compression
       let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
       // How phones store vertical video: a wide picture and a quarter turn.
       if rotated { input.transform = CGAffineTransform(rotationAngle: .pi / 2) }
@@ -46,8 +62,8 @@
       let pixel = [UInt8(blue * 255), UInt8(green * 255), UInt8(red * 255), 255]
       for y in 0..<height { for x in 0..<width * 4 { bytes[y * row + x] = half && x >= width * 2 ? 0 : pixel[x % 4] } }
       CVPixelBufferUnlockBaseAddress(buffer, [])
-      // The first frame, and one just before the end, are enough to fill the time. Noise is new in every frame.
-      for time in noise > 0 ? (0..<Int(seconds * 30)).map({ Double($0) / 30 }) : [0, max(seconds - 0.1, 0.1)] {
+      // Noise is new in every frame.
+      for time in (0..<Int(seconds * 30)).map({ Double($0) / 30 }) {
         if noise > 0 {
           CVPixelBufferLockBaseAddress(buffer, [])
           arc4random_buf(CVPixelBufferGetBaseAddress(buffer)!, row * height)

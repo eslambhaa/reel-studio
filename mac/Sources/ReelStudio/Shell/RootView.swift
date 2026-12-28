@@ -41,6 +41,8 @@ struct RootView: View {
     } else if let library = model.library, model.isLoaded {
       switch model.screen {
       case .newReel: NewReelView(model: model, new: model.newReel, media: library.media)
+      case .carousel: CarouselView(model: model, form: model.carousel)
+      case .batch: BatchView(model: model, form: model.batch, media: library.media)
       case .reel(let id):
         if let entry = model.entries.first(where: { $0.id == id }) {
           ReelView(model: model, entry: entry, library: library).id(id)

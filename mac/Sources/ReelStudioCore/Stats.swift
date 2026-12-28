@@ -33,6 +33,8 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
   public var days: [Day]
   public var media: [Media]
   public var numbers: [Line]
+  /// Pairs: an hour, counted from 1970, and how many followers were online in it.
+  public var online: [[Int]]?
 
   public init(more: Bool = false, days: [Day] = [], media: [Media] = [], numbers: [Line] = []) {
     (self.more, self.days, self.media, self.numbers) = (more, days, media, numbers)
@@ -74,7 +76,7 @@ public struct Stats: Sendable {
 
     /// How much more than before, as a part of it.
     public var change: Double? {
-      guard let total, let totalBefore, totalBefore > 0 else { return nil }
+      guard let total, let totalBefore, totalBefore > 0, total >= 0 else { return nil }
       return Double(total - totalBefore) / Double(totalBefore)
     }
   }
@@ -130,7 +132,7 @@ public struct Stats: Sendable {
     let lines = Dictionary(grouping: numbers.numbers, by: \.media).mapValues { $0.sorted { $0.day < $1.day } }
 
     /// What a post had when it was first seen was gained before, unless it had just gone out.
-    func gained(_ count: KeyPath<AccountNumbers.Line, Int?>) -> (series: Series, byMedia: [String: [(day: String, gained: Int)]], last: [String: Int]) {
+    func gained(_ count: KeyPath<AccountNumbers.Line, Int?>, canFall: Bool = false) -> (series: Series, byMedia: [String: [(day: String, gained: Int)]], last: [String: Int]) {
       var gains: [String: Int] = [:]
       var byMedia: [String: [(day: String, gained: Int)]] = [:]
       var latest: [String: Int] = [:]
@@ -151,7 +153,8 @@ public struct Stats: Sendable {
             byMedia[id, default: []].append((line.day, more))
             measured.insert(line.day)
           }
-          last = max(number, last ?? 0)
+          // Comments can be deleted, and the next ones are new all the same. Views only ever grow.
+          last = canFall ? number : max(number, last ?? 0)
         }
         latest[id] = last
       }
@@ -159,7 +162,7 @@ public struct Stats: Sendable {
       if let first = seen.min() { measured.remove(first) }
       return (series(gains, isMeasured: measured.contains, wasSeen: seen.contains), byMedia, latest)
     }
-    let (viewed, commented) = (gained(\.views), gained(\.comments))
+    let (viewed, commented) = (gained(\.views), gained(\.comments, canFall: true))
     (views, comments) = (viewed.series, commented.series)
 
     let fileDays = Dictionary(grouping: files.map(NumberDay.name), by: \.self).mapValues(\.count)
@@ -210,19 +213,24 @@ public struct Journey: Equatable, Sendable {
     let today = NumberDay.calendar.startOfDay(for: now)
     let start = NumberDay.adding(-period.rawValue, to: today)
     // The names of those from long ago are gone, so they cannot be told apart.
-    let visits = Dictionary(grouping: log.filter { $0.at >= start && $0.at < today && !$0.username.isEmpty }) {
+    let recent = log.filter { $0.at >= start && $0.at < today && $0.result != .answered }
+    let visits = Dictionary(grouping: recent.filter { !$0.username.isEmpty }) {
       Visit(rule: $0.ruleID, name: $0.username)
     }.mapValues { Set($0.map(\.result)) }
     wrote = visits.count
     messaged = visits.values.count { $0 != [.failed] }
     let done = visits.filter { $0.value.contains(.fileSent) }.keys
-    (got, files) = (done.count, Dictionary(grouping: done, by: \.rule).mapValues(\.count))
+    // Instagram did not say who pressed: someone who got the file all the same.
+    let unnamed = now.timeIntervalSince(start) <= 91 * 86400 ? recent.filter { $0.username.isEmpty && $0.result == .fileSent } : []
+    got = min(messaged, done.count + unnamed.count)
+    files = Dictionary(grouping: done.map(\.rule) + unnamed.map(\.ruleID), by: \.self).mapValues(\.count)
   }
 }
 
 extension ReelStore {
   public func absorb(_ numbers: AccountNumbers) throws {
     try database.transaction {
+      if let online = numbers.online { try set(online, for: .online) }
       for day in numbers.days {
         try database.run(
           "INSERT OR REPLACE INTO account_days (day, followers) VALUES (?, ?)", [.text(day.day), SQLValue(day.followers)])
@@ -251,22 +259,44 @@ extension ReelStore {
     guard known != account else { return false }
     try database.transaction {
       if known != nil {
-        for table in ["account_days", "account_media", "media_numbers"] { try database.execute("DELETE FROM \(table)") }
+        try database.execute("DELETE FROM account_days")
+        try forgetNumbers(where: "platform != 'youtube'")
       }
+      try set([[Int]]?.none, for: .online)
       try set(account, for: .numbersAccount)
     }
     return known != nil
   }
 
+  private func forgetNumbers(where which: String) throws {
+    try database.execute("DELETE FROM media_numbers WHERE media IN (SELECT id FROM account_media WHERE \(which))")
+    try database.execute("DELETE FROM account_media WHERE \(which)")
+  }
+
+  /// YouTube is asked from this Mac, four times a day at most. Another channel's numbers take the place of the last one's.
+  public func isTimeForYouTube(_ channel: String, at now: Date) throws -> Bool {
+    let (known, last) = (try setting(.numbersChannel, as: String.self), try setting(.numbersChannelAt, as: Date.self))
+    return known != channel || last.map { abs(now.timeIntervalSince($0)) >= 6 * 3600 } ?? true
+  }
+
+  public func absorbYouTube(_ numbers: AccountNumbers, of channel: String, at now: Date) throws {
+    try database.transaction {
+      if try setting(.numbersChannel, as: String.self) != channel { try forgetNumbers(where: "platform = 'youtube'") }
+      try set(channel, for: .numbersChannel)
+      try set(now, for: .numbersChannelAt)
+    }
+    try absorb(numbers)
+  }
+
   /// The day to ask the service from: the last one it gave, which may not have been over.
   public func lastNumberDay() throws -> String {
-    try database.query("SELECT MAX(day) FROM media_numbers") { $0.text(0) }.first.flatMap(\.self) ?? "2026-01-01"
+    try database.query("SELECT MAX(day) FROM media_numbers WHERE media NOT IN (SELECT id FROM account_media WHERE platform = 'youtube')") { $0.text(0) }.first.flatMap(\.self) ?? "2026-01-01"
   }
 
   /// Enough for the longest period, the one before it, and the day before that.
   public func numbers(at now: Date) throws -> AccountNumbers {
     let since = NumberDay.name(NumberDay.adding(-Stats.Period.quarter.rawValue * 2 - 1, to: now))
-    return AccountNumbers(
+    var all = AccountNumbers(
       days: try database.query("SELECT day, followers FROM account_days WHERE day >= ? ORDER BY day", [.text(since)]) {
         AccountNumbers.Day(day: try $0.requiredText(0), followers: $0.optionalInteger(1))
       },
@@ -289,6 +319,8 @@ extension ReelStore {
           (row.optionalInteger(3), row.optionalInteger(4), row.optionalInteger(5), row.optionalInteger(6))
         return line
       })
+    all.online = try setting(.online, as: [[Int]].self)
+    return all
   }
 
   public func filesSent(since: Date) throws -> [Date] {

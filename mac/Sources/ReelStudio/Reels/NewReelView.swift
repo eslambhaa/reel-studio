@@ -38,7 +38,7 @@ struct NewReelView: View {
               isOn: $new.draft.reel.followersOnly)
           }
           Card("ينزل فين وإمتى", .calendar) {
-            TimeField(date: $new.draft.scheduledAt, now: model.now)
+            TimeField(date: $new.draft.scheduledAt, now: model.now, best: model.bestTime.next(after: model.now))
             PlatformRows(draft: $new.draft, hasYouTube: model.publisher.channel != nil)
           }
         }
@@ -144,7 +144,7 @@ private struct VideoWell: View {
   private func videoProblems(_ info: VideoInfo) -> [ReelProblem] {
     new.draft.problems(video: info, now: .now).filter { problem in
       switch problem {
-      case .tooShort, .tooLong, .notVertical: true
+      case .tooShort, .tooLong, .notVertical, .tooWide, .tooLarge, .tooHeavy, .badFormat, .hiddenCut, .badFacebookShape: true
       default: false
       }
     }

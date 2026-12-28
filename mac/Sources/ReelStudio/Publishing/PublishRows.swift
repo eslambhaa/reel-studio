@@ -67,6 +67,14 @@ struct PublishRows: View {
           }
         }
         .frame(minHeight: 44)
+        if post.isBeingMadeReady(at: .now) {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("وصل لخدمتك، و\(post.platform.title) بيجهّز الفيديو. دقايق وينزل لوحده، حتى لو قفلت التطبيق.")
+              .font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
+          }
+          .accessibilityElement(children: .combine)
+        }
         if let text = post.failureText { WarningRow(text: text, isBad: true) }
         actions(post)
       }
@@ -140,7 +148,7 @@ struct PublishRows: View {
       Button("احفظ الفيديو") { saveVideo() }
       Button("انسخ الكابشن") {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.reel.caption, forType: .string)
+        NSPasteboard.general.setString(entry.reel.caption(for: .tiktok), forType: .string)
       }
       Button("افتح تيك توك") {
         if let url = URL(string: "https://www.tiktok.com/tiktokstudio/upload") { NSWorkspace.shared.open(url) }

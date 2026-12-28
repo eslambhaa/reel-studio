@@ -1,4 +1,5 @@
 #if DEBUG  // SampleVideo is not in release builds
+  import AVFoundation
   import CoreGraphics
   import Foundation
   import ImageIO
@@ -47,6 +48,41 @@
         let info = try await MediaStore.info(of: video(in: outside, seconds: 1, width: 160, height: 90, rotated: true))
         #expect(info.width == 90 && info.height == 160)
         #expect(abs(info.seconds - 1) < 0.2)
+      }
+    }
+
+    /// Cut without making the video again: what was cut stays in the file, and only a note says not to play it.
+    @Test func whatMetaWouldRefuseIsSeenInTheFile() async throws {
+      try await withMedia { _, outside in
+        let whole = try await video(in: outside, seconds: 3)
+        let info = try await MediaStore.info(of: whole)
+        #expect(info.hasGoodFormat && !info.hasHiddenCut)
+        #expect(try Data(contentsOf: whole).count == info.bytes)
+        let cut = outside.appending(path: "cut.mp4")
+        let export = try #require(AVAssetExportSession(asset: AVURLAsset(url: whole), presetName: AVAssetExportPresetPassthrough))
+        export.timeRange = CMTimeRange(start: CMTime(value: 3, timescale: 2), duration: CMTime(value: 1, timescale: 1))
+        try await export.export(to: cut, as: .mp4)
+        #expect(try await MediaStore.info(of: cut).hasHiddenCut)
+      }
+    }
+
+    /// Screen recorders keep the voice and the computer's sound apart.
+    @Test func twoSoundsAreNotOne() async throws {
+      try await withMedia { _, outside in
+        let one = outside.appending(path: "one.mp4"), two = outside.appending(path: "two.mov")
+        try await SampleVideo.make(at: one, seconds: 1, width: 90, height: 160, sound: true)
+        #expect(try await MediaStore.info(of: one).hasGoodFormat)
+        let (asset, both) = (AVURLAsset(url: one), AVMutableComposition())
+        let whole = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        for kind in [AVMediaType.video, .audio, .audio] {
+          let from = try #require(try await asset.loadTracks(withMediaType: kind).first)
+          let track = try #require(both.addMutableTrack(withMediaType: kind, preferredTrackID: kCMPersistentTrackID_Invalid))
+          try track.insertTimeRange(whole, of: from, at: .zero)
+        }
+        let export = try #require(AVAssetExportSession(asset: both, presetName: AVAssetExportPresetPassthrough))
+        try await export.export(to: two, as: .mov)
+        let info = try await MediaStore.info(of: two)
+        #expect(!info.hasGoodFormat && !info.hasHiddenCut)
       }
     }
 

@@ -43,7 +43,7 @@ import Testing
 
   @Test func everyFailureHasWords() {
     let install: [InstallError] = [
-      .badKey, .missingPermission, .noAccount, .severalAccounts, .offline, .refused, .notReady,
+      .badKey, .missingPermission, .noAccount, .severalAccounts, .offline, .refused("d1/database 400 7406"), .notReady,
     ]
     let connect: [ServiceError] = [
       .offline, .broken, .wrongKey, .notOurs, .refused("expired"), .refused("refused"), .refused("unreachable"),
@@ -52,6 +52,9 @@ import Testing
     let words = (install as [any Error] + connect).map(Failure.setup)
     #expect(words.allSatisfy { !$0.isEmpty })
     #expect(Set(install.map { Failure.setup($0) }).count == install.count)
+    // An Arabic line that starts with a Latin word is laid out backwards.
+    #expect(words.allSatisfy { $0.first?.isASCII == false })
+    #expect(Failure.setup(InstallError.refused("d1/database 400 7406")).contains("d1/database 400 7406"))
   }
 
   @Test func everyResultAndTextPartHasAName() {

@@ -9,6 +9,7 @@ private struct Case: Decodable {
   /// As it is, instead of one made from the counts.
   let writtenCaption: String?
   let seconds: Double?, width: Int?, height: Int?
+  let bytes: Int?, goodFormat: Bool?, hiddenCut: Bool?
   let captionLength: Int, hashtags: Int, mentions: Int
   let keyword: String?, link: URL?
   let platforms: Set<Platform>
@@ -16,7 +17,7 @@ private struct Case: Decodable {
   let problems: [String]
 
   private enum CodingKeys: String, CodingKey {
-    case name, title, seconds, width, height, captionLength, hashtags, mentions, keyword, link, platforms, minutesFromNow, problems
+    case name, title, seconds, width, height, bytes, goodFormat, hiddenCut, captionLength, hashtags, mentions, keyword, link, platforms, minutesFromNow, problems
     case writtenCaption = "caption"
   }
 
@@ -48,7 +49,10 @@ private func sharedCases() throws -> [Case] {
         replyLink: item.link)
       let draft = ReelDraft(
         reel: reel, platforms: item.platforms, scheduledAt: item.minutesFromNow.map { now.addingTimeInterval($0 * 60) })
-      let video = item.seconds.map { VideoInfo(seconds: $0, width: item.width ?? 0, height: item.height ?? 0) }
+      let video = item.seconds.map { VideoInfo(
+          seconds: $0, width: item.width ?? 0, height: item.height ?? 0, bytes: item.bytes ?? 0, hasGoodFormat: item.goodFormat ?? true,
+          hasHiddenCut: item.hiddenCut ?? false)
+      }
       #expect(draft.problems(video: video, now: now).map(\.name) == item.problems, "\(item.name)")
     }
   }
@@ -58,8 +62,8 @@ private func sharedCases() throws -> [Case] {
     #expect(covered == Set(ReelProblem.allCases.map(\.name)))
   }
 
-  @Test func onlyTheShapeIsAWarning() {
-    #expect(ReelProblem.allCases.filter { !$0.blocks } == [.notVertical])
+  @Test func onlyWhatMayStillGoOutIsAWarning() {
+    #expect(ReelProblem.allCases.filter { !$0.blocks }.map(\.name) == ["notVertical", "tooHeavy"])
   }
 
   @Test func marksInsideWordsAreNotCounted() {

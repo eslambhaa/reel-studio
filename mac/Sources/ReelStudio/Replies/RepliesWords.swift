@@ -89,6 +89,7 @@ extension ReplyResult {
   var badge: Badge {
     switch self {
     case .sent: Badge(text: "الرسالة اتبعتت", icon: .check, ground: .info, ink: .infoInk)
+    case .answered: Badge(text: "رد عام", icon: .reply, ground: .fill, ink: .muted)
     case .askedToFollow: Badge(text: "طلبنا يتابع", icon: .clock, ground: .warn, ink: .warnInk)
     case .fileSent: Badge(text: "الملف وصل", icon: .check, ground: .good, ink: .goodInk)
     case .failed: Badge(text: "ما اتأكدش الإرسال", icon: .alert, ground: .bad, ink: .badInk)
@@ -122,6 +123,16 @@ extension ReplyTexts.Problem {
 
 extension Failure {
   /// Setting up the service and connecting Instagram.
+  static func facebook(_ error: any Error) -> String {
+    switch error {
+    case ServiceError.refused("expired"): "فيسبوك رفض المفتاح. اعمل واحد جديد وانسخه كامل."
+    case ServiceError.refused("unreachable"): "فيسبوك مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
+    case ServiceError.refused("incomplete"): "رقم الصفحة أرقام بس. راجعه وجرّب تاني."
+    case ServiceError.refused("refused"): "فيسبوك رفض البيانات دي. اتأكد من رقم الصفحة، وإنك اخترت الصفحة وسمحت بالصلاحيات التلاتة."
+    default: setup(error)
+    }
+  }
+
   static func setup(_ error: any Error) -> String {
     switch error {
     case InstallError.badKey: "المفتاح ده مش مظبوط. انسخه تاني من Cloudflare كامل."
@@ -130,7 +141,7 @@ extension Failure {
     case InstallError.severalAccounts: "المفتاح بيفتح أكتر من حساب. اعمل واحد لحساب واحد بس."
     case InstallError.notReady: "الخدمة اتركبت، ولسه العنوان بيشتغل. استنى دقيقة ودوس تاني."
     case InstallError.oldServiceStillOn: "خدمتك القديمة على حساب Cloudflare التاني لسه شغالة، ومش قادرين نوقفها. لو شغّلنا اتنين، الناس هيوصلها الرد مرتين. ادخل الحساب القديم وامسح reel-studio، وبعدها جرّب تاني."
-    case InstallError.refused: "Cloudflare رفض الخطوة دي. جرّب تاني بعد دقيقة."
+    case InstallError.refused(let step): "رفض Cloudflare خطوة من التركيب. جرّب تاني بعد دقيقة، ولو اتكرر ابعت السطر ده للي بيساعدك:\n\u{2066}\(step)\u{2069}"
     case InstallError.offline, ServiceError.offline: "مش قادرين نوصل. اتأكد من النت وجرّب تاني."
     case ServiceError.broken: "الخدمة بترد بخطأ. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني."
     case ServiceError.full: "مساحة خدمتك المجانية مليانة. استنى ريل ينزل وجرّب تاني."
