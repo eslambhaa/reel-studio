@@ -28,7 +28,7 @@ final class NewReel {
       platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
   }
 
-  /// One that is saved and was never approved, so nothing of it was sent anywhere.
+  /// One that is saved, to change anything in it.
   init(opening entry: ReelEntry, video: URL) {
     (draft, opened, self.video) = (entry.draft, (entry.reel, video), video)
     linkText = entry.reel.replyLink?.absoluteString ?? ""
@@ -89,6 +89,7 @@ final class NewReel {
         throw error
       }
       library.media.keep(id)
+      if let old = opened?.reel.videoPath, old != path { library.media.removeVideo(old, of: id) }
       if let idea { try? await library.store.finishIdea(idea.id) }
       library.media.unstage(video)
       return id

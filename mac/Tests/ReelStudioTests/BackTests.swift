@@ -42,7 +42,7 @@ import Testing
       #expect(model.screen == .carousel)
       #expect(model.carousel.images.count == 2 && model.carousel.draft.reel.caption == "الكلام" && model.carousel.linkText == "https://example.com/file")
       model.carousel.add([files[2]])
-      model.carousel.move(model.carousel.images[0], by: 1)
+      model.carousel.move(model.carousel.images[0], to: model.carousel.images[1])
       await model.saveCarousel()
       #expect(model.screen == .reel(id))
       let reels = try await library.store.reels()
@@ -81,6 +81,42 @@ import Testing
     }
   }
 
+  /// Any saved one, from its own page and whenever.
+  @Test func aSavedOneIsOpenedInItsFormAgain() async throws {
+    try await withPictures { model, library, files in
+      let id = try await review(model, Array(files.prefix(2)))
+      await model.show(.reels)
+      await model.show(.reel(id))
+      #expect(await model.openForm(of: id) && model.screen == .carousel && model.carousel.images.count == 2)
+      model.carousel.remove(model.carousel.images[0])
+      model.carousel.add([files[2]])
+      await model.goBack()
+      #expect(model.screen == .reel(id), "the page it was opened from, with the change saved")
+      #expect(try await library.store.reels().map(\.slides.count) == [2])
+      // Approved and taken back: it can be changed again.
+      let entry = try #require(model.entries.first)
+      _ = try await library.store.approveNow(entry, at: .now)
+      await model.load()
+      #expect(await !model.openForm(of: id) && model.screen == .reel(id), "not while it is approved")
+      _ = try await library.store.cancelApproval(id, at: .now)
+      await model.load()
+      #expect(await model.openForm(of: id) && model.screen == .carousel)
+    }
+  }
+
+  @Test func anotherOneBeingWrittenIsNotThrownAway() async throws {
+    try await withPictures { model, _, files in
+      let id = try await review(model, Array(files.prefix(2)))
+      await model.show(.reels)
+      await model.show(.carousel)
+      model.carousel.add([files[2]])
+      await model.show(.reels)
+      await model.show(.reel(id))
+      #expect(await !model.openForm(of: id) && model.screen == .reel(id))
+      #expect(model.carousel.images == [files[2]])
+    }
+  }
+
   @Test func elsewhereItGoesToThePageBefore() async throws {
     try await withPictures { model, _, files in
       let id = try await review(model, files)
@@ -110,4 +146,19 @@ import Testing
   #expect(picked.files == [c, b, a], "picked again, it is the last")
   picked.update([a, b])
   #expect(picked.files == [b, a])
+}
+
+/// A picture that is dragged over another takes its place, and the ones between move up.
+@MainActor @Test func aDraggedPictureTakesThePlaceItIsOver() {
+  let form = CarouselForm()
+  let files = ["a", "b", "c", "d"].map { URL(filePath: "/\($0)") }
+  func order() -> String { form.images.map(\.lastPathComponent).joined() }
+  form.add(files)
+  form.move(files[0], to: files[2])
+  #expect(order() == "bcad")
+  form.move(files[3], to: files[1])
+  #expect(order() == "dbca")
+  form.move(files[1], to: files[1])
+  form.move(URL(filePath: "/x"), to: files[1])
+  #expect(order() == "dbca", "itself, or something that is not one of them")
 }

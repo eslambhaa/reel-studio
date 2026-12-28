@@ -58,6 +58,8 @@
         reel = try #require(reels.first)
         #expect(reels.count == 1)
         #expect(try Data(contentsOf: library.media.url(reel.videoPath)!) == Data(contentsOf: other))
+        #expect(reel.videoPath != entry.reel.videoPath, "what was sent of the old one does not fit any more")
+        #expect(!library.media.isThere(entry.reel.videoPath))
       }
     }
 

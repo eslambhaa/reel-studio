@@ -18,7 +18,7 @@ final class CarouselForm {
 
   init() { opened = [:] }
 
-  /// One that is saved and was never approved.
+  /// One that is saved, to change anything in it.
   init(opening entry: ReelEntry, files: [URL]) {
     (draft, images) = (entry.draft, files)
     opened = Dictionary(zip(files, entry.reel.slides)) { first, _ in first }
@@ -42,9 +42,10 @@ final class CarouselForm {
 
   func remove(_ file: URL) { images.removeAll { $0 == file } }
 
-  func move(_ file: URL, by step: Int) {
-    guard let from = images.firstIndex(of: file), images.indices.contains(from + step) else { return }
-    images.swapAt(from, from + step)
+  /// To the place of another one. The ones between move up.
+  func move(_ file: URL, to place: URL) {
+    guard file != place, let from = images.firstIndex(of: file), let to = images.firstIndex(of: place) else { return }
+    images.insert(images.remove(at: from), at: to)
   }
 
   /// All or nothing, as with a video.
@@ -86,6 +87,7 @@ final class CarouselForm {
 struct CarouselView: View {
   let model: AppModel
   @Bindable var form: CarouselForm
+  @State private var dragged: URL?
 
   var body: some View {
     StepPage(model: model) {
@@ -93,6 +95,7 @@ struct CarouselView: View {
       if let failure = form.failure { WarningRow(text: failure, isBad: true) }
       Card("الصور", .image) {
         if form.images.isEmpty { Note("إنستجرام بيقص كل الصور على مقاس أول صورة، فخلّيهم مقاس واحد. الأحسن 4:5 بالطول.") }
+        if form.images.count > 1 { Note("اسحب الصورة وسيبها في المكان اللي عايزه.") }
         ScrollView(.horizontal) {
           HStack(alignment: .top, spacing: 12) {
             ForEach(Array(form.images.enumerated()), id: \.element) { index, file in tile(file, index) }
@@ -110,6 +113,7 @@ struct CarouselView: View {
             .buttonStyle(.bare(14)).disabled(form.images.count >= Reel.slideCount.upperBound)
           }
           .padding(4)
+          .selectionMotion(form.images)
         }
       }
       HStack(alignment: .top, spacing: 16) {
@@ -144,17 +148,33 @@ struct CarouselView: View {
           Text("\(index + 1)").font(.plex(13, .semibold)).foregroundStyle(.white).frame(width: 26, height: 26)
             .background(.black.opacity(0.6), in: .circle).padding(8)
         }
-      HStack(spacing: 0) {
-        button(.previous, "قدّمها", index) { form.move(file, by: -1) }.disabled(index == 0)
-        button(.trash, "شيلها", index) { form.remove(file) }
-        button(.next, "أخّرها", index) { form.move(file, by: 1) }.disabled(index == form.images.count - 1)
-      }
+      Button { form.remove(file) } label: { IconView(.trash, size: 18).frame(width: 44, height: 40).contentShape(.rect) }
+        .buttonStyle(.bare(12)).help("شيلها").accessibilityLabel("شيل صورة \(index + 1)")
     }
+    .onDrag {
+      dragged = file
+      return NSItemProvider(object: file.lastPathComponent as NSString)
+    }
+    .onDrop(of: [.text], delegate: PictureDrop(place: file, form: form, dragged: $dragged))
+    // Without a mouse.
+    .accessibilityElement(children: .contain).accessibilityLabel("صورة \(index + 1)")
+    .accessibilityAction(named: "قدّمها") { if index > 0 { form.move(file, to: form.images[index - 1]) } }
+    .accessibilityAction(named: "أخّرها") { if index + 1 < form.images.count { form.move(file, to: form.images[index + 1]) } }
   }
+}
 
-  private func button(_ icon: Icon, _ name: String, _ index: Int, action: @escaping () -> Void) -> some View {
-    Button(action: action) { IconView(icon, size: 18).frame(width: 44, height: 40).contentShape(.rect) }
-      .buttonStyle(.bare(12)).help(name).accessibilityLabel("\(name): صورة \(index + 1)")
+/// The pictures make room while one is still in the hand.
+private struct PictureDrop: DropDelegate {
+  let place: URL
+  let form: CarouselForm
+  @Binding var dragged: URL?
+
+  func validateDrop(info: DropInfo) -> Bool { dragged != nil }
+  func dropEntered(info: DropInfo) { if let dragged { form.move(dragged, to: place) } }
+  func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+  func performDrop(info: DropInfo) -> Bool {
+    dragged = nil
+    return true
   }
 }
 

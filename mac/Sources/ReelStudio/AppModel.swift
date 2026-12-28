@@ -325,20 +325,30 @@ final class AppModel {
   /// One page back. From the review of what was just written, that is the form with all of it: something was forgotten.
   /// What is approved already is left alone.
   func goBack() async {
-    guard case .reel(let id) = screen, [.newReel, .carousel].contains(origin), let library else { return await show(origin) }
-    if let leave, await !leave() { return }
+    guard case .reel(let id) = screen, [.newReel, .carousel].contains(origin) else { return await show(origin) }
+    if await openForm(of: id) { origin = .reels } else { await show(.reels) }
+  }
+
+  /// The form of a saved reel, to change anything in it. false: it is approved or out, or another one is being written.
+  func openForm(of id: UUID) async -> Bool {
+    func saved() -> ReelEntry? {
+      entries.first { $0.id == id && !$0.posts.contains { [.scheduled, .publishing, .published, .unknown].contains($0.status) } }
+    }
+    guard let library, let entry = saved(), entry.reel.isCarousel ? carousel.isUntouched : newReel.isUntouched else { return false }
+    if let leave, await !leave() { return false }
     leave = nil
-    guard let entry = entries.first(where: { $0.id == id }),
-      entry.posts.allSatisfy({ $0.attempt == 0 && [.draft, .awaitingApproval].contains($0.status) }),
-      case let files = (entry.reel.isCarousel ? entry.reel.slides : [entry.reel.videoPath]).compactMap(library.media.url), let first = files.first
-    else { return await show(.reels) }
+    guard let entry = saved() else { return false }  // with what was typed last
+    let files = (entry.reel.isCarousel ? entry.reel.slides : [entry.reel.videoPath]).compactMap(library.media.url)
+    guard let first = files.first else { return false }
     if entry.reel.isCarousel {
       carousel = CarouselForm(opening: entry, files: files)
     } else {
       newReel = NewReel(opening: entry, video: first)
       await newReel.look()
     }
-    await show(origin)
+    await show(entry.reel.isCarousel ? .carousel : .newReel)
+    origin = .reel(id)
+    return true
   }
 
   /// A saved reel that was opened in its form again is saved when the user goes elsewhere, as on its own page.
