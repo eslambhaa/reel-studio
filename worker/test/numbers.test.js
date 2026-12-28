@@ -53,7 +53,7 @@ test("writes the numbers down every day, and the last of the day stays", async (
 
 test("asks again only after six hours", async () => {
   ig.media = [post(1)];
-  await measure(env, at(27, "08"));
+  for (let i = 0; i < 3; i++) await measure(env, new Date(+at(27, "08") + i * 60_000));  // with the month before
   calls.length = 0;
   await measure(env, at(27, 13));
   assert.equal(calls.length, 0);
@@ -155,6 +155,31 @@ test("more than a hundred posts are all counted", async () => {
     assert.ok(calls.length <= 40, `${calls.length}`);
   }
   assert.equal((await numbers()).numbers.length, 130);
+});
+
+test("the last month is asked for, so that a chart does not start empty", async () => {
+  const asked = [];
+  let isLate = true;
+  ig.answer = (c) => {
+    if (c.path !== "100/insights" || c.query.get("metric") === "online_followers") return null;
+    const since = Number(c.query.get("since")), day = new Date(since * 1000).toISOString().slice(0, 10);
+    if (c.query.get("metric") === "follower_count") return Response.json({ data: [{ name: "follower_count", values: [{ value: 5, end_time: "2026-12-20T08:00:00+0000" }, { value: 7, end_time: "2026-12-21T08:00:00+0000" }] }] });
+    assert.deepEqual([c.query.get("metric"), c.query.get("period"), c.query.get("metric_type"), Number(c.query.get("until")) - since], ["views", "day", "total_value", 86400]);
+    asked.push(day);
+    return Response.json({ data: day === "2026-12-26" && isLate ? [] : [{ name: "views", total_value: { value: 1000 } }] });
+  };
+  for (let i = 0; i < 4; i++) {
+    calls.length = 0;
+    await measure(env, new Date(+at(27) + i * 60_000));
+    assert.ok(calls.length <= 40, `${calls.length}`);
+  }
+  let past = (await numbers()).past;
+  assert.deepEqual([asked.length, asked.includes("2026-12-27"), past.length], [29, false, 28], "today is not over, and an empty answer is not a zero");
+  assert.deepEqual(past.find((d) => d.day === "2026-12-20"), { day: "2026-12-20", views: 1000, followers: 7 });
+  isLate = false; asked.length = 0;
+  for (let i = 0; i < 3; i++) await measure(env, new Date(+at(28) + i * 60_000));
+  past = (await numbers()).past;
+  assert.deepEqual([asked.sort(), past.length], [["2026-12-25", "2026-12-26", "2026-12-27"], 30], "only what can still change");
 });
 
 test("comes in pages, and needs the key", async () => {
