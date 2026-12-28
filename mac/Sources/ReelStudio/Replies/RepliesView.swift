@@ -190,14 +190,13 @@ struct RepliesView: View {
 
   @ViewBuilder private func postPicker(_ form: Binding<RuleForm>) -> some View {
     if let posts {
-      if posts.isEmpty { Text("مفيش فيديوهات على الحساب.").font(.plex(15)).foregroundStyle(.token(.muted)) }
-      Picker("الريل", selection: Binding(get: { form.wrappedValue.post?.id }, set: { id in
-        form.wrappedValue.post = posts.first { $0.id == id }.map { ($0.id, $0.title) }
-      })) {
-        Text("اختار الريل").tag(String?.none)
-        ForEach(posts) { Text($0.title).tag(Optional($0.id)) }
+      if posts.isEmpty {
+        Text("مفيش فيديوهات على الحساب.").font(.plex(15)).foregroundStyle(.token(.muted)).frame(minHeight: 44)
+      } else {
+        PostPicker(posts: posts, choice: Binding(get: { form.wrappedValue.post?.id }, set: { id in
+          form.wrappedValue.post = posts.first { $0.id == id }.map { ($0.id, $0.title) }
+        }))
       }
-      .font(.plex(15)).frame(minHeight: 44)
     } else {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)

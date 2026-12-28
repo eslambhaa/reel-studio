@@ -87,4 +87,15 @@ import Testing
     form.link = "مش رابط"
     #expect(form.rule == nil)
   }
+
+  @Test func aReelIsFoundByAnyOfItsWords() {
+    let posts = [("1", "إزاي تشغّل AI Agents\nالتفاصيل في الكومنتات"), ("2", "5 سيرفرات مجانية"), ("3", "")].map {
+      AccountPost(id: $0.0, caption: $0.1, permalink: "")
+    }
+    #expect(posts.matching("ازاي تشغل").map(\.id) == ["1"])
+    #expect(posts.matching("agents").map(\.id) == ["1"])
+    #expect(posts.matching("التفاصيل").map(\.id) == ["1"])
+    #expect(posts.matching("  ").count == 3)
+    #expect(posts.matching("مش موجود").isEmpty)
+  }
 }
