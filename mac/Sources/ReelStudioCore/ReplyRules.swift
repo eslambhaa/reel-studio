@@ -195,6 +195,8 @@ public enum SettingKey: String, Sendable {
   case setup
   /// Whose numbers are kept here.
   case numbersAccount
+  /// The Facebook page whose numbers are kept here.
+  case numbersPage
   /// The channel whose numbers are kept here, and when they were last asked for.
   case numbersChannel, numbersChannelAt
   /// When followers are online.

@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 8;
+const VERSION = 9;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -30,6 +30,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, platform TEXT NOT NULL, caption TEXT NOT NULL, permalink TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS numbers (day TEXT NOT NULL, media TEXT NOT NULL, views INTEGER, reach INTEGER, saves INTEGER, shares INTEGER, likes INTEGER, comments INTEGER, PRIMARY KEY (day, media))",
   "CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, followers INTEGER)",
+  "CREATE TABLE IF NOT EXISTS page_days (day TEXT PRIMARY KEY, followers INTEGER)",
 ];
 const prepared = new WeakMap();
 async function database(env) {
@@ -800,6 +801,11 @@ export async function measure(env, now = new Date()) {
     [state.left, state.next, state.onlineDay] = [[], null, null];
   }
   if (account) state.account = account.userId;
+  if (facebook && state.page && state.page !== facebook.pageId) {
+    await (await database(env)).batch(["DELETE FROM numbers WHERE media IN (SELECT id FROM media WHERE platform = 'facebook')", "DELETE FROM media WHERE platform = 'facebook'", "DELETE FROM page_days"].map((sql) => env.DB.prepare(sql)));
+    [state.left, state.next] = [[], null];
+  }
+  if (facebook) state.page = facebook.pageId;
   if (!state.left.length && state.next && now < new Date(state.next)) return;
   const db = await database(env), day = now.toISOString().slice(0, 10);
   const write = (media, n) => {
@@ -813,9 +819,9 @@ export async function measure(env, now = new Date()) {
     if (!state.left.length) {
       const todo = [];
       if (account) {
-        const [{ followers_count: followers }, { data = [] }] = await Promise.all([
+        const [{ followers_count: followers }, data] = await Promise.all([
           graph(account, "GET", account.userId, { query: { fields: "followers_count" } }),
-          graph(account, "GET", `${account.userId}/media`, { query: { fields: "id,caption,permalink,timestamp,like_count,comments_count", limit: "50" } }),
+          everyone(account, `${account.userId}/media`, "id,caption,permalink,timestamp,like_count,comments_count"),
         ]);
         await db.batch([
           db.prepare("INSERT INTO days (day, followers) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET followers = COALESCE(excluded.followers, followers)").bind(day, whole(followers)),
@@ -825,9 +831,17 @@ export async function measure(env, now = new Date()) {
         if (state.onlineDay !== day) { state.onlineDay = day; await online(env, account, now); }
       }
       if (facebook) {
-        const { results } = await db.prepare("SELECT external_id, caption, url, published_at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL ORDER BY published_at DESC LIMIT 20").all();
-        if (results.length) await db.batch(results.map((p) => about(p.external_id, "facebook", p.caption, p.url, p.published_at)));
-        todo.push(...results.map((p) => ["facebook", p.external_id]));
+        const { results } = await db.prepare("SELECT external_id AS id, caption, published_at AS at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL ORDER BY published_at DESC LIMIT 20").all();
+        // A refusal here is only missing numbers, and must not cost Instagram its own.
+        const [who, listed] = await Promise.all([
+          graph(page(facebook), "GET", facebook.pageId, { query: { fields: "followers_count" } }).catch(() => ({})),
+          everyone(page(facebook), `${facebook.pageId}/video_reels`, "id,description,created_time").catch(() => []),
+        ]);
+        const reels = new Map([...results, ...listed.map((v) => ({ id: String(v.id), caption: v.description, at: new Date(v.created_time).toISOString() }))].map((v) => [v.id, v]));
+        const lines = [...reels.values()].map((v) => about(v.id, "facebook", v.caption, `https://www.facebook.com/reel/${v.id}`, v.at));
+        if (whole(who.followers_count) !== null) lines.push(db.prepare("INSERT INTO page_days (day, followers) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET followers = excluded.followers").bind(day, who.followers_count));
+        if (lines.length) await db.batch(lines);
+        todo.push(...[...reels.keys()].map((id) => ["facebook", id]));
       }
       [state.left, state.refused, state.next] = [todo, false, new Date(+now + MEASURE_EVERY).toISOString()];
     }
@@ -844,6 +858,19 @@ export async function measure(env, now = new Date()) {
     [state.left, state.next] = [[], new Date(+now + HOUR / 2).toISOString()];
   }
   await setSetting(env, "measure", state);
+}
+
+/// All the posts of an account, the newest 300 at most: each is asked about on its own.
+async function everyone(account, path, fields) {
+  const all = [];
+  let after;
+  for (let i = 0; i < 3; i++) {
+    const { data = [], paging } = await graph(account, "GET", path, { query: { fields, limit: "100", ...(after ? { after } : {}) } });
+    all.push(...data);
+    after = paging?.next && paging.cursors?.after;
+    if (!after) break;
+  }
+  return all;
 }
 
 /// How many followers were online, hour by hour, for the last month. Small accounts are refused, and then nothing changes.
@@ -990,9 +1017,10 @@ const routes = {
     const more = numbers.length > most;
     if (more) { const cut = numbers.at(-1).day; numbers = numbers.filter((n) => n.day !== cut); }
     const { results: days } = await db.prepare("SELECT day, followers FROM days WHERE day >= ? ORDER BY day LIMIT 400").bind(since).all();
-    const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 500").all();
+    const { results: pageDays } = await db.prepare("SELECT day, followers FROM page_days WHERE day >= ? ORDER BY day LIMIT 400").bind(since).all();
+    const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 700").all();
     const [state, online] = await settings(env, "measure", "online");
-    return json({ ok: true, more, online, account: state?.account ?? null, refused: !!state?.refused, days, media, numbers });
+    return json({ ok: true, more, online, account: state?.account ?? null, page: state?.page ?? null, refused: !!state?.refused, days, pageDays, media, numbers });
   },
   async "GET /posts"(env) {
     const db = await database(env);

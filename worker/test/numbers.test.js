@@ -109,6 +109,54 @@ test("counts Facebook's reels that this service published", async () => {
   assert.equal(all.media[0].platform, "facebook");
 });
 
+test("counts every reel of the page, and who follows it", async () => {
+  let reels = [{ id: "888", description: "قديم", created_time: "2026-11-01T10:00:00+0000" }, { id: "889", created_time: "2026-11-02T10:00:00+0000" }], isRefused = false;
+  ig.answer = (c) => {
+    if (c.path === "900" && c.query.get("fields") === "followers_count") return isRefused ? refusal(10, 403) : Response.json({ followers_count: 70 });
+    if (c.path === "900/video_reels") return isRefused ? refusal(10, 403) : Response.json({ data: reels });
+    if (c.path === "889") return Response.json({ views: 7 });
+    return null;
+  };
+  ig.media = [post(1)]; ig.views = { [M(1)]: 100 };
+  await send("PUT", "/facebook", { token: "U", pageId: "900" });
+  await measure(env, at(27));
+  const all = await numbers();
+  assert.deepEqual(all.numbers.map((n) => [n.media, n.views]).sort(), [[M(1), 100], ["888", 40], ["889", 7]]);
+  assert.deepEqual(all.pageDays, [{ day: "2026-12-27", followers: 70 }]);
+  assert.equal(all.page, "900");
+  assert.deepEqual(all.media.find((m) => m.id === "888"), { id: "888", platform: "facebook", caption: "قديم", permalink: "https://www.facebook.com/reel/888", at: "2026-11-01T10:00:00.000Z" });
+  isRefused = true;
+  await measure(env, at(28));
+  assert.deepEqual((await numbers("2026-12-28")).numbers.map((n) => n.media), [M(1)], "Instagram goes on without it");
+});
+
+test("another page starts its own numbers, and Instagram keeps its", async () => {
+  ig.answer = (c) => {
+    if (["900", "901"].includes(c.path)) return Response.json(c.query.get("fields") === "followers_count" ? { followers_count: 70 } : { name: "ص", access_token: "P" });
+    if (c.path === "900/video_reels") return Response.json({ data: [{ id: "888", created_time: "2026-11-01T10:00:00+0000" }] });
+    if (c.path === "901/video_reels") return Response.json({ data: [] });
+    return null;
+  };
+  ig.media = [post(1)]; ig.views = { [M(1)]: 100 };
+  await send("PUT", "/facebook", { token: "U", pageId: "900" });
+  await measure(env, at(27));
+  await send("PUT", "/facebook", { token: "U", pageId: "901" });
+  await measure(env, at(28));
+  const all = await numbers();
+  assert.deepEqual([all.page, all.media.map((m) => m.id), all.pageDays.map((d) => d.day), all.days.length], ["901", [M(1)], ["2026-12-28"], 2]);
+});
+
+test("more than a hundred posts are all counted", async () => {
+  const all = Array.from({ length: 130 }, (_, i) => post(i));
+  ig.answer = (c) => (c.path === "100/media" ? Response.json(c.query.get("after") ? { data: all.slice(100) } : { data: all.slice(0, 100), paging: { next: "x", cursors: { after: "A" } } }) : null);
+  for (let i = 0; i < 9; i++) {
+    calls.length = 0;
+    await measure(env, new Date(+at(27) + i * 60_000));
+    assert.ok(calls.length <= 40, `${calls.length}`);
+  }
+  assert.equal((await numbers()).numbers.length, 130);
+});
+
 test("comes in pages, and needs the key", async () => {
   await measure(env, at(27));
   const add = env.DB.sqlite.prepare("INSERT INTO numbers (day, media, views) VALUES (?, ?, 1)");

@@ -5,7 +5,14 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
   public struct Day: Codable, Equatable, Sendable {
     public let day: String
     public let followers: Int?
-    public init(day: String, followers: Int?) { (self.day, self.followers) = (day, followers) }
+    /// nil: Instagram, as the service sends it.
+    public var platform: Platform?
+    /// Of everything on the channel since it began, where the platform says so.
+    public var views: Int?
+    public init(day: String, followers: Int?, platform: Platform? = nil, views: Int? = nil) {
+      (self.day, self.followers, self.platform, self.views) = (day, followers, platform, views)
+    }
+    public var place: Platform { platform ?? .instagram }
   }
   public struct Media: Codable, Equatable, Identifiable, Sendable {
     public let id: String
@@ -31,6 +38,9 @@ public struct AccountNumbers: Codable, Equatable, Sendable {
   /// Instagram does not let the app see views: a permission is missing.
   public var refused: Bool?
   public var days: [Day]
+  /// The Facebook page's, and which page it is.
+  public var pageDays: [Day]?
+  public var page: String?
   public var media: [Media]
   public var numbers: [Line]
   /// Pairs: an hour, counted from 1970, and how many followers were online in it.
@@ -106,7 +116,8 @@ public struct Stats: Sendable {
     if let platform {
       let ours = Set(all.media.filter { $0.platform == platform }.map(\.id))
       numbers.numbers.removeAll { !ours.contains($0.media) }
-      if platform != .instagram { (numbers.days, files) = ([], []) }  // only Instagram has these
+      numbers.days.removeAll { $0.place != platform }
+      if platform != .instagram { files = [] }  // only Instagram has these
     }
     let today = NumberDay.calendar.startOfDay(for: now)
     let days = (0..<period.rawValue * 2).map { NumberDay.adding($0 - period.rawValue * 2, to: today) }
@@ -171,14 +182,17 @@ public struct Stats: Sendable {
     self.files = series(fileDays, isMeasured: hasFiles, wasSeen: { _ in true })
 
     var followerGains: [String: Int] = [:]
-    var lastFollowers: Int?
-    for day in numbers.days.sorted(by: { $0.day < $1.day }) {
-      guard let count = day.followers else { continue }
-      if let lastFollowers { followerGains[day.day] = count - lastFollowers }
-      lastFollowers = count
+    let followerDays = Dictionary(grouping: numbers.days.filter { $0.followers != nil }, by: \.place)
+    for days in followerDays.values {
+      var last: Int?
+      for day in days.sorted(by: { $0.day < $1.day }) {
+        guard let count = day.followers else { continue }
+        if let last { followerGains[day.day, default: 0] += count - last }
+        last = count
+      }
     }
-    let followerDays = Set(numbers.days.filter { $0.followers != nil }.map(\.day))
-    followers = series(followerGains, isMeasured: { followerGains[$0] != nil }, wasSeen: followerDays.contains)
+    // A platform that came in the middle would look like a rise.
+    followers = series(followerGains, isMeasured: { followerGains[$0] != nil }, wasSeen: { day in followerDays.values.allSatisfy { $0.contains { $0.day == day } } })
 
     let start = NumberDay.name(days[period.rawValue])
     let latest = lines.compactMapValues(\.last)
@@ -194,6 +208,41 @@ public struct Stats: Sendable {
         guard gained > 0, let media = media[id], let line = latest[id] else { return nil }
         return Best(media: media, gained: gained, views: viewed.last[id], likes: line.likes, comments: line.comments, gainedComments: newComments[id])
       }.sorted { ($0.gained ?? 0, $1.id) > ($1.gained ?? 0, $0.id) }
+    }
+  }
+}
+
+/// What each platform has by now, all of it and not only this period's.
+public struct Totals: Equatable, Sendable {
+  public struct Row: Equatable, Identifiable, Sendable {
+    public let platform: Platform
+    /// nil: the platform did not say.
+    public let followers, views: Int?
+    public let posts: Int
+    public var id: Platform { platform }
+  }
+  public let rows: [Row]
+  public var followers: Int? { Self.sum(rows.map(\.followers)) }
+  public var views: Int? { Self.sum(rows.map(\.views)) }
+
+  private static func sum(_ numbers: [Int?]) -> Int? {
+    let known = numbers.compactMap(\.self)
+    return known.isEmpty ? nil : known.reduce(0, +)
+  }
+
+  public init(_ all: AccountNumbers) {
+    let places = Dictionary(all.media.map { ($0.id, $0.platform) }, uniquingKeysWith: { $1 })
+    let lines = Dictionary(grouping: all.numbers, by: { places[$0.media] })
+    let days = Dictionary(grouping: all.days, by: \.place)
+    rows = Platform.allCases.compactMap { platform in
+      let (lines, days) = (lines[platform] ?? [], (days[platform] ?? []).sorted { $0.day < $1.day })
+      // One that was deleted is not measured any more. Two days of room, for a day when some were not answered.
+      let since = lines.map(\.day).max().flatMap(NumberDay.date).map { NumberDay.name(NumberDay.adding(-2, to: $0)) } ?? ""
+      let posts = Dictionary(grouping: lines.filter { $0.day >= since }, by: \.media)
+      let row = Row(
+        platform: platform, followers: days.last { $0.followers != nil }?.followers,
+        views: days.last { $0.views != nil }?.views ?? Self.sum(posts.values.map { $0.compactMap(\.views).max() }), posts: posts.count)
+      return row.followers == nil && row.views == nil && row.posts == 0 ? nil : row
     }
   }
 }
@@ -231,9 +280,11 @@ extension ReelStore {
   public func absorb(_ numbers: AccountNumbers) throws {
     try database.transaction {
       if let online = numbers.online { try set(online, for: .online) }
-      for day in numbers.days {
+      let pageDays = (numbers.pageDays ?? []).map { AccountNumbers.Day(day: $0.day, followers: $0.followers, platform: .facebook) }
+      for day in numbers.days + pageDays {
         try database.run(
-          "INSERT OR REPLACE INTO account_days (day, followers) VALUES (?, ?)", [.text(day.day), SQLValue(day.followers)])
+          "INSERT OR REPLACE INTO follower_days (platform, day, followers, views) VALUES (?, ?, ?, ?)",
+          [.text(day.place.rawValue), .text(day.day), SQLValue(day.followers), SQLValue(day.views)])
       }
       for media in numbers.media {
         try database.run(
@@ -259,8 +310,7 @@ extension ReelStore {
     guard known != account else { return false }
     try database.transaction {
       if known != nil {
-        try database.execute("DELETE FROM account_days")
-        try forgetNumbers(where: "platform != 'youtube'")
+        try forgetNumbers(where: "platform = 'instagram'")
       }
       try set([[Int]]?.none, for: .online)
       try set(account, for: .numbersAccount)
@@ -268,7 +318,21 @@ extension ReelStore {
     return known != nil
   }
 
+  /// The same for another Facebook page.
+  public func startNumbers(forPage page: String?) throws -> Bool {
+    guard let page else { return false }
+    let known = try setting(.numbersPage, as: String.self)
+    guard known != page else { return false }
+    // What is here from before pages were told apart may be of any page.
+    try database.transaction {
+      try forgetNumbers(where: "platform = 'facebook'")
+      try set(page, for: .numbersPage)
+    }
+    return true
+  }
+
   private func forgetNumbers(where which: String) throws {
+    try database.execute("DELETE FROM follower_days WHERE \(which)")
     try database.execute("DELETE FROM media_numbers WHERE media IN (SELECT id FROM account_media WHERE \(which))")
     try database.execute("DELETE FROM account_media WHERE \(which)")
   }
@@ -297,8 +361,9 @@ extension ReelStore {
   public func numbers(at now: Date) throws -> AccountNumbers {
     let since = NumberDay.name(NumberDay.adding(-Stats.Period.quarter.rawValue * 2 - 1, to: now))
     var all = AccountNumbers(
-      days: try database.query("SELECT day, followers FROM account_days WHERE day >= ? ORDER BY day", [.text(since)]) {
-        AccountNumbers.Day(day: try $0.requiredText(0), followers: $0.optionalInteger(1))
+      days: try database.query("SELECT day, followers, platform, views FROM follower_days WHERE day >= ? ORDER BY day", [.text(since)]) {
+        AccountNumbers.Day(
+          day: try $0.requiredText(0), followers: $0.optionalInteger(1), platform: $0.text(2).flatMap(Platform.init(rawValue:)), views: $0.optionalInteger(3))
       },
       media: try database.query("SELECT id, platform, caption, permalink, at FROM account_media") { row in
         Platform(rawValue: try row.requiredText(1)).map {

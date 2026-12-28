@@ -156,12 +156,17 @@ public struct YouTube: Sendable {
     return (found.snippet.title, found.id)
   }
 
-  /// The newest 50 videos that people can see, with their numbers as they are now.
+  /// The videos that people can see, the newest 500 at most, and the channel itself, with their numbers as they are now.
   public func numbers(at now: Date) async throws(YouTubeError) -> AccountNumbers {
-    struct Page<Item: Decodable>: Decodable { let items: [Item]? }
+    struct Page<Item: Decodable>: Decodable {
+      let items: [Item]?
+      let nextPageToken: String?
+    }
     struct Channel: Decodable {
       struct Details: Decodable { let relatedPlaylists: [String: String] }
+      struct Counts: Decodable { let subscriberCount, viewCount: String? }
       let contentDetails: Details
+      let statistics: Counts?
     }
     struct Upload: Decodable {
       struct Details: Decodable { let videoId: String }
@@ -176,23 +181,36 @@ public struct YouTube: Sendable {
       let statistics: Counts?
       let status: Status?
     }
-    func read<Item: Decodable>(_ path: String, _ query: [(String, String)], _ type: Item.Type) async throws(YouTubeError) -> [Item] {
+    func read<Item: Decodable>(_ path: String, _ query: [(String, String)], _ type: Item.Type) async throws(YouTubeError) -> (items: [Item], next: String?) {
       let (data, _) = try await call("GET", path, query)
       guard let page = try? JSONDecoder().decode(Page<Item>.self, from: data) else { throw .refused("no numbers") }
-      return page.items ?? []
+      return (page.items ?? [], page.nextPageToken)
     }
     var all = AccountNumbers()
-    guard let list = try await read("channels", [("part", "contentDetails"), ("mine", "true")], Channel.self).first?.contentDetails.relatedPlaylists["uploads"]
-    else { return all }
-    let ids: [String]
-    // A channel without any video answers that its list is not there.
-    do { ids = try await read("playlistItems", [("part", "contentDetails"), ("playlistId", list), ("maxResults", "50")], Upload.self).map(\.contentDetails.videoId) } catch {
-      if error == .missing { return all }
-      throw error
+    guard let channel = try await read("channels", [("part", "contentDetails,statistics"), ("mine", "true")], Channel.self).items.first else { return all }
+    if let counts = channel.statistics {
+      all.days = [AccountNumbers.Day(day: NumberDay.name(now), followers: counts.subscriberCount.flatMap { Int($0) }, platform: .youtube, views: counts.viewCount.flatMap { Int($0) })]
     }
-    guard !ids.isEmpty else { return all }
-    for video in try await read("videos", [("part", "snippet,statistics,status"), ("id", ids.joined(separator: ","))], Seen.self)
-    where video.status?.privacyStatus == "public" {
+    guard let list = channel.contentDetails.relatedPlaylists["uploads"] else { return all }
+    var ids: [String] = []
+    var next: String?
+    repeat {
+      let query = [("part", "contentDetails"), ("playlistId", list), ("maxResults", "50")] + (next.map { [("pageToken", $0)] } ?? [])
+      do {
+        let page = try await read("playlistItems", query, Upload.self)
+        ids += page.items.map(\.contentDetails.videoId)
+        next = page.next
+      } catch {
+        // A channel without any video answers that its list is not there.
+        if error == .missing { return all }
+        throw error
+      }
+    } while next != nil && ids.count < 500
+    var videos: [Seen] = []
+    for start in stride(from: 0, to: ids.count, by: 50) {
+      videos += try await read("videos", [("part", "snippet,statistics,status"), ("id", ids[start..<min(start + 50, ids.count)].joined(separator: ","))], Seen.self).items
+    }
+    for video in videos where video.status?.privacyStatus == "public" {
       guard let out = ISO8601DateFormatter().date(from: video.snippet.publishedAt) else { continue }
       all.media.append(
         AccountNumbers.Media(

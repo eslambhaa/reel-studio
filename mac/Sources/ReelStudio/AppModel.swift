@@ -193,7 +193,9 @@ final class AppModel {
       var since = try await store.lastNumberDay()
       for _ in 0..<20 {
         var page = try await service.numbers(since: since)
-        if try await store.startNumbers(for: page.account) {
+        // Both, whatever the first one says.
+        let changes = [try await store.startNumbers(for: page.account), try await store.startNumbers(forPage: page.page)]
+        if changes.contains(true) {
           since = try await store.lastNumberDay()
           page = try await service.numbers(since: since)
         }
