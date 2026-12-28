@@ -9,6 +9,7 @@ extension Stats.Period {
     case .week: "7 أيام"
     case .month: "30 يوم"
     case .quarter: "90 يوم"
+    case .all: "كل الوقت"
     }
   }
 }
@@ -84,7 +85,8 @@ struct StatsView: View {
       }
       Choices(options: Stats.Period.allCases, choice: $period, title: \.title)
     }
-    TotalsCard(totals: Totals(model.numbers), hasTikTok: model.posts.contains { $0.platform == .tiktok })
+    TotalsCard(totals: Totals(model.numbers), hasTikTok: model.posts.contains { $0.platform == .tiktok },
+      lacksYouTube: model.publisher.lacksYouTubeHistory, lacksPage: model.numbersLackPage)
     HStack(spacing: 12) { ForEach(StatsMetric.allCases, id: \.self) { tile($0, stats) } }
       .fixedSize(horizontal: false, vertical: true)
     chart(metric.series(stats))
@@ -127,7 +129,7 @@ struct StatsView: View {
           Text(series.total?.shown ?? "—").font(.plex(28, .semibold)).lineLimit(1).minimumScaleFactor(0.7)
           if let percent = series.percent, percent != 0 { TrendChip(percent: percent) }
         }
-        Text(series.beforeText).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(2).multilineTextAlignment(.leading)
+        Text(period == .all && series.total != nil ? "من أول تاريخ متاح" : series.beforeText).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(2).multilineTextAlignment(.leading)
       }
       .foregroundStyle(.token(.fg))
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -239,6 +241,7 @@ struct StatsView: View {
 private struct TotalsCard: View {
   let totals: Totals
   let hasTikTok: Bool
+  let lacksYouTube, lacksPage: Bool
 
   var body: some View {
     if !totals.rows.isEmpty {
@@ -257,6 +260,8 @@ private struct TotalsCard: View {
           }
         }
         if totals.rows.contains(where: { $0.platform == .youtube }) { Note("يوتيوب بيقرّب عدد المشتركين لأقرب 3 أرقام.") }
+        if lacksYouTube { Note("تاريخ يوتيوب القديم ناقصه إذن. من الحسابات دوس «اربطه تاني» قدام يوتيوب، وشغّل خدمة الأرقام.") }
+        if lacksPage { Note("تاريخ فيسبوك القديم ناقصه صلاحية read_insights. من الحسابات اربط الصفحة تاني وضيفها.") }
         if hasTikTok { Note("تيك توك مش هنا: بيطلب مراجعة للتطبيق قبل ما يدّي أرقامه.") }
       }
     }

@@ -80,7 +80,7 @@ import Testing
     }
     #expect(!all.contains("External") && !all.contains("Publish app"))
     #expect(YouTubeForm.steps.allSatisfy { $0.first?.isASCII == false })
-    #expect(YouTubeForm.pages.map(\.url) == ["https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/youtube.googleapis.com"])
+    #expect(YouTubeForm.pages.map(\.url) == ["https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/youtube.googleapis.com", "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com"])
   }
 
   /// Seen on a real account on 2026-12-28: an app made for Instagram cannot ask for a page until it is given that use.

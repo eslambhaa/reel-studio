@@ -51,6 +51,10 @@ final class Publisher {
   /// The Facebook page, once the service has been asked. nil: not asked yet.
   private(set) var facebook: Page?
   enum Page: Equatable { case none, on, expired }
+  /// Its name, so that a wrong page is seen.
+  private(set) var facebookName: String?
+  /// Google does not show the channel's history yet: it wants a permission of its own.
+  private(set) var lacksYouTubeHistory = false
 
   static let earliest: TimeInterval = 30 * 86400
   @ObservationIgnored private let replies: Replies
@@ -110,6 +114,7 @@ final class Publisher {
       let status = try await service.status()
       connected = status.accounts
       try await store.know(connected)
+      facebookName = status.facebook
       facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
       let listed = Set(orders.map(\.id))
       for entry in waiting {
@@ -398,6 +403,7 @@ final class Publisher {
     try secrets.set(String(decoding: JSONEncoder().encode(done), as: UTF8.self), for: .youtube)
     channel = done.channel
     try await store.know([.youtube: done.channelID])
+    try await store.set(Date?.none, for: .numbersChannelAt)  // its history may be allowed now
   }
 
   /// Views and the rest, from the channel itself.
@@ -406,6 +412,13 @@ final class Publisher {
       let youtube = try? await YouTube(keys, http: http), let numbers = try? await youtube.numbers(at: now)
     else { return }  // again in half an hour
     try? await store.absorbYouTube(numbers, of: keys.channelID, at: now)
+    do {
+      let past = try await youtube.past(from: try await store.lastPastDay(.youtube), at: now)
+      try await store.absorb({ var all = AccountNumbers(); all.past = past; return all }())
+      lacksYouTubeHistory = false
+    } catch {
+      if case YouTubeError.refused = error { lacksYouTubeHistory = true }
+    }
   }
 
   func disconnectYouTube() throws {
@@ -642,7 +655,7 @@ final class Publisher {
 
   func connectFacebook(token: String, page: String, in store: ReelStore) async throws {
     guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
-    _ = try await service.connectFacebook(token: token, page: page)
+    facebookName = try await service.connectFacebook(token: token, page: page)
     facebook = .on
     await replies.refresh(in: store)
   }
@@ -650,7 +663,7 @@ final class Publisher {
   func disconnectFacebook(in store: ReelStore) async throws {
     try await replies.service(store)?.disconnectFacebook()
     connected[.facebook] = nil
-    facebook = Page.none
+    (facebook, facebookName) = (Page.none, nil)
     await replies.refresh(in: store)
   }
 }

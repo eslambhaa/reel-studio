@@ -19,7 +19,7 @@ struct AccountLine: Equatable {
     }
   }
 
-  static func all(_ replies: Replies.State, page: Publisher.Page?, channel: String?, isChannelExpired: Bool = false) -> [AccountLine] {
+  static func all(_ replies: Replies.State, page: Publisher.Page?, pageName: String? = nil, channel: String?, isChannelExpired: Bool = false) -> [AccountLine] {
     let purpose = "الريلز بتنزل في ميعادها، والكومنتات بيترد عليها بالملف."
     let instagram: (String, State) =
       switch replies {
@@ -42,7 +42,7 @@ struct AccountLine: Equatable {
       case _ where needsService: ("شغّل خدمتك تاني الأول.", .off)
       case nil: replies == .loading ? ("بنشوف حالته.", .waiting) : ("مش قادرين نتأكد دلوقتي.", .waiting)
       case Publisher.Page.none?: ("الريلز بتنزل على صفحتك مع إنستجرام. اختياري.", .off)
-      case .on?: ("الريلز بتنزل على صفحتك.", .on)
+      case .on?: (pageName.map { "الريلز بتنزل على صفحة «\($0)»." } ?? "الريلز بتنزل على صفحتك.", .on)
       case .expired?: ("الربط انتهى، فالريلز مش هتنزل. اربطها تاني.", .broken)
       }
     return [
@@ -91,7 +91,7 @@ struct AccountsView: View {
     SetupCard(model: model)
     if let failure { WarningRow(text: failure, isBad: true) }
     Card("منصاتك", .link) {
-      ForEach(AccountLine.all(replies.state, page: model.publisher.facebook, channel: model.publisher.channel,
+      ForEach(AccountLine.all(replies.state, page: model.publisher.facebook, pageName: model.publisher.facebookName, channel: model.publisher.channel,
         isChannelExpired: model.publisher.youTubeProblems.values.contains { [.youTubeExpired, .youTubeUnseen].contains($0) }), id: \.platform) { line in
         if line.platform != .instagram { Rectangle().fill(.token(.border)).frame(height: 1) }
         row(line.platform.icon, line.platform.title, line.detail, line.badge) { actions(line) }
@@ -200,9 +200,9 @@ struct AccountsView: View {
   /// Meta's own names, as its pages showed them on 2026-12-28.
   static let facebookSteps = [
     "افتح تطبيقاتك عند Meta، وادخل على التطبيق اللي عملته لإنستجرام. من Use cases دوس Add use cases، واختار Manage everything on your Page، واحفظ.",
-    "دوس Customize قدامها، وبعدها Add قدام pages_manage_posts وpages_read_engagement.",
-    "افتح صفحة المفاتيح، واتأكد إن نفس التطبيق مختار في Meta App. من Add a Permission ضيف التلاتة دول: pages_show_list وpages_read_engagement وpages_manage_posts.",
-    "دوس Generate Access Token، ووافق، واختار صفحتك.",
+    "دوس Customize قدامها، وبعدها Add قدام pages_manage_posts وpages_read_engagement وread_insights.",
+    "افتح صفحة المفاتيح، واتأكد إن نفس التطبيق مختار في Meta App. من Add a Permission ضيف الأربعة دول: pages_show_list وpages_read_engagement وpages_manage_posts وread_insights. الأخيرة عشان تاريخ المشاهدات.",
+    "دوس Generate Access Token، ووافق، وعلّم على الصفحة اللي عايز الريلز تنزل عليها. لو ما سألكش على الصفحة، دوس Edit settings.",
     "دوس على علامة المعلومات جنب المفتاح، وبعدها Open in Access Token Tool، وبعدها Extend Access Token في آخر الصفحة، عشان المفتاح مايخلصش بعد ساعة.",
     "انسخ المفتاح الجديد اللي ظهر تحت الزرار، والصقه هنا.",
   ]
