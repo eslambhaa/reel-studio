@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import service, { sweepPage } from "../worker.js";
+import service, { sweep, sweepPage } from "../worker.js";
 import { D1, KV, refusal } from "./cloudflare.js";
 
 const REEL = "3F2504E0-4F89-41D3-9A0C-0305E82C3301", LINK = "https://example.com/guide", SECRET = "app-secret-456";
@@ -250,4 +250,8 @@ test("why Meta turned a message down is kept, as numbers only", async () => {
   assert.ok(Date.now() - Date.parse(when) < 60_000);
   assert.deepEqual(rest, { platform: "facebook", status: 400, code: 100, subcode: 2534025, comment: "555_2" });
   assert.deepEqual((await log()).at(-1), ["منى", "failed"]);
+  await sweep(env, at(89 * 24 * 60));
+  assert.ok(await why());
+  await sweep(env, at(91 * 24 * 60));
+  assert.equal(await why(), null, "the privacy page promises 90 days");
 });

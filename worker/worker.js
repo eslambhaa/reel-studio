@@ -476,7 +476,8 @@ async function tidy(env, now) {
 async function clean(env, now) {
   await tidy(env, now);  // it runs here too, because without a connection nothing else does
   const db = await database(env), old = new Date(+now - KEEP).toISOString();
-  await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old),
+  await db.batch([db.prepare("DELETE FROM log WHERE at < ?").bind(old), db.prepare("DELETE FROM settings WHERE key = 'lastFailure' AND json_extract(value, '$.at') < ?").bind(old),
+    db.prepare("DELETE FROM claims WHERE at < ? AND state != 'sending'").bind(old),
     db.prepare("DELETE FROM claims WHERE at < ? AND substr(comment_id, 1, 2) IN ('f:', 'g:', 'm:')").bind(new Date(+now - 2 * DAY).toISOString()),
     db.prepare("DELETE FROM numbers WHERE day < ?").bind(new Date(+now - 2 * KEEP).toISOString().slice(0, 10))]);
   await setSetting(env, "cleaned", now.toISOString().slice(0, 10));
