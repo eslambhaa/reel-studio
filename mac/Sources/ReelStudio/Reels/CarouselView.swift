@@ -94,7 +94,7 @@ struct CarouselView: View {
       Card("الصور", .image) {
         if form.images.isEmpty { Note("إنستجرام بيقص كل الصور على مقاس أول صورة، فخلّيهم مقاس واحد. الأحسن 4:5 بالطول.") }
         ScrollView(.horizontal) {
-          HStack(spacing: 12) {
+          HStack(alignment: .top, spacing: 12) {
             ForEach(Array(form.images.enumerated()), id: \.element) { index, file in tile(file, index) }
             Button {
               Task { form.add(await FilePanel.pick([.image])) }
