@@ -13,7 +13,7 @@
       defer { try? FileManager.default.removeItem(at: directory) }
       let library = try Library(directory: directory.appending(path: "data"))
       let file = directory.appending(path: "3 أخطاء في الإضاءة.mp4")
-      try await SampleVideo.make(at: file, seconds: 4, width: 90, height: 160)
+      try await SampleVideo.make(at: file, seconds: 4, width: 540, height: 960)
       try await body(library, file)
     }
 
@@ -23,7 +23,7 @@
         #expect(await new.save(in: library, at: now) == nil)
         #expect(try await library.store.reels().isEmpty)
         await new.choose(file, in: library.media)
-        #expect(new.info?.height == 160 && new.failure == nil)
+        #expect(new.info?.height == 960 && new.failure == nil)
         let id = try #require(await new.save(in: library, at: now))
         let entry = try #require(try await library.store.library(at: now).reels.first)
         #expect(entry.id == id && entry.createdAt == now)
@@ -158,7 +158,7 @@
     @Test func savingWaitsForTheVideoThatWasJustChosen() async throws {
       try await with { library, file in
         let other = directory.appending(path: "التاني.mp4")
-        try await SampleVideo.make(at: other, seconds: 5, width: 90, height: 160)
+        try await SampleVideo.make(at: other, seconds: 5, width: 540, height: 960)
         let new = NewReel()
         await new.choose(file, in: library.media)
         await during({ new.isChoosing }, of: { await new.choose(other, in: library.media) }) {
@@ -255,7 +255,7 @@
     var files: [URL] = []
     for name in ["2.mp4", "1.mp4", "10.mp4"] {
       let file = directory.appending(path: name)
-      try await SampleVideo.make(at: file, seconds: 4, width: 180, height: 320)
+      try await SampleVideo.make(at: file, seconds: 4, width: 540, height: 960)
       files.append(file)
     }
     let text = directory.appending(path: "notes.mp4")

@@ -16,8 +16,9 @@ extension Post {
   }
 
   /// Its time came and the service has it. The platform still takes some minutes with the video, and nothing is stuck.
+  /// After those minutes home asks about it, and this does not say otherwise.
   func isBeingMadeReady(at now: Date) -> Bool {
-    status == .scheduled && platform.isPublishedByService && delivery.deliveredAt != nil && (scheduledAt ?? .distantFuture) < now
+    status == .scheduled && platform.isPublishedByService && delivery.deliveredAt != nil && (scheduledAt ?? .distantFuture) < now && !isOverdue(at: now)
   }
 
   /// Why it did not go out, and what to do.

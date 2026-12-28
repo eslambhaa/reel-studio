@@ -42,6 +42,7 @@ import Testing
       #expect(!post.isBeingMadeReady(at: now) && post.isBeingMadeReady(at: now.addingTimeInterval(90)))
       #expect(post.badge(at: now).text == PostStatus.scheduled.badge.text)
       #expect(post.badge(at: now.addingTimeInterval(90)).text != PostStatus.scheduled.badge.text)
+      #expect(!post.isBeingMadeReady(at: now.addingTimeInterval(3600)), "minutes were promised, and home already asks about it")
     }
   }
 

@@ -19,7 +19,7 @@
       defer { try? FileManager.default.removeItem(at: directory) }
       let library = try Library(directory: directory.appending(path: "data"))
       let file = directory.appending(path: "v.mp4")
-      try await SampleVideo.make(at: file, seconds: 4, width: wide ? 160 : 90, height: wide ? 90 : 160)
+      try await SampleVideo.make(at: file, seconds: 4, width: wide ? 960 : 540, height: wide ? 540 : 960)
       let id = UUID()
       let reel = Reel(
         id: id, title: "ريل", videoPath: try await library.media.addVideo(file, to: id), caption: "كابشن",

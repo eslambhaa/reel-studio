@@ -55,7 +55,7 @@
         let file = FileManager.default.temporaryDirectory.appending(path: "\(id).mp4")
         defer { try? FileManager.default.removeItem(at: file) }
         try await SampleVideo.make(
-          at: file, seconds: seconds, width: 180, height: 320, red: color.0, green: color.1, blue: color.2)
+          at: file, seconds: seconds, width: 540, height: 960, red: color.0, green: color.1, blue: color.2)
         let reel = Reel(
           id: id, title: title, videoPath: try await library.media.addVideo(file, to: id),
           caption: keyword.map { "لو عايز الدليل كامل، اكتب «\($0)» في الكومنتات وهبعتهولك." } ?? "",

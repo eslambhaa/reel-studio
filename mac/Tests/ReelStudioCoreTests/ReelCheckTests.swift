@@ -62,8 +62,8 @@ private func sharedCases() throws -> [Case] {
     #expect(covered == Set(ReelProblem.allCases.map(\.name)))
   }
 
-  @Test func onlyTheShapeIsAWarning() {
-    #expect(ReelProblem.allCases.filter { !$0.blocks } == [.notVertical])
+  @Test func onlyWhatMayStillGoOutIsAWarning() {
+    #expect(ReelProblem.allCases.filter { !$0.blocks }.map(\.name) == ["notVertical", "tooHeavy"])
   }
 
   @Test func marksInsideWordsAreNotCounted() {

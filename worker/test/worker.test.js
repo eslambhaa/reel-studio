@@ -289,6 +289,8 @@ test("a token that never ends is never exchanged for one that does", async () =>
   await sweep(env, later(8));
   await sweep(env, later(9.5));
   assert.deepEqual([asked("debug_token"), asked("oauth/access_token")], [1, 0]);
+  // Meta answers this for the app itself. Not every key may ask about itself.
+  assert.match(calls.find((c) => c.path === "debug_token").headers.Authorization, /^Bearer 555\|./);
   ig.answer = () => null;  // nobody can say how long it lasts
   await sweep(env, later(16));
   assert.equal(asked("oauth/access_token"), 0);

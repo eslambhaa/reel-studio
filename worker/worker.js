@@ -380,7 +380,7 @@ async function renewed(env, account, sealed, now) {
   const next = { ...account, triedAt: now.toISOString() };
   try {
     // A system user's key can last forever, and an exchange could give one that ends.
-    if (account.host === HOSTS[1] && (await graph(account, "GET", "debug_token", { query: { input_token: account.token } })).data.expires_at === 0) next.renewedAt = now.toISOString();
+    if (account.host === HOSTS[1] && (await graph({ ...account, token: `${account.appId}|${account.appSecret}` }, "GET", "debug_token", { query: { input_token: account.token } })).data.expires_at === 0) next.renewedAt = now.toISOString();
     else {
       const { access_token: token } = account.host === HOSTS[0]
         ? await graph(account, "GET", "refresh_access_token", { versioned: false, auth: false, query: { grant_type: "ig_refresh_token", access_token: account.token } })

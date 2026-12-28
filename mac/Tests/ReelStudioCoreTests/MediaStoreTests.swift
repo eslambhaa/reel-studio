@@ -66,6 +66,26 @@
       }
     }
 
+    /// Screen recorders keep the voice and the computer's sound apart.
+    @Test func twoSoundsAreNotOne() async throws {
+      try await withMedia { _, outside in
+        let one = outside.appending(path: "one.mp4"), two = outside.appending(path: "two.mov")
+        try await SampleVideo.make(at: one, seconds: 1, width: 90, height: 160, sound: true)
+        #expect(try await MediaStore.info(of: one).hasGoodFormat)
+        let (asset, both) = (AVURLAsset(url: one), AVMutableComposition())
+        let whole = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        for kind in [AVMediaType.video, .audio, .audio] {
+          let from = try #require(try await asset.loadTracks(withMediaType: kind).first)
+          let track = try #require(both.addMutableTrack(withMediaType: kind, preferredTrackID: kCMPersistentTrackID_Invalid))
+          try track.insertTimeRange(whole, of: from, at: .zero)
+        }
+        let export = try #require(AVAssetExportSession(asset: both, presetName: AVAssetExportPresetPassthrough))
+        try await export.export(to: two, as: .mov)
+        let info = try await MediaStore.info(of: two)
+        #expect(!info.hasGoodFormat && !info.hasHiddenCut)
+      }
+    }
+
     @Test func theCopySurvivesDeletingTheOriginal() async throws {
       try await withMedia { media, outside in
         let original = try await video(in: outside)

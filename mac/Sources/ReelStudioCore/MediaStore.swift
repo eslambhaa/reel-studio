@@ -61,17 +61,20 @@ public struct MediaStore: Sendable {
   }
 
   /// H.264 or HEVC, 23 to 60 frames a second, and AAC sound: Meta's list on 2026-12-28.
+  /// One sound: here all of them play together, and nobody says which one a platform would take.
   private static func isForMeta(_ picture: AVAssetTrack, _ sounds: [AVAssetTrack]) async throws -> Bool {
     let (formats, rate) = try await picture.load(.formatDescriptions, .nominalFrameRate)
     guard formats.allSatisfy({ [kCMVideoCodecType_H264, kCMVideoCodecType_HEVC].contains($0.mediaSubType.rawValue) }),
       (23...60).contains(rate.rounded())
     else { return false }
     // Phones add the same sound again in another format, and turn that one off.
+    var heard = 0
     for sound in sounds where try await sound.load(.isEnabled) {
+      heard += 1
       let kinds = try await sound.load(.formatDescriptions).map(\.mediaSubType.rawValue)
       guard kinds.allSatisfy({ [kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE].contains($0) }) else { return false }
     }
-    return true
+    return heard < 2
   }
 
   /// Some apps cut a video by only noting which part to play.

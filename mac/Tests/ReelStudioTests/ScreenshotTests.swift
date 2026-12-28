@@ -77,7 +77,7 @@ import Testing
         await model.show(.newReel)
         if name == "new-filled", let library = model.library {
           let file = directory.appending(path: "أول ريل.mp4")
-          try await SampleVideo.make(at: file, seconds: 95, width: 180, height: 320)
+          try await SampleVideo.make(at: file, seconds: 95, width: 540, height: 960)
           await model.newReel.choose(file, in: library.media)
           model.newReel.draft.reel.replyKeyword = "دليل"
         model.newReel.draft.platforms = Set(Platform.allCases)
@@ -106,7 +106,7 @@ import Testing
           var files: [URL] = []
           for number in 1...3 {
             let file = directory.appending(path: "ريل \(number).mp4")
-            try await SampleVideo.make(at: file, seconds: 5, width: 180, height: 320)
+            try await SampleVideo.make(at: file, seconds: 5, width: 540, height: 960)
             files.append(file)
           }
           await model.batch.add(files, in: library.media)
