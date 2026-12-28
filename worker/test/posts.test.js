@@ -101,6 +101,70 @@ test("publishes on Facebook at its time, once, with its cover", async () => {
   assert.equal(calls.filter((c) => c.path === "888/thumbnails").length, 1);
 });
 
+const comments = () => calls.filter((c) => c.name === "POST 777/comments").map((c) => c.body.message);
+const stories = () => calls.filter((c) => c.body?.media_type === "STORIES").length;
+/// The story is another container, and another post.
+const withStory = (state = () => "FINISHED") => (c) => {
+  if (c.name === "POST 100/media" && c.body.media_type === "STORIES") return Response.json({ id: "556" });
+  if (c.name === "GET 556") return Response.json({ status_code: state() });
+  if (c.name === "POST 777/comments") return Response.json({ id: "9" });
+  return null;
+};
+
+test("the first comment is written once, after the reel is out", async () => {
+  meta.answer = withStory();
+  await deliver({ firstComment: "إيه رأيكم؟" });
+  await run(-30, -29);
+  assert.deepEqual(comments(), []);
+  await run(0, 1, 2);
+  assert.deepEqual([comments(), (await post()).state, (await post()).error], [["إيه رأيكم؟"], "published", null]);
+});
+
+test("a first comment that is refused is said, and the reel stays out", async () => {
+  await deliver({ firstComment: "إيه رأيكم؟" });
+  await run(-30, -29, 0, 1, 2);
+  assert.deepEqual([comments().length, (await post()).state, (await post()).error], [1, "published", "comment"]);
+});
+
+test("a run that died after publishing goes on with the rest", async () => {
+  meta.answer = withStory();
+  await deliver({ firstComment: "إيه رأيكم؟", story: true });
+  await run(-30, -29);
+  env.DB.sqlite.exec("UPDATE posts SET state = 'published', external_id = '777', published_at = '2026-12-27T12:00:00.000Z'");
+  await run(1, 2, 3);
+  assert.deepEqual([comments().length, stories(), sentLast()], [1, 1, 1], "the last one is the story");
+});
+
+test("the reel goes out as a story too, once, and its video stays until then", async () => {
+  let is = "IN_PROGRESS";
+  meta.answer = withStory(() => is);
+  await deliver({ story: true });
+  await run(-30, -29, 0, 1);
+  assert.deepEqual([(await post()).state, stories(), sentLast()], ["published", 1, 1]);
+  assert.ok(await env.VIDEOS.get(`${VIDEO}:meta`), "Instagram is still fetching it");
+  is = "FINISHED";
+  await run(2, 3, 4);
+  assert.deepEqual([stories(), sentLast(), (await post()).error], [1, 2, null]);
+  assert.deepEqual(calls.filter((c) => c.path === "100/media_publish").at(-1).body, { creation_id: "556" });
+  assert.equal(await env.VIDEOS.get(`${VIDEO}:meta`), null);
+});
+
+test("a story that fails is said, and is not tried for ever", async () => {
+  meta.answer = withStory(() => "ERROR");
+  await deliver({ story: true });
+  await run(-30, -29, 0, 1, 2, 3);
+  assert.deepEqual([(await post()).state, (await post()).error, stories(), sentLast()], ["published", "story", 1, 1]);
+  assert.equal(await env.VIDEOS.get(`${VIDEO}:meta`), null);
+});
+
+test("a story and a first comment are Instagram's, and a story needs a video", async () => {
+  const pictures = { video: undefined, cover: undefined, images: [VIDEO, COVER] };
+  for (const patch of [{ story: "yes" }, { firstComment: 5 }, { firstComment: "x".repeat(2201) }, { story: true, platform: "facebook" }, { firstComment: "x", platform: "facebook" }, { ...pictures, story: true }]) {
+    assert.equal((await deliver(patch))[0], 400, JSON.stringify(patch));
+  }
+  assert.equal((await deliver({ ...pictures, firstComment: "x" }))[0], 200);
+});
+
 test("two runs at once publish once", async () => {
   await deliver();
   await run(-30, -29);
