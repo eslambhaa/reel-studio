@@ -19,6 +19,8 @@ public enum AppTheme: String, CaseIterable, Sendable { case paper, grey, mint, r
 public enum ColorToken: String, CaseIterable, Sendable {
   case ground, rail, card, fill, fg, muted, border
   /// Status colours are the same in every theme. "Ink" is the text on that ground.
+  /// The line of a chart, brighter than the ink beside it.
+  case chart
   case info, infoInk, warn, warnInk, good, goodInk, bad, badInk
 
   public func value(dark: Bool, theme: AppTheme) -> RGBA {
@@ -56,6 +58,7 @@ public enum ColorToken: String, CaseIterable, Sendable {
     case (.border, .grey): (0xDDE0E8, 0x2E3139)
     case (.border, .mint): (0xD5E1D8, 0x2D3730)
     case (.border, .rose): (0xE9DAD6, 0x3A2D2D)
+    case (.chart, _): (0x2563EB, 0x7DABFA)
     case (.info, _): (0xE4EEFC, 0x1D2C4A)
     case (.infoInk, _): (0x1E3F8A, 0xA9C6FB)
     case (.warn, _): (0xFBEBD3, 0x3B2A12)

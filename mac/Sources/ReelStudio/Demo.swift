@@ -6,24 +6,44 @@
   enum Demo {
     static let directory = FileManager.default.temporaryDirectory.appending(path: "ReelStudioDemo-\(UUID())")
 
-    /// Two months of made-up numbers.
+    /// Half a year of made-up numbers: a reel a week, each with a good start and a long tail.
     static func numbers(now: Date) -> AccountNumbers {
       let format = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
       func day(_ ago: Int) -> String { now.addingTimeInterval(-Double(ago) * 86400).formatted(format) }
-      let posts = [("الإضاءة في 3 خطوات", 58), ("خطة أسبوع كامل", 21), ("غلاف يشد العين", 6)]
-      var (all, totals) = (AccountNumbers(), [0, 0, 0])
-      all.media = posts.enumerated().map {
-        .init(id: "\($0 + 1)", platform: .instagram, caption: $1.0, permalink: "https://example.com/\($0)", at: "\(day($1.1))T10:00:00.000Z")
+      let titles = ["غلاف يشد العين", "أول 3 ثواني في الريل", "زاوية التصوير الصح", "خطة أسبوع كامل", "الإضاءة في 3 خطوات"]
+      var all = AccountNumbers()
+      var views: [Int: Int] = [:]
+      for index in 0..<28 {
+        let platform: Platform = index % 4 == 3 ? .facebook : .instagram
+        all.media.append(
+          AccountNumbers.Media(
+            id: "\(index + 1)", platform: platform, caption: titles[index % 5], permalink: "https://example.com/\(index)",
+            at: "\(day(index * 7 + 4))T10:00:00.000Z"))
       }
-      for ago in (0...61).reversed() {
-        all.days.append(.init(day: day(ago), followers: 4200 + (61 - ago) * 9 + ago % 4 * 5))
-        for (index, post) in posts.enumerated() where ago <= post.1 {
-          let age = post.1 - ago
-          totals[index] += 2600 / (age / 3 + 1) + (ago * 37 + index * 91) % 160
-          all.numbers.append(.init(day: day(ago), media: "\(index + 1)", views: totals[index], comments: totals[index] / 90))
+      for ago in (0...200).reversed() {
+        let recent: Int = ago < 30 ? (30 - ago) * 2 : 0
+        all.days.append(AccountNumbers.Day(day: day(ago), followers: 4200 + (200 - ago) * 5 + recent + ago % 5 * 4))
+        for index in 0..<28 where ago <= index * 7 + 4 {
+          let age: Int = index * 7 + 4 - ago
+          let start: Int = 1500 - index * 32
+          let gained: Int = start / (age / 2 + 1) + (ago * 37 + index * 91) % 70
+          views[index, default: 0] += gained
+          let sum: Int = views[index] ?? 0
+          all.numbers.append(AccountNumbers.Line(day: day(ago), media: "\(index + 1)", views: sum, comments: sum / 60))
         }
       }
       return all
+    }
+
+    /// Made-up people who wrote the word.
+    static func replies(now: Date) -> [ReplyLogEntry] {
+      (0..<128).flatMap { person -> [ReplyLogEntry] in
+        let at = now.addingTimeInterval(-86400 * Double(1 + person % 28))
+        func entry(_ number: Int, _ result: ReplyResult) -> ReplyLogEntry {
+          ReplyLogEntry(id: person * 2 + number, ruleID: UUID(uuidString: "3F2504E0-4F89-41D3-9A0C-0305E82C3301")!, username: "fan\(person)", comment: "غلاف", result: result, at: at)
+        }
+        return person < 7 ? [entry(1, .failed)] : person < 16 ? [entry(1, .sent)] : [entry(1, .sent), entry(2, .fileSent)]
+      }
     }
 
     static func fill(_ library: Library, now: Date = .now) async throws {

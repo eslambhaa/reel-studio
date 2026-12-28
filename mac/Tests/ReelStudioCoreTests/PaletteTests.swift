@@ -35,6 +35,7 @@ private func sharedTokens() throws -> [String: [String: [String]]] {
     check(.muted, on: ground)
   }
   check(.card, on: .fg)
+  check(.chart, on: .card)
   for (ink, ground) in [(ColorToken.infoInk, ColorToken.info), (.warnInk, .warn), (.goodInk, .good), (.badInk, .bad)] {
     check(ink, on: ground)
   }

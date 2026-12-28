@@ -22,6 +22,8 @@ import Testing
         ("home-small", .paper, CGSize(width: 1000, height: 680)),
         ("settings-small", .mint, CGSize(width: 1000, height: 680)),
         ("settings-whole", .paper, CGSize(width: 1280, height: 2000)),
+        ("accounts", .paper, CGSize(width: 1280, height: 1000)),
+        ("accounts-working", .paper, CGSize(width: 1280, height: 1000)),
         ("licence", .paper, CGSize(width: 1280, height: 820)),
         ("youtube", .paper, CGSize(width: 1100, height: 760)),
       ]
@@ -58,7 +60,7 @@ import Testing
       let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
       defer { try? FileManager.default.removeItem(at: directory) }
       let licensing = name == "licence" ? Licensing(publicKey: Data(count: 32).base64EncodedString(), secrets: Self.secrets) : nil
-      let model = AppModel(replies: name == "replies-working" ? Self.working : Replies(secrets: Self.secrets), licensing: licensing) {
+      let model = AppModel(replies: name.hasSuffix("-working") ? Self.working : Replies(secrets: Self.secrets), licensing: licensing) {
         if name == "error" { throw DatabaseError.damaged }
         return try Library(directory: directory)
       }
@@ -79,10 +81,10 @@ import Testing
       case "review", "approved", "missed":
         let status: PostStatus = name == "review" ? .awaitingApproval : name == "approved" ? .scheduled : .missed
         await model.show(.reel(try #require(model.entries.first { $0.status == status }).id))
-      case "replies-working":
+      case "replies-working", "accounts-working":
         let store = try #require(model.library?.store)
         try await model.replies.install(key: "k", in: store)
-        await model.show(.replies)
+        await model.show(name == "replies-working" ? .replies : .accounts)
       case "replies": await model.show(.replies)
       case "setup":
         await model.noteSetup()
@@ -91,10 +93,11 @@ import Testing
       case "stats":
         let store = try #require(model.library?.store)
         try await store.absorb(Demo.numbers(now: .now))
+        try await store.add(Demo.replies(now: .now))
         await model.loadNumbers()
         await model.show(.stats)
       default:
-        await model.show(name.hasPrefix("reels") ? .reels : name.hasPrefix("settings") ? .settings : .home)
+        await model.show(name.hasPrefix("reels") ? .reels : name.hasPrefix("settings") ? .settings : name.hasPrefix("accounts") ? .accounts : .home)
       }
       let suite = "reelstudio-\(UUID())"
       let defaults = try #require(UserDefaults(suiteName: suite))
@@ -103,7 +106,7 @@ import Testing
 
       let root =
         if name == "youtube", let store = model.library?.store {
-          AnyView(Card("الحسابات", .folder) { YouTubeForm(model: model, store: store, isOpen: true) }.padding(16).background(.token(.ground)).environment(\.layoutDirection, .rightToLeft))
+          AnyView(Card("الحسابات", .folder) { YouTubeForm(model: model, store: store) }.padding(16).background(.token(.ground)).environment(\.layoutDirection, .rightToLeft))
         } else { AnyView(RootView(model: model)) }
       let view = NSHostingView(rootView: root.defaultAppStorage(defaults))
       let window = NSWindow(

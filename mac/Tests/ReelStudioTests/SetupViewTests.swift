@@ -42,6 +42,36 @@ import Testing
     #expect(Set(SetupStep.allCases.map(\.title)).count == 4 && Set(SetupStep.allCases.map(\.why)).count == 4)
     let results: [ReplyResult?] = [nil, .sent, .askedToFollow, .failed, .fileSent]
     #expect(Set(results.map(SetupView.waiting)).count == 5)
-    #expect(Screen.setup.title != Screen.home.title && Screen.setup.tab == .home)
+    #expect(Screen.setup.title != Screen.home.title && Screen.setup.tab == .accounts)
+  }
+
+  /// Someone new came to connect something. Every platform is there with its button, whatever else is missing.
+  @Test func everyPlatformIsAlwaysOnTheAccountsPage() throws {
+    let status = try JSONDecoder().decode(ReplyStatus.self, from: Data(#"{"version": 4, "connected": true, "username": "me", "reels": 0}"#.utf8))
+    let states: [Replies.State] =
+      [.loading, .notInstalled, .notConnected, .working(status), .unconfirmed(isSubscribed: true), .unknown(isBehind: false)] + Replies.Stop.allCases.map { .stopped($0) }
+    for state in states {
+      let lines = AccountLine.all(state, page: Publisher.Page.none, channel: nil)
+      #expect(lines.map(\.platform) == [.instagram, .facebook, .youtube, .tiktok] && lines.allSatisfy { !$0.detail.isEmpty })
+      #expect((lines[0].state == .on) == state.isConnected, "\(state)")
+      #expect(lines[2].state == .off && lines[3].state == .byHand)
+    }
+    let new = AccountLine.all(.notInstalled, page: nil, channel: nil)
+    #expect(new.map(\.state) == [.off, .off, .off, .byHand], "before the service there is no page to ask about, and its button is there")
+    #expect(AccountLine.all(.working(status), page: .expired, channel: "قناتي").map(\.state) == [.on, .broken, .on, .byHand])
+  }
+
+  /// A button that says "connect" opens the way to connect.
+  @Test func aFixOpensTheGuideFirstAndTheFormLater() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.\(UUID())")
+    let model = AppModel(replies: Replies(secrets: secrets, http: FakeHTTP { _, _ in .offline }.http, script: { nil }, pause: {})) { try Library(directory: directory) }
+    await model.load()
+    await model.noteSetup()
+    await model.open(.connect)
+    #expect(model.screen == .setup && model.wantedForm == nil)
+    await model.open(.facebook)
+    #expect(model.screen == .accounts && model.wantedForm == .facebook)
   }
 }

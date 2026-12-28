@@ -57,7 +57,7 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
     }
     let short = Stats(numbers(from: 10), files: [], period: .week, now: now).views
     #expect(short.total == 70 && short.totalBefore == nil && short.change == nil)
-    #expect(short.points.allSatisfy { $0.before == nil })
+    #expect(short.points.map(\.before) == [nil, nil, nil, nil, 10, 10, 10], "each day is true by itself, and only the sum is not")
     let whole = Stats(numbers(from: 14), files: [], period: .week, now: now).views
     #expect(whole.totalBefore == 70 && whole.change == 0 && whole.points.allSatisfy { $0.before == 10 })
   }
@@ -94,6 +94,41 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
     let numbers = AccountNumbers(
       media: [media("a", daysAgo: 40)], numbers: [line(2, "a", 50_000), line(1, "a", 50_300), line(0, "a", nil)])
     #expect(Stats(numbers, files: [], period: .week, now: now).best.first?.views == 50_300)
+  }
+
+  @Test func commentsAreCountedLikeViews() {
+    var numbers = AccountNumbers(media: [media("a", daysAgo: 40)], numbers: [line(2, "a", nil), line(1, "a", nil), line(0, "a", nil)])
+    (numbers.numbers[0].comments, numbers.numbers[1].comments, numbers.numbers[2].comments) = (50, 57, 60)
+    let stats = Stats(numbers, files: [], period: .week, now: now)
+    #expect(stats.comments.total == 10 && stats.comments.points.suffix(2).map(\.value) == [7, 3] && stats.views.total == nil)
+  }
+
+  /// Followers and files are Instagram's, so a page has none, and that is not zero.
+  @Test func onePlatformAtATime() {
+    let page = AccountNumbers.Media(id: "p", platform: .facebook, at: "\(day(40))T09:00:00.000Z")
+    let numbers = AccountNumbers(
+      days: [.init(day: day(1), followers: 10), .init(day: day(0), followers: 12)], media: [media("a", daysAgo: 40), page],
+      numbers: [line(1, "a", 100), line(0, "a", 130), line(1, "p", 5), line(0, "p", 6)])
+    func stats(_ platform: Platform?) -> Stats { Stats(numbers, files: [now.addingTimeInterval(-86400)], period: .week, platform: platform, now: now) }
+    #expect([stats(nil), stats(.instagram), stats(.facebook)].map(\.views.total) == [31, 30, 1])
+    #expect(stats(.facebook).followers.total == nil && stats(.facebook).files.total == nil && stats(.instagram).files.total == 1)
+    #expect(stats(.facebook).best.map(\.id) == ["p"])
+  }
+
+  /// Someone who writes twice is one person, and one who wrote on two reels came twice.
+  @Test func theWayFromACommentToTheFile() {
+    let (one, two) = (UUID(), UUID())
+    func entry(_ id: Int, _ rule: UUID, _ name: String, _ result: ReplyResult, daysAgo: Double = 1) -> ReplyLogEntry {
+      ReplyLogEntry(id: id, ruleID: rule, username: name, comment: "", result: result, at: now.addingTimeInterval(-daysAgo * 86400))
+    }
+    let log = [
+      entry(1, one, "a", .sent), entry(2, one, "a", .askedToFollow), entry(3, one, "a", .fileSent), entry(4, one, "a", .fileSent),
+      entry(5, one, "b", .sent), entry(6, one, "c", .failed), entry(7, two, "a", .fileSent), entry(8, one, "old", .fileSent, daysAgo: 9),
+      entry(9, one, "", .fileSent), entry(10, one, "today", .sent, daysAgo: 0),
+    ]
+    let journey = Journey(log, period: .week, now: now)
+    #expect([journey.wrote, journey.messaged, journey.got] == [4, 3, 2] && journey.files == [one: 1, two: 1])
+    #expect(Journey([], period: .week, now: now).wrote == 0)
   }
 
   @Test func followersCanGoDown() {
@@ -134,6 +169,8 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
       let other = ReplyLogEntry(id: 2, ruleID: UUID(), username: "", comment: "", result: .sent, at: now)
       try await store.add([sent, other])
       #expect(try await store.filesSent(since: now.addingTimeInterval(-5)) == [now])
+      #expect(try await store.replyLog(since: now.addingTimeInterval(-5)).map(\.id) == [2, 1])
+      #expect(try await store.replyLog(since: now.addingTimeInterval(5)).isEmpty)
     }
   }
 }

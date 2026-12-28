@@ -80,7 +80,7 @@ struct HealthCard: View {
           .accessibilityElement(children: .combine)
           Spacer(minLength: 0)
           line.badge
-          if let fix = line.fix { Button(fix.title) { model.wantedForm = fix }.buttonStyle(QuietButton()) }
+          if let fix = line.fix { Button(fix.title) { Task { await model.open(fix) } }.buttonStyle(QuietButton()) }
         }
         .frame(minHeight: 48)
       }

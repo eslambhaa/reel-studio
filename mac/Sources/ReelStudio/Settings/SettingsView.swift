@@ -53,10 +53,6 @@ struct SettingsView: View {
           .padding(4)
           .background(.token(.fill), in: .capsule)
       }
-      if let library = model.library {
-        HealthCard(model: model)
-        AccountsCard(model: model, store: library.store)
-      }
       CaptionKeyCard()
       HelpCard(model: model)
       Card("الريل الجديد", .play) {

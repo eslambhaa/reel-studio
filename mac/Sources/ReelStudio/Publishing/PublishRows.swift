@@ -92,7 +92,7 @@ struct PublishRows: View {
     } else if let problem {
       WarningRow(text: problem.text)
       if problem.isAboutAccounts {
-        Button("افتح الإعدادات") { Task { await model.show(.settings) } }.buttonStyle(QuietButton())
+        Button("افتح الحسابات") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton())
       }
     }
   }
@@ -181,11 +181,11 @@ extension Failure {
     switch error {
     case ServiceError.offline: "مفيش نت، والريل متسلّم للخدمة. مش هينفع يتغير غير لما نوصلها، عشان ما تنزلش النسخة القديمة."
     case YouTubeError.offline: "مفيش نت، والفيديو على يوتيوب. مش هينفع يتغير غير لما نوصله، عشان ما تنزلش النسخة القديمة."
-    case YouTubeError.otherChannel(let name): "الفيديو على قناة «\(name)»، والمربوطة دلوقتي قناة تانية، فلسه هينزل في ميعاده. اربط «\(name)» من الإعدادات وجرّب تاني، أو امسحه من YouTube Studio."
-    case YouTubeError.expired: "الفيديو على يوتيوب، والربط انتهى، فلسه هينزل في ميعاده. اربط القناة تاني من الإعدادات، أو امسحه من YouTube Studio."
+    case YouTubeError.otherChannel(let name): "الفيديو على قناة «\(name)»، والمربوطة دلوقتي قناة تانية، فلسه هينزل في ميعاده. اربط «\(name)» من صفحة الحسابات وجرّب تاني، أو امسحه من YouTube Studio."
+    case YouTubeError.expired: "الفيديو على يوتيوب، والربط انتهى، فلسه هينزل في ميعاده. اربط القناة تاني من صفحة الحسابات، أو امسحه من YouTube Studio."
     case is YouTubeError: "يوتيوب مش راضي يسيب الفيديو، فلسه هينزل في ميعاده. جرّب تاني بعد دقيقة، أو امسحه من YouTube Studio."
     case StoreError.notEditable: "الريل بدأ ينزل خلاص، فمش هينفع يتغير."
-    case is ServiceError, is SecretError: "الخدمة مش راضية تسيب الريل، فمش هينفع يتغير دلوقتي. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني من الإعدادات."
+    case is ServiceError, is SecretError: "الخدمة مش راضية تسيب الريل، فمش هينفع يتغير دلوقتي. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني من صفحة الحسابات."
     case is CocoaError: "الحفظ مانفعش. جرّب مكان تاني."
     default: Failure.text(error)
     }

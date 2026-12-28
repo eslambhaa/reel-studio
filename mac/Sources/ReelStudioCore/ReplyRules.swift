@@ -259,10 +259,15 @@ extension ReelStore {
 
   /// Newest first.
   public func replyLog(limit: Int) throws -> [ReplyLogEntry] {
-    try database.query(
-      "SELECT id, rule_id, username, comment, result, at FROM reply_log ORDER BY id DESC LIMIT ?",
-      [.integer(Int64(limit))]
-    ) { row -> ReplyLogEntry? in
+    try readLog("ORDER BY id DESC LIMIT ?", .integer(Int64(limit)))
+  }
+
+  public func replyLog(since: Date) throws -> [ReplyLogEntry] {
+    try readLog("WHERE at >= ? ORDER BY id DESC", .text(StoredDate.text(since)))
+  }
+
+  private func readLog(_ which: String, _ value: SQLValue) throws -> [ReplyLogEntry] {
+    try database.query("SELECT id, rule_id, username, comment, result, at FROM reply_log \(which)", [value]) { row -> ReplyLogEntry? in
       guard let result = row.text(4).flatMap(ReplyResult.init(rawValue:)) else { return nil }
       return try? ReplyLogEntry(
         id: Int(row.integer(0)), ruleID: StoredID.uuid(row.requiredText(1)), username: row.requiredText(2),

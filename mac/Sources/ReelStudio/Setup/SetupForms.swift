@@ -17,6 +17,7 @@ enum SetupLinks {
   }()
   static let cloudflareAccount = URL(string: "https://dash.cloudflare.com/sign-up")!
   static let meta = URL(string: "https://developers.facebook.com/apps/")!
+  static let explorer = URL(string: "https://developers.facebook.com/tools/explorer/")!
 }
 
 /// Puts the service on the user's Cloudflare account.
