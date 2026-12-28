@@ -142,6 +142,46 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
     #expect(followers.total == 4 && followers.points.suffix(2).map(\.value) == [10, -6])
   }
 
+  @Test func everyPlatformsFollowersCount() {
+    let numbers = AccountNumbers(days: [
+      .init(day: day(1), followers: 100), .init(day: day(0), followers: 110),
+      .init(day: day(1), followers: 5000, platform: .youtube), .init(day: day(0), followers: 5010, platform: .youtube),
+      .init(day: day(0), followers: 900, platform: .facebook),
+    ])
+    func total(_ platform: Platform?) -> Int? { Stats(numbers, files: [], period: .week, platform: platform, now: now).followers.total }
+    #expect(total(nil) == 20 && total(.instagram) == 10 && total(.youtube) == 10 && total(.facebook) == nil)
+  }
+
+  @Test func totalsAreOfEverythingNow() {
+    let video = AccountNumbers.Media(id: "v", platform: .youtube, at: "\(day(9))T09:00:00.000Z")
+    let numbers = AccountNumbers(
+      days: [.init(day: day(1), followers: 100), .init(day: day(0), followers: nil), .init(day: day(0), followers: 50, platform: .youtube, views: 9000)],
+      media: [media("a", daysAgo: 9), media("gone", daysAgo: 9), video],
+      numbers: [line(8, "gone", 70), line(1, "a", 10), line(0, "a", 30), line(0, "v", 40)])
+    let totals = Totals(numbers)
+    #expect(totals.rows == [
+      .init(platform: .instagram, followers: 100, views: 30, posts: 1), .init(platform: .youtube, followers: 50, views: 9000, posts: 1),
+    ].sorted { Platform.allCases.firstIndex(of: $0.platform)! < Platform.allCases.firstIndex(of: $1.platform)! })
+    #expect(totals.followers == 150 && totals.views == 9030)
+    #expect(Totals(AccountNumbers()).rows.isEmpty && Totals(AccountNumbers()).views == nil)
+  }
+
+  @Test func anotherPageStartsItsOwnNumbersAndTheRestStays() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      #expect(try await store.startNumbers(for: "1") == false)
+      _ = try await store.startNumbers(forPage: "900")
+      let reel = AccountNumbers.Media(id: "f", platform: .facebook, at: "\(day(1))T09:00:00.000Z")
+      var numbers = AccountNumbers(days: [.init(day: day(0), followers: 7)], media: [media("a", daysAgo: 1), reel], numbers: [line(0, "a", 1), line(0, "f", 2)])
+      numbers.pageDays = [.init(day: day(0), followers: 70)]
+      try await store.absorb(numbers)
+      #expect(Totals(try await store.numbers(at: now)).rows.count == 2)
+      #expect(try await store.startNumbers(forPage: "900") == false)
+      #expect(try await store.startNumbers(forPage: "901"))
+      #expect(Totals(try await store.numbers(at: now)).rows.map(\.platform) == [.instagram])
+    }
+  }
+
   @Test func filesAreCountedFromTheFirstOne() {
     let yesterday = now.addingTimeInterval(-86400)
     let files = [now, yesterday, yesterday.addingTimeInterval(-60), yesterday.addingTimeInterval(-2 * 86400)]
@@ -160,7 +200,7 @@ private func line(_ ago: Int, _ id: String, _ views: Int?) -> AccountNumbers.Lin
       try await store.absorb(AccountNumbers(numbers: [line(0, "a", 9)]))
       let read = try await store.numbers(at: now)
       #expect(read.numbers == [line(0, "a", 9)] && read.media == [media("a", daysAgo: 1)])
-      #expect(read.days == [.init(day: day(0), followers: nil)])
+      #expect(read.days == [.init(day: day(0), followers: nil, platform: .instagram)])
       #expect(try await store.lastNumberDay() == day(0))
       #expect(try await store.startNumbers(for: "1") == false)
       #expect(try await store.startNumbers(for: "1") == false)

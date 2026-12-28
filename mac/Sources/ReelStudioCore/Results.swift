@@ -192,7 +192,7 @@ public struct Audit: Equatable, Sendable {
         number("saves", post.last.saves), title,
       ] as [String?]).compactMap(\.self).joined(separator: " | ")
     }
-    let followers = numbers.days.last { $0.followers != nil }?.followers.map { "followers \($0)\n" } ?? ""
+    let followers = numbers.days.last { $0.followers != nil && $0.place == .instagram }?.followers.map { "followers \($0)\n" } ?? ""
     return followers + lines.joined(separator: "\n")
   }
 }

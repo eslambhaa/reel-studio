@@ -388,8 +388,9 @@ private final class FakeYouTube: Sendable {
     let fake = FakeHTTP { call, _ in
       switch call.path {
       case "/token": .json(#"{"access_token": "T"}"#)
-      case let path where path.contains("/channels"): .json(#"{"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU"}}}]}"#)
-      case let path where path.contains("/playlistItems"): .json(#"{"items": [{"contentDetails": {"videoId": "v1"}}, {"contentDetails": {"videoId": "v2"}}]}"#)
+      case let path where path.contains("/channels"): .json(#"{"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU"}}, "statistics": {"subscriberCount": "1230", "viewCount": "9000"}}]}"#)
+      case let path where path.contains("/playlistItems") && path.contains("pageToken"): .json(#"{"items": [{"contentDetails": {"videoId": "v2"}}]}"#)
+      case let path where path.contains("/playlistItems"): .json(#"{"items": [{"contentDetails": {"videoId": "v1"}}], "nextPageToken": "N"}"#)
       default:
         .json(#"{"items": [{"id": "v1", "snippet": {"title": "فيديو", "publishedAt": "2026-11-01T10:00:00Z"}, "statistics": {"viewCount": "\#(views.withLock(\.self))", "commentCount": "3"}, "status": {"privacyStatus": "public"}}, {"id": "v2", "snippet": {"title": "خاص", "publishedAt": "2026-11-01T10:00:00Z"}, "status": {"privacyStatus": "private"}}]}"#)
       }
@@ -405,6 +406,9 @@ private final class FakeYouTube: Sendable {
     #expect(asked == 2, "not every half an hour")
     let read = try await library.store.numbers(at: now)
     #expect(read.media.map(\.id) == ["v1"] && Stats(read, files: [], period: .week, platform: .youtube, now: now).views.total == 50)
+    let row = Totals(read).rows.first
+    #expect(Totals(read).rows.count == 1 && row?.followers == 1230 && row?.views == 9000 && row?.posts == 1)
+    #expect(await fake.calls.contains { $0.path.contains("v1,v2") || $0.path.contains("v1%2Cv2") }, "from both pages")
     // The service is still asked from its own last day, and another Instagram account does not take these away.
     #expect(try await library.store.lastNumberDay() == "2026-01-01")
     _ = try await library.store.startNumbers(for: "1")

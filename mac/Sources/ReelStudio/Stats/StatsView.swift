@@ -84,6 +84,7 @@ struct StatsView: View {
       }
       Choices(options: Stats.Period.allCases, choice: $period, title: \.title)
     }
+    TotalsCard(totals: Totals(model.numbers), hasTikTok: model.posts.contains { $0.platform == .tiktok })
     HStack(spacing: 12) { ForEach(StatsMetric.allCases, id: \.self) { tile($0, stats) } }
       .fixedSize(horizontal: false, vertical: true)
     chart(metric.series(stats))
@@ -167,7 +168,7 @@ struct StatsView: View {
 
   static func nothing(_ metric: StatsMetric, _ problem: AppModel.NumbersProblem?, _ platform: Platform? = nil) -> String {
     switch (metric, problem) {
-    case (.files, _) where ![nil, .instagram].contains(platform), (.followers, _) where ![nil, .instagram].contains(platform): "الرقم ده من إنستجرام بس."
+    case (.files, _) where ![nil, .instagram].contains(platform): "الرقم ده من إنستجرام بس."
     case (_, .permission?) where ![nil, .instagram].contains(platform): "لسه مفيش أرقام من \(platform!.title). أول ما الخدمة تقيس يومين كاملين ورا بعض، الرسم هيظهر هنا."
     case (.files, _): "أول ما ملف يوصل لحد، الرسم هيبدأ من يومها."
     case (_, .oldService?): "خدمتك أقدم من الصفحة دي. شغّلها تاني من صفحة الحسابات عشان تبدأ تقيس."
@@ -231,6 +232,45 @@ struct StatsView: View {
     } else {
       Text("من غير كلمة").foregroundStyle(.token(.muted))
     }
+  }
+}
+
+/// All the views and followers there are, whatever period is chosen under it.
+private struct TotalsCard: View {
+  let totals: Totals
+  let hasTikTok: Bool
+
+  var body: some View {
+    if !totals.rows.isEmpty {
+      Card("حساباتك دلوقتي", .stats) {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
+          GridRow {
+            Text("المنصة")
+            Text("المتابعين")
+            Text("كل المشاهدات")
+            Text("المنشورات")
+          }
+          .font(.plex(13)).foregroundStyle(.token(.muted)).padding(.bottom, 6)
+          ForEach(totals.rows) { row($0.platform.title, $0.followers, $0.views, $0.posts) }
+          if totals.rows.count > 1 {
+            row("المجموع", totals.followers, totals.views, totals.rows.map(\.posts).reduce(0, +)).fontWeight(.semibold)
+          }
+        }
+        if totals.rows.contains(where: { $0.platform == .youtube }) { Note("يوتيوب بيقرّب عدد المشتركين لأقرب 3 أرقام.") }
+        if hasTikTok { Note("تيك توك مش هنا: بيطلب مراجعة للتطبيق قبل ما يدّي أرقامه.") }
+      }
+    }
+  }
+
+  @ViewBuilder private func row(_ name: String, _ followers: Int?, _ views: Int?, _ posts: Int) -> some View {
+    Rectangle().fill(.token(.border)).frame(height: 1)
+    GridRow {
+      Text(name).frame(maxWidth: .infinity, alignment: .leading)
+      Text(followers?.shown ?? "مش متاح")
+      Text(views?.shown ?? "مش متاح")
+      Text(posts.shown)
+    }
+    .font(.plex(15)).frame(minHeight: 42)
   }
 }
 
