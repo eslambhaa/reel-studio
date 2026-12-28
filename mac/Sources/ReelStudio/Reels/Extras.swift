@@ -25,7 +25,7 @@ enum Extra: String, CaseIterable {
     case .firstComment: "تكتب كومنت مع الريل، وينزل باسمك تحته على إنستجرام أول ما يتنشر."
     case .story: "لما ريل ينزل على إنستجرام، نفكّرك تشاركه ستوري من موبايلك. دي الطريقة الوحيدة اللي الضغط عليها يفتح الريل."
     case .folder: "لما تختار فيديو بالزرار (مش بالسحب)، بنقرا caption.txt وyoutube.txt وcover.png اللي جنبه، ونملا الفاضي بس."
-    case .youTube: "نفس الكلمة على يوتيوب، والرد كومنت فيه رابط الملف، والرابط بيبان للكل. بيشتغل من خدمتك حتى والجهاز مقفول، ولحد 50 رد في اليوم. إذن قناتك بيتحفظ متشفّر على خدمتك."
+    case .youTube: "نفس الكلمة على يوتيوب، والرد كومنت فيه رابط الملف، والرابط بيبان للكل. لفيديو قديم على قناتك: من صفحة الردود دوس «رد لريل قديم» واختار يوتيوب. بيشتغل من خدمتك حتى والجهاز مقفول، ولحد 50 رد في اليوم. إذن قناتك بيتحفظ متشفّر على خدمتك."
     }
   }
 }
@@ -110,6 +110,9 @@ struct PublishExtras: View {
 }
 
 extension ReplyRule {
+  /// A video that was on the channel already. Its answer is under the comment, where everyone sees the link.
+  var isOnlyOnYouTube: Bool { mediaIDs.isEmpty && !videoIDs.isEmpty }
+
   /// What it answers.
   var name: String { keyword.isEmpty ? "أي كومنت" : answersAll ? "«\(keyword)» وأي كومنت" : "«\(keyword)»" }
 }
