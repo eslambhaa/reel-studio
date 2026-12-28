@@ -1,8 +1,8 @@
 import Foundation
-import ReelStudioCore
 import Testing
 
 @testable import ReelStudio
+@testable import ReelStudioCore
 
 /// Everything here is off until the user turns it on.
 @MainActor @Suite struct ExtrasTests {
@@ -17,10 +17,10 @@ import Testing
     try withDefaults { defaults in
       #expect(Extra.allCases.allSatisfy { !$0.isOn(defaults) })
       let plain = NewReel(defaults: defaults).draft.reel
-      #expect(!plain.answersAll && !plain.sharesStory && !CarouselForm(defaults: defaults).draft.reel.answersAll)
+      #expect(!plain.answersAll && !CarouselForm(defaults: defaults).draft.reel.answersAll)
       for extra in Extra.allCases { defaults.set(true, forKey: extra.key) }
       let reel = NewReel(defaults: defaults).draft.reel
-      #expect(reel.answersAll && reel.sharesStory && CarouselForm(defaults: defaults).draft.reel.answersAll)
+      #expect(reel.answersAll && CarouselForm(defaults: defaults).draft.reel.answersAll)
       #expect(NewReel(defaults: defaults).isUntouched, "a switch in the settings is not something typed")
     }
   }
@@ -36,12 +36,43 @@ import Testing
   }
 
   @Test func whatFailedAfterTheReelIsSaid() {
-    #expect(Post.extraText("comment")?.contains("كومنت") == true && Post.extraText("comment")?.contains("الاستوري") == false)
-    #expect(Post.extraText("comment story")?.contains("الاستوري") == true)
+    #expect(Post.extraText("comment")?.contains("بإيدك") == true)
+    #expect(Post.extraText("comment?")?.contains("بإيدك") == false, "writing it again would show it twice")
     #expect(Post.extraText("9007") == nil)
-    let unsure = Post.extraText("story?")
-    #expect(unsure?.contains("مش متأكدين") == true && unsure?.contains("بإيدك") == false, "doing it again would show it twice")
-    #expect(Post.extraText("comment story?")?.contains("بإيدك") == true && Post.extraText("comment story?")?.contains("مش متأكدين") == true)
+  }
+
+  @Test func aReelThatIsOutIsRememberedForTheStoryUntilItIsShared() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+    let suite = "reelstudio-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      UserDefaults.discard(suite)
+    }
+    let library = try Library(directory: directory)
+    let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.\(UUID())")
+    let replies = { Replies(secrets: secrets, http: FakeHTTP { _, _ in .offline }.http, script: { nil }, pause: {}) }
+    let now = Date.now
+    var ids: [Platform: UUID] = [:]
+    for platform in [Platform.instagram, .tiktok] {
+      let draft = try await library.store.save(ReelDraft(reel: Reel(title: "ر", videoPath: "v"), platforms: [platform], scheduledAt: now.addingTimeInterval(60)), at: now)
+      ids[platform] = draft.id
+      try await library.store.outForTests(draft.posts[0].id, at: now)
+    }
+    let model = AppModel(replies: replies(), defaults: defaults) { library }
+    await model.load(at: now)
+    #expect(model.storiesToShare.isEmpty, "off until it is turned on")
+    defaults.set(true, forKey: Extra.story.key)
+    let id = try #require(ids[.instagram])
+    #expect(model.storiesToShare.map(\.id) == [id])
+    await model.load(at: now.addingTimeInterval(90_000))
+    #expect(model.storiesToShare.isEmpty, "a day later it is old")
+    await model.load(at: now)
+    await model.finishStory(id)
+    #expect(model.storiesToShare.isEmpty)
+    let again = AppModel(replies: replies(), defaults: defaults) { library }
+    await again.load(at: now)
+    #expect(again.storiesToShare.isEmpty)
   }
 
   @Test func everySwitchSaysWhatPeopleWillSee() {
@@ -66,5 +97,11 @@ import Testing
     #expect(VideoFolder(beside: video).title == "العنوان" && VideoFolder(beside: video).youTubeCaption == "الوصف")
     try Data(count: 60_000).write(to: folder.appending(path: "caption.txt"))
     #expect(VideoFolder(beside: video).caption == nil, "not a caption")
+  }
+}
+
+extension ReelStore {
+  fileprivate func outForTests(_ post: UUID, at now: Date) throws {
+    try database.run("UPDATE posts SET status = 'published', published_at = ? WHERE id = ?", [.text(StoredDate.text(now)), .text(post.uuidString)])
   }
 }

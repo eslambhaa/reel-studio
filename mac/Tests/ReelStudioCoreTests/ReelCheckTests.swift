@@ -10,7 +10,7 @@ private struct Case: Decodable {
   let writtenCaption: String?
   let seconds: Double?, width: Int?, height: Int?
   let bytes: Int?, goodFormat: Bool?, hiddenCut: Bool?
-  let answersAll: Bool?, story: Bool?, firstCommentLength: Int?
+  let answersAll: Bool?, firstCommentLength: Int?
   let captionLength: Int, hashtags: Int, mentions: Int
   let keyword: String?, link: URL?
   let platforms: Set<Platform>
@@ -18,7 +18,7 @@ private struct Case: Decodable {
   let problems: [String]
 
   private enum CodingKeys: String, CodingKey {
-    case name, title, seconds, width, height, bytes, goodFormat, hiddenCut, answersAll, story, firstCommentLength, captionLength, hashtags, mentions, keyword, link, platforms, minutesFromNow, problems
+    case name, title, seconds, width, height, bytes, goodFormat, hiddenCut, answersAll, firstCommentLength, captionLength, hashtags, mentions, keyword, link, platforms, minutesFromNow, problems
     case writtenCaption = "caption"
   }
 
@@ -48,7 +48,7 @@ private func sharedCases() throws -> [Case] {
       var reel = Reel(
         title: item.title ?? "ر", videoPath: "v", caption: item.caption, replyKeyword: item.keyword,
         replyLink: item.link)
-      (reel.answersAll, reel.sharesStory) = (item.answersAll ?? false, item.story ?? false)
+      reel.answersAll = item.answersAll ?? false
       reel.firstComment = item.firstCommentLength.map { String(repeating: "س", count: $0) }
       let draft = ReelDraft(
         reel: reel, platforms: item.platforms, scheduledAt: item.minutesFromNow.map { now.addingTimeInterval($0 * 60) })

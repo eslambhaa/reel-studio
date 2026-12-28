@@ -141,7 +141,6 @@ private struct ApproveSheet: View {
           Text("\(platform.title): \(reel.caption(for: platform))").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(3)
         }
         if platforms.contains(.instagram), let comment = reel.firstComment { Text("أول كومنت: \(comment)").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(2) }
-        if platforms.contains(.instagram), reel.sharesStory { Text("وهينزل ستوري كمان.").font(.plex(13)).foregroundStyle(.token(.muted)) }
         if reel.replyKeyword != nil || reel.answersAll, let link = reel.replyLink {
           Text("\(ReplyRule(title: "", keyword: reel.replyKeyword ?? "", answersAll: reel.answersAll, link: link, mediaIDs: []).name) يوصّل: \(link.host() ?? "")").font(.plex(13)).foregroundStyle(.token(.muted))
         }

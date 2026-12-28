@@ -26,13 +26,13 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case badYouTubeTitle, badYouTubeCaption
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
-  case notAStory, firstCommentTooLong
+  case firstCommentTooLong
   case noPlatform, noTime, timePassed
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
       .notVertical, .tooWide, .tooLarge, .tooHeavy, .badFormat, .hiddenCut, .badFacebookShape, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
-      .linkWithoutKeyword, .keywordTooLong, .notAStory, .firstCommentTooLong,
+      .linkWithoutKeyword, .keywordTooLong, .firstCommentTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
 
@@ -65,10 +65,6 @@ extension ReelDraft {
   /// Instagram's, in bits a second.
   static let heaviest = 25_000_000.0
 
-  /// Instagram's, for a story.
-  static let longestStory = 60.0, largestStory = 100_000_000
-  public static func isForStory(_ video: VideoInfo) -> Bool { video.seconds <= longestStory && video.bytes <= largestStory }
-
   /// At least 540 by 960, and from 16:9 to 9:16. Exports are often a few points off, so one in a hundred is let through.
   static func isForFacebook(_ video: VideoInfo) -> Bool {
     let (short, long) = (min(video.width, video.height), max(video.width, video.height))
@@ -85,7 +81,6 @@ extension ReelDraft {
       if video.width >= video.height { found.insert(.notVertical) }
       if platforms.contains(.instagram), video.width > Self.widest { found.insert(.tooWide) }
       if platforms.contains(.instagram), Double(video.bytes) * 8 > video.seconds * Self.heaviest { found.insert(.tooHeavy) }
-      if reel.sharesStory, platforms.contains(.instagram), !Self.isForStory(video) { found.insert(.notAStory) }
       if platforms.contains(.facebook), !Self.isForFacebook(video) { found.insert(.badFacebookShape) }
       if platforms.contains(where: \.isPublishedByService) {
         if video.bytes > Upload.largest { found.insert(.tooLarge) }

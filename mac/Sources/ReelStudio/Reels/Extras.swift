@@ -13,7 +13,7 @@ enum Extra: String, CaseIterable {
     switch self {
     case .everyComment: "الملف لأي كومنت"
     case .firstComment: "أول كومنت"
-    case .story: "الريل ستوري كمان"
+    case .story: "تذكير بالاستوري"
     case .folder: "الكلام من مجلد الفيديو"
     case .youTube: "الرد على كومنتات يوتيوب"
     }
@@ -23,7 +23,7 @@ enum Extra: String, CaseIterable {
     switch self {
     case .everyComment: "أي حد يكتب أي حاجة توصله الرسالة، مش الكلمة بس. مرة واحدة لكل شخص على كل ريل."
     case .firstComment: "تكتب كومنت مع الريل، وينزل باسمك تحته على إنستجرام أول ما يتنشر."
-    case .story: "نفس الفيديو ينزل ستوري على إنستجرام بعد الريل. لحد 60 ثانية. الضغط عليه مابيفتحش الريل، لأن إنستجرام مابتسمحش بده للتطبيقات."
+    case .story: "لما ريل ينزل على إنستجرام، نفكّرك تشاركه ستوري من موبايلك. دي الطريقة الوحيدة اللي الضغط عليها يفتح الريل."
     case .folder: "لما تختار فيديو بالزرار (مش بالسحب)، بنقرا caption.txt وyoutube.txt وcover.png اللي جنبه، ونملا الفاضي بس."
     case .youTube: "نفس الكلمة على يوتيوب، والرد كومنت فيه رابط الملف، والرابط بيبان للكل. بيشتغل من خدمتك حتى والجهاز مقفول، ولحد 50 رد في اليوم. إذن قناتك بيتحفظ متشفّر على خدمتك."
     }
@@ -33,6 +33,7 @@ enum Extra: String, CaseIterable {
 struct ExtrasCard: View {
   let model: AppModel
   @AppStorage(Extra.youTube.key) private var answersYouTube = false
+  @AppStorage(Extra.story.key) private var remindsOfStory = false
 
   var body: some View {
     Card("مميزات زيادة", .add) {
@@ -50,6 +51,7 @@ struct ExtrasCard: View {
         }
       }
     }
+    .onChange(of: remindsOfStory) { if remindsOfStory { Notice.ask() } }
     .onChange(of: answersYouTube) {
       guard let store = model.library?.store else { return }
       Task { await model.replies.refresh(in: store) }
@@ -93,19 +95,15 @@ struct EveryCommentRow: View {
   }
 }
 
-/// Under the platforms. Both are Instagram's.
+/// Under the platforms. Instagram's.
 struct PublishExtras: View {
   @Binding var draft: ReelDraft
   @AppStorage(Extra.firstComment.key) private var offersComment = false
-  @AppStorage(Extra.story.key) private var offersStory = false
 
   var body: some View {
     if draft.platforms.contains(.instagram) {
       if offersComment || draft.reel.firstComment != nil {
         LabeledField(title: "أول كومنت على إنستجرام", text: $draft.reel.firstComment.orEmpty, prompt: "اختياري", lines: 2)
-      }
-      if (offersStory || draft.reel.sharesStory) && !draft.reel.isCarousel {
-        SwitchRow(title: "ينزل ستوري كمان", detail: "نفس الفيديو على إنستجرام، بعد الريل.", isOn: $draft.reel.sharesStory)
       }
     }
   }
@@ -120,16 +118,13 @@ extension Post {
   /// It is out, and something after it was not.
   var extraText: String? { status == .published ? delivery.failure.flatMap(Self.extraText) : nil }
 
-  /// `failure`: the service's own words for what was not done.
+  /// `failure`: the service's own word for what was not done.
   static func extraText(_ failure: String) -> String? {
-    let words = Set(failure.split(separator: " "))
-    func named(_ mark: String) -> String? {
-      let names = [words.contains("comment\(mark)") ? "أول كومنت" : nil, words.contains("story\(mark)") ? "الاستوري" : nil].compactMap(\.self)
-      return names.isEmpty ? nil : names.joined(separator: " و")
+    switch failure {
+    case "comment": "الريل نزل، بس أول كومنت ما اتكتبش. اكتبه بإيدك من إنستجرام."
+    // It may be there, and writing it again would show it twice.
+    case "comment?": "الريل نزل، بس مش متأكدين إن أول كومنت اتكتب. بص على إنستجرام الأول."
+    default: nil
     }
-    let missing = named("").map { "الريل نزل، بس من غير \($0). ممكن تعملها بإيدك من إنستجرام." }
-    // It may be there, and doing it again would show it twice.
-    let unsure = named("?").map { "الريل نزل، بس مش متأكدين من \($0). بص على إنستجرام الأول." }
-    return missing == nil && unsure == nil ? nil : [missing, unsure].compactMap(\.self).joined(separator: " ")
   }
 }

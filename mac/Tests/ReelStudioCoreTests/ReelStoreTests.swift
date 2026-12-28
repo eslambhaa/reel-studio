@@ -211,10 +211,10 @@ extension ReelStore {
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)
       var reel = Reel(title: "ر", videoPath: "v", replyLink: URL(string: "https://example.com/a"))
-      (reel.answersAll, reel.firstComment, reel.sharesStory) = (true, "أول كومنت", true)
+      (reel.answersAll, reel.firstComment) = (true, "أول كومنت")
       _ = try await store.save(ReelDraft(reel: reel, platforms: [.instagram]), at: .now)
       let read = try #require(try await store.reels().first)
-      #expect(read.answersAll && read.firstComment == "أول كومنت" && read.sharesStory)
+      #expect(read.answersAll && read.firstComment == "أول كومنت")
       let rule = try #require(try await store.replyRules().first)
       #expect(rule.answersAll && rule.keyword.isEmpty)
       try await store.save(ReplyRule(title: "قديم", keyword: "", answersAll: true, link: rule.link, mediaIDs: ["179"]))

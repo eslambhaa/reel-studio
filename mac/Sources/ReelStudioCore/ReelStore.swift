@@ -151,12 +151,12 @@ public actor ReelStore {
     // An update, not a replace: replacing the row would delete the reel's posts.
     try database.run(
       """
-      INSERT INTO reels (id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides, answers_all, first_comment, shares_story)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO reels (id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides, answers_all, first_comment)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET title = excluded.title, video_path = excluded.video_path,
         cover_path = excluded.cover_path, caption = excluded.caption, reply_keyword = excluded.reply_keyword,
         reply_link = excluded.reply_link, followers_only = excluded.followers_only, captions = excluded.captions, slides = excluded.slides,
-        answers_all = excluded.answers_all, first_comment = excluded.first_comment, shares_story = excluded.shares_story
+        answers_all = excluded.answers_all, first_comment = excluded.first_comment
       """,
       [
         .text(reel.id.uuidString), .text(reel.title), .text(reel.videoPath), SQLValue(reel.coverPath),
@@ -164,7 +164,7 @@ public actor ReelStore {
         .integer(reel.followersOnly ? 1 : 0), .text(StoredDate.text(reel.createdAt)),
         SQLValue(reel.captions.isEmpty ? nil : try Self.json(reel.captions)),
         SQLValue(reel.slides.isEmpty ? nil : String(decoding: try JSONEncoder().encode(reel.slides), as: UTF8.self)),
-        .integer(reel.answersAll ? 1 : 0), SQLValue(reel.firstComment), .integer(reel.sharesStory ? 1 : 0),
+        .integer(reel.answersAll ? 1 : 0), SQLValue(reel.firstComment),
       ])
   }
 
@@ -199,7 +199,7 @@ public actor ReelStore {
   private func storedReels() throws -> [Reel?] {
     try database.query(
       """
-      SELECT id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides, answers_all, first_comment, shares_story
+      SELECT id, title, video_path, cover_path, caption, reply_keyword, reply_link, followers_only, created_at, captions, slides, answers_all, first_comment
       FROM reels ORDER BY created_at DESC, id
       """
     ) { row in
@@ -210,7 +210,7 @@ public actor ReelStore {
         createdAt: StoredDate.date(row.requiredText(8)))
       else { return nil }
       reel.captions = Self.captions(row.text(9))
-      (reel.answersAll, reel.firstComment, reel.sharesStory) = (row.integer(11) != 0, row.text(12), row.integer(13) != 0)
+      (reel.answersAll, reel.firstComment) = (row.integer(11) != 0, row.text(12))
       if let slides = row.text(10) {
         // Without its pictures it would look like a video that is missing.
         guard let paths = try? JSONDecoder().decode([String].self, from: Data(slides.utf8)) else { return nil }

@@ -33,7 +33,7 @@ final class NewReel {
     draft = ReelDraft(
       reel: Reel(title: idea?.title ?? "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
       platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
-    (draft.reel.answersAll, draft.reel.sharesStory) = (Extra.everyComment.isOn(defaults), Extra.story.isOn(defaults))
+    draft.reel.answersAll = Extra.everyComment.isOn(defaults)
   }
 
   /// One that is saved, to change anything in it.
@@ -62,8 +62,6 @@ final class NewReel {
       (video, self.info, failure) = (file, info, nil)
       if !isOpened { draft.reel.title = idea?.title ?? file.deletingPathExtension().lastPathComponent }
       read(VideoFolder(beside: file))
-      // The setting is for every reel, and this one cannot be one. Nothing to ask the user about.
-      if !isOpened, !ReelDraft.isForStory(info) { draft.reel.sharesStory = false }
     } catch {
       media.unstage(file)
       if mine == choice { failure = Failure.text(error) }
@@ -111,7 +109,6 @@ final class NewReel {
       reel.firstComment = comment?.allSatisfy(\.isWhitespace) == false ? comment : nil
       // Turned on for every reel, and this one has no file to send or does not go there.
       reel.answersAll = draft.reel.answersAll && link != nil
-      reel.sharesStory = draft.reel.sharesStory
       // One that cannot be read is only a missing cover.
       if reel.coverPath == nil, let cover { reel.coverPath = try? await library.media.setCover(cover, of: id) }
       do {

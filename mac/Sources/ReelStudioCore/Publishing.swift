@@ -41,9 +41,8 @@ public struct PostOrder: Encodable, Equatable, Sendable {
   /// The service refuses it when another account is connected there.
   public let account: String?
   public var firstComment: String?
-  public var story: Bool?
 
-  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, images, account, firstComment, story }
+  private enum Key: String, CodingKey { case reel, platform, attempt, due, caption, video, cover, images, account, firstComment }
 
   public func encode(to encoder: any Encoder) throws {
     var values = encoder.container(keyedBy: Key.self)
@@ -57,7 +56,6 @@ public struct PostOrder: Encodable, Equatable, Sendable {
     try values.encode(images, forKey: .images)
     try values.encode(account, forKey: .account)
     try values.encodeIfPresent(firstComment, forKey: .firstComment)
-    try values.encodeIfPresent(story, forKey: .story)
   }
 }
 
@@ -130,8 +128,7 @@ extension Post {
     return PostOrder(
       reel: reelID, platform: platform, attempt: attempt, due: StoredDate.text(scheduledAt), caption: reel.caption(for: platform),
       video: upload.images.isEmpty ? upload.video : nil, cover: upload.cover, images: upload.images.isEmpty ? nil : upload.images,
-      account: account, firstComment: platform == .instagram ? reel.firstComment : nil,
-      story: platform == .instagram && reel.sharesStory && !reel.isCarousel ? true : nil)
+      account: account, firstComment: platform == .instagram ? reel.firstComment : nil)
   }
 
   /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.

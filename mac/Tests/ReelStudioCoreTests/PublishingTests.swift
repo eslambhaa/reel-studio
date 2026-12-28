@@ -183,13 +183,13 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
   @Test func onlyInstagramGetsWhatIsInstagrams() async throws {
     try await withApproved(sent: false) { store, entry in
       var reel = entry.reel
-      (reel.firstComment, reel.sharesStory) = ("إيه رأيكم؟", true)
+      reel.firstComment = "إيه رأيكم؟"
       func order(_ platform: Platform) throws -> PostOrder {
         try #require(Post(reelID: reel.id, platform: platform, status: .scheduled, scheduledAt: due, approvedAt: now).order(for: reel, Upload(of: reel, until: due)))
       }
       let (instagram, facebook) = (try order(.instagram), try order(.facebook))
-      #expect(instagram.firstComment == "إيه رأيكم؟" && instagram.story == true)
-      #expect(facebook.firstComment == nil && facebook.story == nil)
+      #expect(instagram.firstComment == "إيه رأيكم؟")
+      #expect(facebook.firstComment == nil)
       #expect(reel.neededService(on: [.instagram, .facebook]) == 8 && reel.neededService(on: [.facebook]) == 0)
       #expect(entry.reel.neededService(on: [.instagram]) == 0)
     }
@@ -204,8 +204,8 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
       }
       let out = try await hear(nil)
       #expect(out.status == .published && out.delivery.failure == nil)
-      let post = try await hear("story")
-      #expect(post.status == .published && post.delivery.failure == "story" && post.delivery.url != nil)
+      let post = try await hear("comment")
+      #expect(post.status == .published && post.delivery.failure == "comment" && post.delivery.url != nil)
     }
   }
 

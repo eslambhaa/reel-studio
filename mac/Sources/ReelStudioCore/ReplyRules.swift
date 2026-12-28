@@ -201,6 +201,8 @@ public enum SettingKey: String, Sendable {
   case online
   /// Which account each platform is connected to, by its number there.
   case accounts
+  /// The reels the user already shared as a story.
+  case storiesDone
 }
 
 extension ReelStore {
