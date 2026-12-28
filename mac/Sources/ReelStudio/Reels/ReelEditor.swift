@@ -95,6 +95,7 @@ final class ReelEditor {
     var draft = draft
     let keyword = draft.reel.replyKeyword?.trimmingCharacters(in: .whitespacesAndNewlines)
     draft.reel.replyKeyword = keyword?.isEmpty == false ? keyword : nil
+    if draft.reel.firstComment?.allSatisfy(\.isWhitespace) == true { draft.reel.firstComment = nil }
     return draft
   }
 

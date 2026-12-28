@@ -53,7 +53,6 @@ final class Publisher {
   enum Page: Equatable { case none, on, expired }
 
   static let earliest: TimeInterval = 30 * 86400
-  static let carouselVersion = 5
   @ObservationIgnored private let replies: Replies
   @ObservationIgnored private let secrets: SecretStore
   @ObservationIgnored private let http: HTTP
@@ -116,7 +115,7 @@ final class Publisher {
       for entry in waiting {
         // As it is after what was just heard.
         guard let entry = try await stored(entry.id, in: store) else { continue }
-        if entry.reel.isCarousel && status.version < Self.carouselVersion {
+        if status.version < entry.reel.neededService {
           problems[entry.id] = .oldService
           continue
         }

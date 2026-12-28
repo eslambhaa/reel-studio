@@ -96,7 +96,7 @@ struct RepliesView: View {
   private func rowControls(_ rule: ReplyRule, _ entry: ReelEntry?) -> some View {
     HStack(spacing: 12) {
       SwitchRow(
-        title: "«\(rule.keyword)»",
+        title: rule.name,
         detail: [rule.title, rule.link.host(), rule.followersOnly ? "للمتابعين بس" : "للكل"].compactMap(\.self)
           .joined(separator: "، "),
         isOn: Binding(get: { rule.isOn }, set: { isOn in attempt { try await replies.turn(isOn, rule, in: store) } }))
@@ -104,7 +104,7 @@ struct RepliesView: View {
         // Its reply is part of what gets approved.
         Button("افتح الريل") { Task { await model.show(.reel(entry.id)) } }.buttonStyle(QuietButton())
       } else {
-        Button("عدّل") { form = RuleForm(rule) }.buttonStyle(QuietButton()).disabled(form != nil).accessibilityLabel("عدّل رد \(rule.keyword)")
+        Button("عدّل") { form = RuleForm(rule) }.buttonStyle(QuietButton()).disabled(form != nil).accessibilityLabel("عدّل رد \(rule.name)")
       }
       if entry == nil {
         Button {
@@ -112,7 +112,7 @@ struct RepliesView: View {
         } label: {
           IconView(.trash, size: 20).foregroundStyle(.token(.badInk)).frame(width: 44, height: 44).contentShape(.circle)
         }
-        .buttonStyle(.bare(999)).help("امسح").accessibilityLabel("امسح رد \(rule.keyword)")
+        .buttonStyle(.bare(999)).help("امسح").accessibilityLabel("امسح رد \(rule.name)")
       }
     }
   }
@@ -145,6 +145,7 @@ struct RepliesView: View {
         LabeledField(title: "رابط الملف اللي هيوصلهم", text: bound.link, prompt: "الصق الرابط من Google Drive", isLatin: true)
         if form.linkIsBad { WarningRow(text: Failure.badLink) }
         SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: bound.followersOnly)
+        EveryCommentRow(isOn: bound.answersAll)
         HStack(spacing: 12) {
           Button("احفظ") {
             guard let rule = form.rule else { return }

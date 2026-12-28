@@ -61,10 +61,11 @@ final class BatchForm {
 
   func draft(of item: NewReel, at date: Date?) -> ReelDraft {
     var draft = item.draft
-    draft.reel.caption = shared.reel.caption
+    if !shared.reel.caption.isEmpty { draft.reel.caption = shared.reel.caption }  // else what was beside the video
     draft.reel.replyKeyword = shared.reel.replyKeyword
     draft.reel.replyLink = ReplyLink.parse(linkText)
     draft.reel.followersOnly = shared.reel.followersOnly
+    draft.reel.answersAll = shared.reel.answersAll && draft.reel.replyLink != nil
     (draft.platforms, draft.scheduledAt) = (shared.platforms, date)
     return draft
   }

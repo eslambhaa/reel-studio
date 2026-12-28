@@ -76,6 +76,7 @@ struct PublishRows: View {
           .accessibilityElement(children: .combine)
         }
         if let text = post.failureText { WarningRow(text: text, isBad: true) }
+        if let text = post.extraText { WarningRow(text: text) }
         actions(post)
       }
     }

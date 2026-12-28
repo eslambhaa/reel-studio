@@ -26,12 +26,13 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case badYouTubeTitle, badYouTubeCaption
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
+  case notAStory, firstCommentTooLong
   case noPlatform, noTime, timePassed
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
       .notVertical, .tooWide, .tooLarge, .tooHeavy, .badFormat, .hiddenCut, .badFacebookShape, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
-      .linkWithoutKeyword, .keywordTooLong,
+      .linkWithoutKeyword, .keywordTooLong, .notAStory, .firstCommentTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
 
@@ -64,6 +65,9 @@ extension ReelDraft {
   /// Instagram's, in bits a second.
   static let heaviest = 25_000_000.0
 
+  /// Instagram's, for a story.
+  static let longestStory = 60.0, largestStory = 100_000_000
+
   /// At least 540 by 960, and from 16:9 to 9:16. Exports are often a few points off, so one in a hundred is let through.
   static func isForFacebook(_ video: VideoInfo) -> Bool {
     let (short, long) = (min(video.width, video.height), max(video.width, video.height))
@@ -80,6 +84,7 @@ extension ReelDraft {
       if video.width >= video.height { found.insert(.notVertical) }
       if platforms.contains(.instagram), video.width > Self.widest { found.insert(.tooWide) }
       if platforms.contains(.instagram), Double(video.bytes) * 8 > video.seconds * Self.heaviest { found.insert(.tooHeavy) }
+      if reel.sharesStory, platforms.contains(.instagram), video.seconds > Self.longestStory || video.bytes > Self.largestStory { found.insert(.notAStory) }
       if platforms.contains(.facebook), !Self.isForFacebook(video) { found.insert(.badFacebookShape) }
       if platforms.contains(where: \.isPublishedByService) {
         if video.bytes > Upload.largest { found.insert(.tooLarge) }
@@ -99,9 +104,10 @@ extension ReelDraft {
     if captions.contains(where: { CaptionMarks.count("#", in: $0) > 30 }) { found.insert(.tooManyHashtags) }
     if captions.contains(where: { CaptionMarks.count("@", in: $0) > 20 }) { found.insert(.tooManyMentions) }
     let hasKeyword = !(reel.replyKeyword ?? "").allSatisfy(\.isWhitespace)
-    if hasKeyword && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
-    if !hasKeyword && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }
+    if (hasKeyword || reel.answersAll) && reel.replyLink == nil { found.insert(.keywordWithoutLink) }
+    if !hasKeyword && !reel.answersAll && reel.replyLink != nil { found.insert(.linkWithoutKeyword) }
     if hasKeyword && !ReplyRule.isGood(keyword: reel.replyKeyword ?? "") { found.insert(.keywordTooLong) }
+    if (reel.firstComment ?? "").utf16.count > Self.captionLimit { found.insert(.firstCommentTooLong) }
     if platforms.isEmpty { found.insert(.noPlatform) }
     if let scheduledAt { if scheduledAt <= now { found.insert(.timePassed) } } else { found.insert(.noTime) }
     return ReelProblem.allCases.filter(found.contains)

@@ -31,6 +31,30 @@
       }
     }
 
+    /// Only when it is turned on, and never over something typed.
+    @Test func theFilesBesideTheVideoFillWhatIsEmpty() async throws {
+      try await with { library, file in
+        let suite = "reelstudio-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.discard(suite) }
+        let folder = file.deletingLastPathComponent()
+        try Data("من الملف".utf8).write(to: folder.appending(path: "caption.txt"))
+        try Data("عنوان يوتيوب\nالوصف".utf8).write(to: folder.appending(path: "youtube.txt"))
+        let plain = NewReel(defaults: defaults)
+        await plain.choose(file, in: library.media)
+        #expect(plain.draft.reel.caption.isEmpty && plain.found == nil)
+        defaults.set(true, forKey: Extra.folder.key)
+        let new = NewReel(defaults: defaults)
+        await new.choose(file, in: library.media)
+        #expect(new.draft.reel.caption == "من الملف" && new.draft.reel.title == "عنوان يوتيوب" && new.draft.reel.captions == [.youtube: "الوصف"])
+        #expect(new.found?.contains("الكابشن") == true)
+        let typed = NewReel(defaults: defaults)
+        typed.draft.reel.caption = "بإيدي"
+        await typed.choose(file, in: library.media)
+        #expect(typed.draft.reel.caption == "بإيدي")
+      }
+    }
+
     /// One step back from the review. The video can still be another one.
     @Test func anOpenedReelIsChangedAndNotDoubled() async throws {
       try await with { library, file in

@@ -36,10 +36,12 @@ struct NewReelView: View {
             SwitchRow(
               title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول",
               isOn: $new.draft.reel.followersOnly)
+            EveryCommentRow(isOn: $new.draft.reel.answersAll)
           }
           Card("ينزل فين وإمتى", .calendar) {
             TimeField(date: $new.draft.scheduledAt, now: model.now, best: model.bestTime.next(after: model.now))
             PlatformRows(draft: $new.draft, hasYouTube: model.publisher.channel != nil)
+            PublishExtras(draft: $new.draft)
           }
         }
       }
@@ -99,6 +101,7 @@ private struct VideoWell: View {
         .frame(height: 380)
         Text(new.draft.reel.title).font(.plex(15, .semibold)).lineLimit(2).multilineTextAlignment(.center)
         Text(info.length).font(.plex(13)).foregroundStyle(.token(.muted))
+        if let found = new.found { Text(found).font(.plex(13)).foregroundStyle(.token(.muted)) }
         ForEach(videoProblems(info), id: \.self) { WarningRow(text: $0.text) }
       } else {
         IconView(.upload, size: 40)

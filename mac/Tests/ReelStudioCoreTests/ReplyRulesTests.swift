@@ -53,6 +53,15 @@ private func rule(
     #expect(payload.reels.map(\.since) == ["2027-01-15T08:00:00.250Z"])
   }
 
+  @Test func aRuleCanBeForEveryComment() throws {
+    var everyone = rule("")
+    #expect(RulesPayload(texts: ReplyTexts(), rules: [everyone]).reels.isEmpty)
+    everyone.answersAll = true
+    let line = try #require(RulesPayload(texts: ReplyTexts(), rules: [everyone]).reels.first)
+    #expect(line.any == true && line.keyword == "")
+    #expect(RulesPayload(texts: ReplyTexts(), rules: [rule()]).reels.first?.any == nil, "an older service knows nothing of it")
+  }
+
   /// The service refuses the whole list for one bad line, and that would stop every other reel.
   @Test func aRuleTheServiceWouldRefuseIsLeftOut() {
     let good = rule()

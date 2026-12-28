@@ -7,7 +7,9 @@ public struct ReplyRule: Identifiable, Equatable, Sendable {
   /// The reel's own, when it is a reel of the app.
   public let id: UUID
   public var title: String
+  /// Can be empty when every comment is answered.
   public var keyword: String
+  public var answersAll: Bool
   public var link: URL
   public var followersOnly: Bool
   public var isOn: Bool
@@ -17,10 +19,11 @@ public struct ReplyRule: Identifiable, Equatable, Sendable {
   public let mediaIDs: [String]
 
   public init(
-    id: UUID = UUID(), title: String, keyword: String, link: URL, followersOnly: Bool = true, isOn: Bool = true,
+    id: UUID = UUID(), title: String, keyword: String, answersAll: Bool = false, link: URL, followersOnly: Bool = true, isOn: Bool = true,
     since: Date = .now, mediaIDs: [String]
   ) {
     (self.id, self.title, self.keyword, self.link) = (id, title, keyword, link)
+    self.answersAll = answersAll
     (self.followersOnly, self.isOn, self.mediaIDs) = (followersOnly, isOn, mediaIDs)
     self.since = since.wholeMilliseconds
   }
@@ -28,6 +31,10 @@ public struct ReplyRule: Identifiable, Equatable, Sendable {
   public static func isGood(keyword: String) -> Bool {
     let word = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
     return !word.isEmpty && word.unicodeScalars.count <= longestKeyword
+  }
+
+  public static func isGood(keyword: String, answersAll: Bool) -> Bool {
+    isGood(keyword: keyword) || (answersAll && keyword.allSatisfy(\.isWhitespace))
   }
 }
 
@@ -110,6 +117,8 @@ public struct RulesPayload: Codable, Equatable, Sendable {
     public let id: UUID
     public let on: Bool
     public let keyword: String
+    /// Every comment. Not said when it is not so.
+    public var any: Bool?
     public let link: String
     public let followersOnly: Bool
     public let since: String
@@ -128,12 +137,12 @@ public struct RulesPayload: Codable, Equatable, Sendable {
     (self.texts, self.auto) = (texts, auto)
     let first = rules.enumerated().sorted { ($0.element.isOn ? 0 : 1, $0.offset) < ($1.element.isOn ? 0 : 1, $1.offset) }
     reels = first.map(\.element).compactMap { rule in
-      guard ReplyRule.isGood(keyword: rule.keyword), let link = ReplyLink.parse(rule.link.absoluteString) else {
+      guard ReplyRule.isGood(keyword: rule.keyword, answersAll: rule.answersAll), let link = ReplyLink.parse(rule.link.absoluteString) else {
         return nil
       }
       return Line(
         id: rule.id, on: rule.isOn, keyword: rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
-        link: link.absoluteString, followersOnly: rule.followersOnly, since: StoredDate.text(rule.since),
+        any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly, since: StoredDate.text(rule.since),
         mediaIds: rule.mediaIDs)
     }.prefix(Self.most).map(\.self)
   }
@@ -195,13 +204,13 @@ extension ReelStore {
   public func replyRules() throws -> [ReplyRule] {
     let reels = try database.query(
       """
-      SELECT r.id, r.title, r.reply_keyword, r.reply_link, r.followers_only, r.replies_on, r.created_at, p.external_id
+      SELECT r.id, r.title, COALESCE(r.reply_keyword, ''), r.reply_link, r.followers_only, r.replies_on, r.created_at, p.external_id, r.answers_all
       FROM reels r LEFT JOIN posts p ON p.reel_id = r.id AND p.platform = 'instagram' AND p.status = 'published'
-      WHERE r.reply_keyword IS NOT NULL AND r.reply_link IS NOT NULL ORDER BY r.created_at DESC, r.id
+      WHERE (r.reply_keyword IS NOT NULL OR r.answers_all) AND r.reply_link IS NOT NULL ORDER BY r.created_at DESC, r.id
       """, read: Self.rule)
     let old = try database.query(
       """
-      SELECT id, title, keyword, link, followers_only, is_on, created_at, media_id
+      SELECT id, title, keyword, link, followers_only, is_on, created_at, media_id, answers_all
       FROM old_posts ORDER BY created_at DESC, id
       """, read: Self.rule)
     return (reels + old).compactMap(\.self)
@@ -210,7 +219,7 @@ extension ReelStore {
   private static func rule(_ row: Database.Row) -> ReplyRule? {
     guard let link = row.text(3).flatMap(URL.init(string:)) else { return nil }
     return try? ReplyRule(
-      id: StoredID.uuid(row.requiredText(0)), title: row.requiredText(1), keyword: row.requiredText(2), link: link,
+      id: StoredID.uuid(row.requiredText(0)), title: row.requiredText(1), keyword: row.requiredText(2), answersAll: row.integer(8) != 0, link: link,
       followersOnly: row.integer(4) != 0, isOn: row.integer(5) != 0, since: StoredDate.date(row.requiredText(6)),
       mediaIDs: row.text(7).map { [$0] } ?? [])
   }
@@ -233,24 +242,25 @@ extension ReelStore {
         let posts = try posts().filter { $0.reelID == rule.id }
         guard posts.contains(where: { $0.status == .published }) else { throw StoreError.notEditable }
         try database.run(
-          "UPDATE reels SET reply_keyword = ?, reply_link = ?, followers_only = ?, replies_on = ? WHERE id = ?",
+          "UPDATE reels SET reply_keyword = ?, reply_link = ?, followers_only = ?, replies_on = ?, answers_all = ? WHERE id = ?",
           [
-            .text(keyword), .text(rule.link.absoluteString), .integer(rule.followersOnly ? 1 : 0),
-            .integer(rule.isOn ? 1 : 0), .text(rule.id.uuidString),
+            SQLValue(keyword.isEmpty ? nil : keyword), .text(rule.link.absoluteString), .integer(rule.followersOnly ? 1 : 0),
+            .integer(rule.isOn ? 1 : 0), .integer(rule.answersAll ? 1 : 0), .text(rule.id.uuidString),
           ])
         return
       }
       guard let media = rule.mediaIDs.first else { throw StoreError.changed }
       try database.run(
         """
-        INSERT INTO old_posts (id, media_id, title, keyword, link, followers_only, is_on, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO old_posts (id, media_id, title, keyword, link, followers_only, is_on, created_at, answers_all)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET title = excluded.title, keyword = excluded.keyword, link = excluded.link,
-          followers_only = excluded.followers_only, is_on = excluded.is_on
+          followers_only = excluded.followers_only, is_on = excluded.is_on, answers_all = excluded.answers_all
         """,
         [
           .text(rule.id.uuidString), .text(media), .text(rule.title), .text(keyword), .text(rule.link.absoluteString),
           .integer(rule.followersOnly ? 1 : 0), .integer(rule.isOn ? 1 : 0), .text(StoredDate.text(rule.since)),
+          .integer(rule.answersAll ? 1 : 0),
         ])
     }
   }

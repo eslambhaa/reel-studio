@@ -207,6 +207,21 @@ extension ReelStore {
     }
   }
 
+  @Test func theExtrasOfAReelAreKept() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      var reel = Reel(title: "ر", videoPath: "v", replyLink: URL(string: "https://example.com/a"))
+      (reel.answersAll, reel.firstComment, reel.sharesStory) = (true, "أول كومنت", true)
+      _ = try await store.save(ReelDraft(reel: reel, platforms: [.instagram]), at: .now)
+      let read = try #require(try await store.reels().first)
+      #expect(read.answersAll && read.firstComment == "أول كومنت" && read.sharesStory)
+      let rule = try #require(try await store.replyRules().first)
+      #expect(rule.answersAll && rule.keyword.isEmpty)
+      try await store.save(ReplyRule(title: "قديم", keyword: "", answersAll: true, link: rule.link, mediaIDs: ["179"]))
+      #expect(try await store.replyRules().map(\.answersAll) == [true, true])
+    }
+  }
+
   @Test func schemaMatchesTheSharedFile() throws {
     let folder = repoRoot.appending(path: "shared/schema")
     let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
