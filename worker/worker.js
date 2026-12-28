@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 11;
+const VERSION = 12;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -105,7 +105,7 @@ async function validSignature(raw, header, secret) {
 
 /// `code` is Meta's reason. None means the answer never came, so what was sent may have arrived.
 class GraphError extends Error {
-  constructor(status, code) { super(`Instagram ${status || "did not answer"}${code ? ` (${code})` : ""}`); Object.assign(this, { status, code }); }
+  constructor(status, code, subcode) { super(`Instagram ${status || "did not answer"}${code ? ` (${code})` : ""}`); Object.assign(this, { status, code, subcode }); }
   get expired() { return this.code === 190; }
   /// Turned away before anything was done: safe to try again.
   get notSent() { return this.expired || [4, 17, 32, 613].includes(this.code) || (this.code >= 80000 && this.code < 80100); }
@@ -126,14 +126,21 @@ async function graph(account, method, path, { query = {}, body, versioned = true
     });
     data = await res.json();
   } catch { throw new GraphError(res?.status); }  // the original error can hold the address, and an address can hold a token
-  if (!res.ok || data?.error) throw new GraphError(res.status, data?.error?.code);
+  if (!res.ok || data?.error) throw new GraphError(res.status, data?.error?.code, data?.error?.error_subcode);
   return data;
 }
 
 const button = (text, one) => ({ attachment: { type: "template", payload: { template_type: "button", text, buttons: [one] } } });
 const ask = (text, title, reel, kind = "R") => button(text, { type: "postback", title, payload: `${kind}:${reel.id}` });
 const fileMessage = (texts, reel) => button(texts.final, { type: "web_url", title: texts.finalButton, url: reel.link });
-const say = (account, recipient, message) => graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } });
+async function say(env, account, recipient, message) {
+  try { return await graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } }); } catch (error) {
+    // Numbers only, the last time only: Meta's own words can name the person.
+    await setSetting(env, "lastFailure", { at: new Date().toISOString(), platform: account.isPage ? "facebook" : "instagram",
+      status: error.status ?? null, code: error.code ?? null, subcode: error.subcode ?? null, comment: recipient.comment_id ?? null }).catch(() => {});
+    throw error;
+  }
+}
 
 /// Whole words, in any case. Without vowel marks, and with the letters people mix up made one: «اضاءه» is «إضاءة».
 const plain = (s) => String(s || "").normalize("NFKC").replace(/[\u064B-\u065F\u0670\u0640]/g, "")
@@ -181,7 +188,7 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   const { texts } = rules;
   let result = "sent";
   try {
-    const sent = await say(account, { comment_id: id }, ask(texts.opening, texts.openingButton, reel));
+    const sent = await say(env, account, { comment_id: id }, ask(texts.opening, texts.openingButton, reel));
     if (!sent.message_id) throw new GraphError(200);
   } catch (error) {
     if (person && (error.notSent || error.forbidden)) await giveBack(db, person);
@@ -268,7 +275,7 @@ async function give(env, account, rules, reel, userId, wrote = false, saysSo = f
   if ((follows || wrote) && !(await turn(db, key, now, again, username))) return null;
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
-    await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel, account.isPage ? "F" : "R"));
+    await say(env, account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel, account.isPage ? "F" : "R"));
   } catch (error) {
     result = "failed";
     if (error.notSent || error.forbidden || error.expired) await giveBack(db, key);  // it did not arrive, so they may ask again

@@ -238,3 +238,16 @@ test("the page can be on another app of Meta's than Instagram", async () => {
   assert.equal(messages().length, 2);
   assert.equal((await read("/status")).pageSigned, true);
 });
+
+test("why Meta turned a message down is kept, as numbers only", async () => {
+  await on();
+  const why = async () => JSON.parse((await env.DB.prepare("SELECT value FROM settings WHERE key = 'lastFailure'").first("value")) ?? "null");
+  await event(wrote("555_1"));
+  assert.equal(await why(), null);
+  answer = ({ name }) => name === "POST 900/messages" && Response.json({ error: { code: 100, error_subcode: 2534025, message: "منى" } }, { status: 400 });
+  await event(wrote("555_2"));
+  const { at: when, ...rest } = await why();
+  assert.ok(Date.now() - Date.parse(when) < 60_000);
+  assert.deepEqual(rest, { platform: "facebook", status: 400, code: 100, subcode: 2534025, comment: "555_2" });
+  assert.deepEqual((await log()).at(-1), ["منى", "failed"]);
+});
