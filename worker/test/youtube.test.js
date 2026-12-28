@@ -167,3 +167,12 @@ test("whoever is forgotten is forgotten on YouTube too, and a video's number is 
   const answer = await (await send("PUT", "/rules", { texts, reels: [reel({ videoIds: ["../x"] })] })).json();
   assert.deepEqual(answer.bad, [REEL]);
 });
+
+test("a video chosen today is not answered for yesterday", async () => {
+  await on([]);
+  await answerYouTube(env, at(2));
+  await on([reel({ since: at(60).toISOString() })]);
+  said = [{ id: "before", at: at(30) }, { id: "after", author: "P2", at: at(61) }];
+  await answerYouTube(env, at(62));
+  assert.deepEqual(sent.map((s) => s.parentId), ["after"]);
+});

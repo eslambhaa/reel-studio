@@ -43,6 +43,7 @@ const read = async (path) => (await send("GET", path)).json();
 const on = async (reels = [reel()], auto) => {
   assert.equal((await send("PUT", "/rules", { texts, reels, auto })).status, 200);
   assert.equal((await send("PUT", "/page-replies", {})).status, 200);
+  await event({ entry: [] });  // Facebook has told us something, so the buttons work
 };
 async function event(body, secret = SECRET) {
   const raw = JSON.stringify({ object: "page", ...body });
@@ -131,7 +132,7 @@ test("what Facebook does not allow is said", async () => {
   assert.equal((await read("/status")).pageReplies, null);
   answer = () => null;
   await on();
-  assert.deepEqual((await read("/status")).pageReplies, { heard: null, problem: null });
+  assert.equal((await read("/status")).pageReplies.problem, null);
   answer = (c) => (c.name === "GET 888/comments" ? refusal(10, 403) : null);
   await sweepPage(env, at(10));
   assert.equal((await read("/status")).pageReplies.problem, "permission");
@@ -160,4 +161,60 @@ test("a reel that goes out on Facebook has its word at once, and older ones can 
   assert.equal(messages().length, 1);
   assert.deepEqual((await read("/page-media")).media, [{ id: "888", caption: "ريل قديم", permalink: "https://www.facebook.com/reel/888" }]);
   assert.deepEqual((await (await send("PUT", "/rules", { texts, reels: [reel({ pageIds: ["../x"] })] })).json()).bad, [REEL]);
+});
+
+test("a busy reel does not stop the others", async () => {
+  await on([reel({ pageIds: ["888", "889"] })]);
+  comments = { 888: Array.from({ length: 40 }, (_, n) => written(`555_${n}`, 1, { from: { id: `2${n}`, name: `ن${n}` } })), 889: [written("556_900", 1, { from: { id: "77", name: "آخر" } })] };
+  for (let i = 0; i < 14; i++) {
+    env.DB.queries = 0;
+    await sweepPage(env, at(10 + i * 5));
+    assert.ok(env.DB.queries <= 45, `${env.DB.queries}`);
+  }
+  const sent = messages().map((m) => m.body.recipient.comment_id);
+  assert.deepEqual([sent.length, new Set(sent).size, sent.slice(0, 6).includes("556_900")], [41, 41, true]);
+});
+
+test("a new reel's word is not lost to an automatic answer", async () => {
+  await on([reel()], { messages: false, comments: true, commentReplies: ["نورتنا"], since: "2026-01-01T00:00:00.000Z" });
+  await event(wrote("555_1", { video_id: undefined }));
+  assert.equal(calls.filter((c) => c.name === "POST 555_1/comments").length, 0, "nobody knows yet which reel it is on");
+  comments = { 888: [written("555_1", 1)] };
+  await sweepPage(env, at(10));
+  assert.equal(messages().length, 1);
+});
+
+test("the same comment under another form of its number is one comment", async () => {
+  await on();
+  await event(wrote("555_1"));
+  comments = { 888: [written("888_1", 1)] };
+  await sweepPage(env, at(10));
+  assert.equal(messages().length, 1);
+});
+
+test("nobody gets a button that cannot work", async () => {
+  await send("PUT", "/rules", { texts, reels: [reel()] });
+  await send("PUT", "/page-replies", {});
+  comments = { 888: [written("555_1", 1)] };
+  await sweepPage(env, at(10));
+  assert.equal(messages().length, 0, "Facebook never told us anything, so it would not tell us about the button");
+  await event({ entry: [] });
+  await send("DELETE", "/connection");
+  await sweepPage(env, at(20));
+  assert.equal(messages().length, 0, "without Instagram's app the button's signature cannot be checked");
+});
+
+test("a reel that is gone, and another page's reels, are no problem", async () => {
+  env.DB.sqlite.exec(`INSERT INTO posts (id, reel, platform, attempt, due, state, touched, external_id, published_at, account) VALUES ('p', '${REEL}', 'facebook', 1, 0, 'published', '', '666', '', '901')`);
+  await on([reel({ pageIds: ["888", "887"] })]);
+  answer = (c) => (c.path.startsWith("887") ? refusal(100) : null);
+  await sweepPage(env, at(10));
+  assert.equal((await read("/status")).pageReplies.problem, null);
+  assert.ok(!calls.some((c) => c.path.startsWith("666")));
+});
+
+test("turning Facebook off does not touch what Instagram hears", async () => {
+  await on();
+  await send("DELETE", "/page-replies");
+  assert.ok(!calls.some((c) => c.name.startsWith("DELETE")));
 });
