@@ -229,6 +229,10 @@ final class AppModel {
       if let store = model.library?.store { await model.replies.refresh(in: store) }
       await model.noteSetup()
     }
+    every(.seconds(120)) { model in
+      while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
+      if let store = model.library?.store { await model.publisher.answerYouTube(in: store) }
+    }
     every(.seconds(1800)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
       await model.loadNumbers()

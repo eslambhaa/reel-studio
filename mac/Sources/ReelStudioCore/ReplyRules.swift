@@ -216,6 +216,17 @@ extension ReelStore {
     return (reels + old).compactMap(\.self)
   }
 
+  /// The same words on YouTube, for the reels that went out there on this channel.
+  public func youTubeRules(for channel: String) throws -> [ReplyRule] {
+    try database.query(
+      """
+      SELECT r.id, r.title, COALESCE(r.reply_keyword, ''), r.reply_link, r.followers_only, r.replies_on, r.created_at, p.external_id, r.answers_all
+      FROM reels r JOIN posts p ON p.reel_id = r.id AND p.platform = 'youtube' AND p.status = 'published' AND p.external_id IS NOT NULL
+      WHERE (r.reply_keyword IS NOT NULL OR r.answers_all) AND r.reply_link IS NOT NULL AND r.replies_on AND p.account = ?
+      """, [.text(channel)], read: Self.rule
+    ).compactMap(\.self)
+  }
+
   private static func rule(_ row: Database.Row) -> ReplyRule? {
     guard let link = row.text(3).flatMap(URL.init(string:)) else { return nil }
     return try? ReplyRule(

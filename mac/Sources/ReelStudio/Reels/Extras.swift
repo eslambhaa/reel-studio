@@ -4,7 +4,7 @@ import SwiftUI
 /// What not everybody needs. Each is off until it is turned on in the settings, and until then nothing of it is shown.
 /// Once on, new reels start with it, and one reel can still go without.
 enum Extra: String, CaseIterable {
-  case everyComment, firstComment, story, folder
+  case everyComment, firstComment, story, folder, youTube
 
   var key: String { "extra.\(rawValue)" }
   func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
@@ -15,6 +15,7 @@ enum Extra: String, CaseIterable {
     case .firstComment: "أول كومنت"
     case .story: "الريل ستوري كمان"
     case .folder: "الكلام من مجلد الفيديو"
+    case .youTube: "الرد على كومنتات يوتيوب"
     }
   }
 
@@ -24,17 +25,29 @@ enum Extra: String, CaseIterable {
     case .firstComment: "تكتب كومنت مع الريل، وينزل باسمك تحته على إنستجرام أول ما يتنشر."
     case .story: "نفس الفيديو ينزل ستوري على إنستجرام بعد الريل. لحد 60 ثانية، ومن غير رابط."
     case .folder: "لما تختار فيديو، بنقرا caption.txt وyoutube.txt وcover.png اللي جنبه، ونملا الفاضي بس."
+    case .youTube: "نفس الكلمة على يوتيوب، والرد كومنت فيه رابط الملف، والرابط بيبان للكل. بيشتغل والتطبيق مفتوح بس، ولحد 50 رد في اليوم."
     }
   }
 }
 
 struct ExtrasCard: View {
+  let model: AppModel
+  @AppStorage(Extra.youTube.key) private var answersYouTube = false
+
   var body: some View {
     Card("مميزات زيادة", .add) {
       Text("اللي تقفله مابيظهرش في صفحة الريل.").font(.plex(13)).foregroundStyle(.token(.muted))
       ForEach(Extra.allCases, id: \.self) { extra in
         if extra != Extra.allCases.first { Rectangle().fill(.token(.border)).frame(height: 1) }
         ExtraSwitch(extra: extra)
+      }
+      if answersYouTube, let text = model.publisher.youTubeReplies.state.text {
+        if model.publisher.youTubeReplies.state == .needsSignIn {
+          WarningRow(text: text)
+          Button("افتح الحسابات") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton())
+        } else {
+          Text(text).font(.plex(13)).foregroundStyle(.token(.muted))
+        }
       }
     }
   }
@@ -50,6 +63,19 @@ private struct ExtraSwitch: View {
   }
 
   var body: some View { SwitchRow(title: extra.title, detail: extra.detail, isOn: $isOn) }
+}
+
+extension YouTubeReplies.State {
+  var text: String? {
+    switch self {
+    case .off: nil
+    case .needsSignIn: "ردود يوتيوب محتاجة إذن جديد. اربط قناتك تاني من صفحة الحسابات."
+    case .on(let count): count == 0 ? "ردود يوتيوب شغالة." : "ردود يوتيوب شغالة. آخر 24 ساعة: \(count)."
+    case .resting: "حصة جوجل خلصت النهارده. الردود هترجع لوحدها."
+    case .offline: "مش قادرين نوصل ليوتيوب. بنجرّب تاني لوحدنا."
+    case .refused: "يوتيوب مارضيش يورّينا الكومنتات. بنجرّب تاني لوحدنا."
+    }
+  }
 }
 
 /// Under the word.

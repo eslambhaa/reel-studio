@@ -20,15 +20,16 @@ private func client(
     let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
     // SHA-256 of "v", as base64 without padding.
     #expect(values["code_challenge"] == "TJRIXgwhrmxBzh3-e2v6zupato5AokdvUCCOUm9QYIA")
-    #expect(values["code_challenge_method"] == "S256" && values["scope"] == "https://www.googleapis.com/auth/youtube")
+    #expect(values["code_challenge_method"] == "S256" && values["scope"] == "https://www.googleapis.com/auth/youtube.force-ssl")
     #expect(!values.values.contains("v"))
 
     let fake = FakeHTTP { call, _ in
       call.path == "/token"
-        ? .json(#"{"access_token": "a", "refresh_token": "r"}"#) : .json(#"{"items": [{"id": "UC1", "snippet": {"title": "قناتي"}}]}"#)
+        ? .json(#"{"access_token": "a", "refresh_token": "r", "scope": "https://www.googleapis.com/auth/youtube.force-ssl"}"#) : .json(#"{"items": [{"id": "UC1", "snippet": {"title": "قناتي"}}]}"#)
     }
     let done = try await YouTube.finishSignIn(keys, code: "c+d", redirect: "http://127.0.0.1:5000", verifier: "v", http: fake.http)
     #expect(done.refreshToken == "r" && done.channel == "قناتي" && done.channelID == "UC1" && done.clientID == "id")
+    #expect(done.canReply && !YouTubeKeys(clientID: "a", clientSecret: "b", refreshToken: "old").canReply)
     let body = try #require(await fake.calls.first?.body)
     #expect(body.contains("code=c%2Bd") && body.contains("client_secret=secret%2Bx") && body.contains("code_verifier=v"))
   }

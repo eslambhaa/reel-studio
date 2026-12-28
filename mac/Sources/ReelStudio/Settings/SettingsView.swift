@@ -60,7 +60,7 @@ struct SettingsView: View {
         ForEach(Platform.offered(youTube: model.publisher.channel != nil), id: \.self) { PlatformDefault(platform: $0) }
         SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: $followersOnly)
       }
-      ExtrasCard()
+      ExtrasCard(model: model)
       Card("بياناتك", .folder) {
         row("مكان الملفات", "كل حاجة محفوظة على جهازك.") {
           Button("افتح الفولدر") { if let folder = try? AppModel.dataDirectory() { NSWorkspace.shared.open(folder) } }

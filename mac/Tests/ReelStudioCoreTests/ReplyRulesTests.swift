@@ -69,6 +69,13 @@ private func rule(
     #expect(RulesPayload(texts: ReplyTexts(), rules: bad + [good]).reels.map(\.id) == [good.id])
   }
 
+  @Test func wordsAreFoundAsTheServiceFindsThem() throws {
+    struct Cases: Decodable { let matches, misses: [[String]] }
+    let cases = try JSONDecoder().decode(Cases.self, from: Data(contentsOf: repoRoot.appending(path: "shared/cases/keywords.json")))
+    for pair in cases.matches { #expect(ReplyRule.matches(pair[0], pair[1]), "\(pair)") }
+    for pair in cases.misses { #expect(!ReplyRule.matches(pair[0], pair[1]), "\(pair)") }
+  }
+
   @Test func textsSayWhatIsWrong() {
     var texts = ReplyTexts()
     #expect(texts.problems.isEmpty)

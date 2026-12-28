@@ -52,6 +52,8 @@ final class Publisher {
   private(set) var facebook: Page?
   enum Page: Equatable { case none, on, expired }
 
+  let youTubeReplies = YouTubeReplies()
+
   static let earliest: TimeInterval = 30 * 86400
   @ObservationIgnored private let replies: Replies
   @ObservationIgnored private let secrets: SecretStore
@@ -406,6 +408,12 @@ final class Publisher {
       let youtube = try? await YouTube(keys, http: http), let numbers = try? await youtube.numbers(at: now)
     else { return }  // again in half an hour
     try? await store.absorbYouTube(numbers, of: keys.channelID, at: now)
+  }
+
+  func answerYouTube(in store: ReelStore, defaults: UserDefaults = .standard, now: Date = .now) async {
+    // A Keychain that is locked for a moment is not a channel that is gone.
+    guard let keys = try? youTubeKeys() else { return await youTubeReplies.step(nil, in: store, http: http, defaults: defaults, now: now) }
+    await youTubeReplies.step(keys, in: store, http: http, defaults: defaults, now: now)
   }
 
   func disconnectYouTube() throws {
