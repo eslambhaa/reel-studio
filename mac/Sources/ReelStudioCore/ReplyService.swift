@@ -146,7 +146,12 @@ public struct ReplyService: Sendable {
     ])
   }
 
-  public func disconnectYouTube() async throws(ServiceError) { let _: Fine = try await call("DELETE", "youtube") }
+  /// A service from before YouTube does not know the address, and has nothing to forget.
+  public func disconnectYouTube() async throws(ServiceError) {
+    do { let _: Fine = try await call("DELETE", "youtube") } catch {
+      if error != .missing { throw error }
+    }
+  }
 
   /// Deletes what the service has about a person who asked for it.
   public func forget(_ username: String) async throws(ServiceError) {

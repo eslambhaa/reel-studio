@@ -328,8 +328,7 @@ final class Replies {
         try await service.cancel(post.id, attempt: post.attempt)
         taken.append(post.id)
       }
-      // One from before YouTube does not know the address.
-      do { try await service.disconnectYouTube() } catch ServiceError.missing {}
+      try await service.disconnectYouTube()
       try await service.disconnectFacebook()
       try await service.disconnect()
     } catch ServiceError.missing {
