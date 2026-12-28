@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 10;
+const VERSION = 11;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -131,7 +131,7 @@ async function graph(account, method, path, { query = {}, body, versioned = true
 }
 
 const button = (text, one) => ({ attachment: { type: "template", payload: { template_type: "button", text, buttons: [one] } } });
-const ask = (text, title, reel) => button(text, { type: "postback", title, payload: `R:${reel.id}` });
+const ask = (text, title, reel, kind = "R") => button(text, { type: "postback", title, payload: `${kind}:${reel.id}` });
 const fileMessage = (texts, reel) => button(texts.final, { type: "web_url", title: texts.finalButton, url: reel.link });
 const say = (account, recipient, message) => graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } });
 
@@ -142,6 +142,11 @@ export function matches(keyword, text) {
   const word = plain(keyword).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return !!word && new RegExp(`(?<![\\p{L}\\p{N}_])(?:ال)?${word}(?![\\p{L}\\p{N}_])`, "u").test(plain(text));
 }
+
+/// The Facebook page, in the shape of an Instagram account: what answers there answers here too.
+const page = (account) => ({ ...account, host: HOSTS[1], userId: account.pageId, isPage: true });
+/// Facebook calls an answer under a comment a comment.
+const under = (account, id, message) => graph(account, "POST", `${encodeURIComponent(id)}/${account.isPage ? "comments" : "replies"}`, { body: { message } });
 
 // ---- Replies
 
@@ -191,7 +196,7 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   }
   if (result === "sent" && texts.publicReplies.length) {
     const message = texts.publicReplies[Math.floor(Math.random() * texts.publicReplies.length)];
-    await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }).catch(() => {});  // the message is what counts
+    await under(account, id, message).catch(() => {});  // the message is what counts
   }
   await db.batch([
     db.prepare("UPDATE claims SET state = ?, about = NULL WHERE comment_id = ?").bind(result, id),
@@ -219,7 +224,7 @@ async function thank(env, account, { auto }, comment, mediaId, username, now) {
   const db = await database(env), id = String(comment.id), person = `t:${comment.from?.id || username}:${mediaId}`;
   if (!(await turn(db, id, now, "", username)) || !(await turn(db, person, now, "", username))) return null;
   const message = auto.commentReplies[Math.floor(Math.random() * auto.commentReplies.length)];
-  try { await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }); } catch (error) {
+  try { await under(account, id, message); } catch (error) {
     if (error.notSent || error.expired) await giveBack(db, id, person);
     // Said in the app: without this permission the word does not work either.
     if (error.forbidden) await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(id).run();
@@ -241,32 +246,106 @@ async function hear(env, account, rules, event) {
 
 /// Someone pressed the button in our message.
 async function deliver(env, account, rules, event) {
-  const id = /^R:([0-9A-Fa-f-]{36})$/.exec(String(event.postback?.payload || ""))?.[1];
+  const [, kind, id] = /^([RF]):([0-9A-Fa-f-]{36})$/.exec(String(event.postback?.payload || "")) || [];
   const reel = id && rules.reels.find((r) => r.id === id);
-  return reel ? give(env, account, rules, reel, String(event.sender?.id || "")) : null;
+  // Facebook tells nobody who follows a page. Who says "I did" is believed there, and only there.
+  return reel ? give(env, account, rules, reel, String(event.sender?.id || ""), false, kind === "F" && account.isPage) : null;
 }
 
 /// The file, or the request to follow first. Whoever presses always gets an answer; only a double press is one press.
 /// `wrote`: they did not press, so both come once an hour: another account's automatic answer would go on forever.
-async function give(env, account, rules, reel, userId, wrote = false) {
+async function give(env, account, rules, reel, userId, wrote = false, saysSo = false) {
   if (!/^\d{1,40}$/.test(userId)) return null;
-  let follows = !reel.followersOnly, username = "";
+  let follows = !reel.followersOnly || saysSo, username = "";
   try {
     // The name also when the file is for everyone: the numbers count people, and someone can ask to be forgotten.
-    const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
-    [follows, username] = [follows || person.is_user_follow_business === true, person.username || ""];
+    const person = await graph(account, "GET", userId, { query: { fields: account.isPage ? "name" : "username,is_user_follow_business" } });
+    [follows, username] = [follows || person.is_user_follow_business === true, person.username || person.name || ""];
   } catch { /* counted as not following: asked again, and the link stays safe */ }
   const db = await database(env), now = new Date(), again = new Date(+now - (wrote ? HOUR : 10_000)).toISOString(), key = `${follows ? "f" : "g"}:${userId}:${reel.id}`;
   if ((follows || wrote) && !(await turn(db, key, now, again, username))) return null;
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
-    await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel));
+    await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel, account.isPage ? "F" : "R"));
   } catch (error) {
     result = "failed";
     if (error.notSent || error.forbidden || error.expired) await giveBack(db, key);  // it did not arrive, so they may ask again
   }
   await logged(db, reel.id, username, "", result).run();
   return result;
+}
+
+/// The rules as they are for the page: its own posts, and nothing from before it was turned on.
+function forPage(rules, { since }) {
+  const later = (a) => (Date.parse(a) > since ? a : new Date(since).toISOString());
+  return { ...rules, auto: rules.auto && { ...rules.auto, since: later(rules.auto.since) }, reels: rules.reels.map((r) => ({ ...r, mediaIds: r.pageIds || [], since: later(r.since) })) };
+}
+/// A comment as Instagram would write it.
+const fromPage = (c, parent) => ({ id: c.comment_id || c.id, text: c.message, parent_id: parent, from: c.from && { id: c.from.id, username: c.from.name || String(c.from.id) },
+  timestamp: new Date(typeof c.created_time === "number" ? c.created_time * 1000 : c.created_time).toISOString() });
+/// null: not connected, or not turned on for this page.
+async function pageAt(env) {
+  const [sealed, replies] = await settings(env, "facebook", "pageReplies");
+  const account = await unseal(env, sealed);
+  return account && replies?.page === account.pageId ? { account: page(account), replies } : null;
+}
+/// Whether Facebook lets us write to people, for the app to say.
+async function tellPage(env, result) {
+  if (result === "refused" || result === "sent") await setSetting(env, "pageBlocked", result === "refused");
+}
+
+async function pageWebhook(env, body, { account, replies }, all) {
+  const rules = forPage(all, replies), [check] = await settings(env, "pageCheck");
+  let left = SENDS;
+  for (const entry of body.entry || []) {
+    if (String(entry.id) !== account.pageId) continue;
+    for (const { field, value: v } of entry.changes || []) {
+      if (field !== "feed" || v?.item !== "comment" || v.verb !== "add" || left <= 0) continue;
+      const post = String(v.post_id || "").split("_").pop(), video = String(v.video_id || check?.posts?.[post] || post);
+      const result = await answer(env, account, rules, fromPage(v, v.parent_id && v.parent_id !== v.post_id ? v.parent_id : undefined), video);
+      if (result) { left--; await tellPage(env, result); }
+    }
+    for (const event of entry.messaging || []) {
+      if (left <= 0) continue;
+      if (event.postback ? await deliver(env, account, rules, event) : event.message && await hear(env, account, rules, event)) left--;
+    }
+  }
+}
+
+/// The same look for comments nobody told us about, on the page's reels. null: it is not time, or there is nothing to do.
+export async function sweepPage(env, now = new Date()) {
+  const [found, [all, saved]] = await Promise.all([pageAt(env), settings(env, "rules", "pageCheck")]);
+  if (!found || !all) return null;
+  const { account, replies } = found, rules = forPage(all, replies);
+  const state = saved?.page === account.pageId ? saved : { page: account.pageId, tried: 0, read: {}, posts: {}, problem: null };
+  const wanted = [...new Set(rules.reels.filter((r) => r.on).flatMap((r) => r.mediaIds))];
+  if (!wanted.length || now - state.tried < CHECK_EVERY - 10_000) return null;
+  state.tried = +now;
+  const turn = wanted.sort((a, b) => (state.read[a] || 0) - (state.read[b] || 0)).slice(0, REELS_READ);
+  let problem = null, sends = 4;
+  for (const id of turn) {
+    state.read[id] = +now;
+    try {
+      // A new comment names the post, and the rules name the video.
+      if (!Object.values(state.posts).includes(id)) {
+        const { post_id: post } = await graph(account, "GET", id, { query: { fields: "post_id" } }).catch(() => ({}));
+        if (post) state.posts[String(post).split("_").pop()] = id;
+      }
+      const { data = [] } = await graph(account, "GET", `${id}/comments`, { query: { fields: "id,message,from,created_time", filter: "toplevel", order: "reverse_chronological", limit: "50" } });
+      if (data.length && !data.some((c) => c.from)) problem = "permission";  // without who wrote them nobody can be answered
+      for (const c of data) {
+        if (sends <= 0 || !c.from || now - new Date(c.created_time) > DAY) continue;
+        const result = await answer(env, account, rules, fromPage(c), id, now);
+        if (result) { sends--; await tellPage(env, result); }
+      }
+    } catch (error) {
+      if (!(error instanceof GraphError)) throw error;
+      problem = error.expired ? "expired" : error.forbidden ? "permission" : problem || "unreachable";
+      if (error.expired || error.notSent) break;
+    }
+  }
+  await setSetting(env, "pageCheck", { ...state, problem });
+  return true;
 }
 
 async function webhook(env, body, account, rules) {
@@ -324,7 +403,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
         if (error.forbidden) forbidden = true; else if (!error.code || error.status >= 500) silent++;
       }
     }
-    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state NOT IN ('sending', 'answered') ORDER BY at DESC LIMIT 1").first("state");
+    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state NOT IN ('sending', 'answered') AND instr(comment_id, '_') = 0 ORDER BY at DESC LIMIT 1").first("state");
     state.lastCheck = now.toISOString();
     state.problem = forbidden || last === "refused" ? "permission" : silent && silent === turn.length ? "unreachable" : null;
   } catch (error) {
@@ -493,7 +572,6 @@ export async function answerYouTube(env, now = new Date()) {
 // "confirming" in between. When nobody can say whether a post is out it is "unknown", and only a look at the platform
 // settles it. It is never settled by guessing: a wrong "no" makes the user publish a second time.
 
-const page = (account) => ({ ...account, host: HOSTS[1] });
 const fileUrl = (env, id, kind) => `${env.ADDRESS}/v/${id}.${kind}`;
 const connected = async (env) => {
   const [instagram, facebook] = await Promise.all((await settings(env, "connection", "facebook")).map((sealed) => unseal(env, sealed)));
@@ -716,20 +794,20 @@ async function out(env, account, platform, post, now, id) {
   if (id) {
     const url = await platform.url(account, String(id)).catch(() => null);
     if (url) await (await database(env)).prepare("UPDATE posts SET url = ? WHERE id = ?").bind(url, post.id).run();
-    if (post.platform === "instagram") await answerOn(env, post.reel, String(id));
+    if (["instagram", "facebook"].includes(post.platform)) await answerOn(env, post.reel, post.platform === "instagram" ? "mediaIds" : "pageIds", String(id));
   }
   await platform.after?.(env, account, post).catch(() => {});
   await dropFiles(env, post);
 }
 
 /// The reel's word works from its first comment, before the app hears that it is out.
-async function answerOn(env, reel, mediaId) {
+async function answerOn(env, reel, where, id) {
   const db = await database(env);
   for (let i = 0; i < 3; i++) {
     const old = await db.prepare("SELECT value FROM settings WHERE key = 'rules'").first("value");
     const rules = old && JSON.parse(old), rule = rules?.reels.find((r) => r.id === reel);
-    if (!rule || rule.mediaIds.includes(mediaId)) return;
-    rule.mediaIds.push(mediaId);
+    if (!rule || rule[where]?.includes(id)) return;
+    rule[where] = [...(rule[where] || []), id];
     // Only over what was read: the app may have sent new rules in between.
     const { meta } = await db.prepare("UPDATE settings SET value = ? WHERE key = 'rules' AND value = ?").bind(JSON.stringify({ ...rules, at: crypto.randomUUID() }), old).run();
     if (meta.changes === 1) return;
@@ -997,6 +1075,7 @@ const UUID = /^[0-9A-Fa-f-]{36}$/;
 const goodReel = (r) => !!r && UUID.test(r.id) && typeof r.on === "boolean" && typeof r.followersOnly === "boolean"
   && (r.any == null || typeof r.any === "boolean") && (text(r.keyword, 50) || (r.any === true && r.keyword === "")) && goodLink(r.link) && !Number.isNaN(Date.parse(r.since))
   && Array.isArray(r.mediaIds) && r.mediaIds.length <= 10 && r.mediaIds.every((m) => /^\d{1,40}$/.test(m))
+  && (r.pageIds == null || (Array.isArray(r.pageIds) && r.pageIds.length <= 10 && r.pageIds.every((m) => /^\d{1,40}$/.test(m))))
   && (r.videoIds == null || (Array.isArray(r.videoIds) && r.videoIds.length <= 10 && r.videoIds.every((v) => /^[\w-]{1,40}$/.test(v))));
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -1120,6 +1199,33 @@ const routes = {
     await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('facebook', 'facebookExpired')").run();
     return json({ ok: true });
   },
+  /// Answers under the page's comments. Facebook tells us about them only after the page agrees to it.
+  async "PUT /page-replies"(env) {
+    const [sealed, old] = await settings(env, "facebook", "pageReplies"), account = await unseal(env, sealed);
+    if (!account) return refuse("not connected");
+    try {
+      const { success } = await graph(page(account), "POST", `${account.pageId}/subscribed_apps`, { query: { subscribed_fields: "feed,messages,messaging_postbacks" } });
+      if (!success) return refuse("refused");
+    } catch (error) { return refuse(error.expired ? "expired" : error.forbidden ? "permission" : error.code ? "refused" : "unreachable"); }
+    if (old?.page !== account.pageId) await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('pageCheck', 'pageHeard', 'pageBlocked')").run();
+    // Comments from before the first time are left alone.
+    await setSetting(env, "pageReplies", { page: account.pageId, since: old?.page === account.pageId ? old.since : Date.now() });
+    return json({ ok: true });
+  },
+  async "DELETE /page-replies"(env) {
+    const account = await unseal(env, (await settings(env, "facebook"))[0]);
+    if (account) await graph(page(account), "DELETE", `${account.pageId}/subscribed_apps`).catch(() => {});
+    await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('pageReplies', 'pageCheck', 'pageHeard', 'pageBlocked')").run();
+    return json({ ok: true });
+  },
+  async "GET /page-media"(env) {
+    const account = await unseal(env, (await settings(env, "facebook"))[0]);
+    if (!account) return refuse("not connected");
+    try {
+      const data = await everyone(page(account), `${account.pageId}/video_reels`, "id,description,created_time");
+      return json({ ok: true, media: data.map((v) => ({ id: String(v.id), caption: v.description || "", permalink: `https://www.facebook.com/reel/${v.id}` })) });
+    } catch (error) { return refuse(error.expired ? "expired" : "unreachable"); }
+  },
   /// Used from here, and never told to anyone: the status only says which one it is.
   async "PUT /youtube"(env, body) {
     const { clientId, clientSecret, refreshToken, channelId, key } = body || {};
@@ -1141,10 +1247,10 @@ const routes = {
     // One bad line must not stop the others, or keep a reel that was just turned off answering.
     const [reels, bad] = [body.reels.filter(goodReel), body.reels.filter((r) => !goodReel(r))];
     // The app may not have heard yet that a reel is out, and its first comments would find no word.
-    const out = (await (await database(env)).prepare("SELECT reel, external_id FROM posts WHERE platform = 'instagram' AND state = 'published' AND external_id IS NOT NULL").all()).results;
-    for (const { reel, external_id: id } of out) {
-      const rule = reels.find((r) => r.id === reel);
-      if (rule && !rule.mediaIds.includes(id)) rule.mediaIds.push(id);
+    const out = (await (await database(env)).prepare("SELECT reel, platform, external_id FROM posts WHERE platform IN ('instagram', 'facebook') AND state = 'published' AND external_id IS NOT NULL").all()).results;
+    for (const { reel, platform, external_id: id } of out) {
+      const rule = reels.find((r) => r.id === reel), where = platform === "instagram" ? "mediaIds" : "pageIds";
+      if (rule && !rule[where]?.includes(id)) rule[where] = [...(rule[where] || []), id];
     }
     await setSetting(env, "rules", { at: crypto.randomUUID(), texts: body.texts, auto: body.auto ?? null, reels });
     return json({ ok: true, reels: reels.length, bad: bad.map((r) => String(r?.id ?? "").slice(0, 36)) });
@@ -1182,11 +1288,13 @@ const routes = {
   },
   async "GET /status"(env) {
     const [sealed, rules, check, heard, sealedPage, facebookExpired, youtube] = await settings(env, "connection", "rules", "check", "heard", "facebook", "facebookExpired", "youtubeState");
+    const [pageReplies, pageCheck, pageHeard, pageBlocked] = await settings(env, "pageReplies", "pageCheck", "pageHeard", "pageBlocked");
     const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
     const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
     return json({
       ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, account: idOf(account), page: idOf(facebook), facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
+      pageReplies: facebook && pageReplies?.page === facebook.pageId ? { heard: pageHeard, problem: pageBlocked ? "messages" : pageCheck?.page === facebook.pageId ? pageCheck.problem : null } : null,
       youtube: youtube && { key: youtube.key, state: youtube.state },
     });
   },
@@ -1218,8 +1326,8 @@ const routes = {
 
 const PRIVACY = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>سياسة الخصوصية</title>
 <h1>سياسة الخصوصية</h1>
-<p>الخدمة دي بيشغلها صاحب حساب إنستجرام اللي علّقت عنده، عشان ترد على التعليقات وتبعت الملف المطلوب.</p>
-<p>بنحفظ اسم المستخدم ورقم حسابه عند إنستجرام ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. الرسايل الخاصة بنقراها عشان نعرف طلبت ملف ولا لأ، ومش بنحفظ نصها. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
+<p>الخدمة دي بيشغلها صاحب حساب إنستجرام أو صفحة فيسبوك اللي علّقت عنده، عشان ترد على التعليقات وتبعت الملف المطلوب.</p>
+<p>بنحفظ اسم المستخدم ورقم حسابه عند المنصة ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. الرسايل الخاصة بنقراها عشان نعرف طلبت ملف ولا لأ، ومش بنحفظ نصها. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
 <p>لو عايز بياناتك تتمسح قبل كده، ابعت رسالة خاصة لصاحب الحساب واطلب ده، وهو يقدر يمسحها.</p></html>`;
 
 const nothing = (status) => new Response(null, { status });
@@ -1245,6 +1353,15 @@ async function receive(req, env, ctx, url) {
   if (!isMeta) return nothing(403);
   let body;
   try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return nothing(400); }
+  if (body?.object === "page") {
+    const found = rules && await pageAt(env);
+    if (found) {
+      const [last] = await settings(env, "pageHeard");
+      if (Date.now() - new Date(last || 0) > HOUR) await setSetting(env, "pageHeard", new Date().toISOString());
+      ctx.waitUntil(pageWebhook(env, body, found, rules).catch((error) => console.log(`page webhook: ${error.message}`)));
+    }
+    return new Response("ok");
+  }
   // Meta sends a slow one again, so it is answered first and worked on after.
   if (rules) ctx.waitUntil(webhook(env, body, account, rules).catch((error) => console.log(`webhook: ${error.message}`)));
   return new Response("ok");
@@ -1259,8 +1376,10 @@ export default {
       const looked = await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => { console.log(`check: ${error.message}`); return []; });
       if (looked) return;
       const asked = await answerYouTube(env).catch((error) => { console.log(`youtube: ${error.message}`); return null; });
+      if (asked) return;
+      const onPage = await sweepPage(env).catch((error) => { console.log(`page: ${error.message}`); return null; });
       // Numbers can wait for a minute with nothing else in it.
-      if (!asked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
+      if (!onPage) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
     })());
   },
   async fetch(req, env, ctx) {

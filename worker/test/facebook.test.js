@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+import service, { sweepPage } from "../worker.js";
+import { D1, KV, refusal } from "./cloudflare.js";
+
+const REEL = "3F2504E0-4F89-41D3-9A0C-0305E82C3301", LINK = "https://example.com/guide", SECRET = "app-secret-456";
+const texts = { publicReplies: ["بعتلك رسالة"], opening: "أهلا", openingButton: "ابعتلي الملف", gate: "تابع الصفحة", gateButton: "تابعت", final: "اتفضل", finalButton: "افتح الملف" };
+const reel = (patch = {}) => ({ id: REEL, on: true, keyword: "إضاءة", link: LINK, followersOnly: true, since: "2026-12-01T00:00:00.000Z", mediaIds: [], pageIds: ["888"], ...patch });
+const start = Date.now();
+const at = (minutes) => new Date(start + minutes * 60_000);
+
+let env, calls, waiting, answer, comments, realFetch;
+beforeEach(async () => {
+  env = { DB: new D1(), VIDEOS: new KV(), SYNC_KEY: "k", TOKEN_KEY: "ab".repeat(32), VERIFY_TOKEN: "v", ADDRESS: "https://s" };
+  [calls, waiting, answer, comments] = [[], [], () => null, {}];
+  realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input)), path = url.pathname.replace(/^\/v\d+\.\d+\//, "").replace(/^\//, "");
+    const call = { path, query: url.searchParams, token: init.headers?.Authorization, body: init.body && JSON.parse(init.body), name: `${init.method || "GET"} ${path}` };
+    calls.push(call);
+    const custom = await answer(call);
+    if (custom) return custom;
+    if (call.name === "GET me") return Response.json({ user_id: "100", username: "creator" });
+    if (path.endsWith("/subscribed_apps")) return Response.json({ success: true });
+    if (["GET 900", "GET 901"].includes(call.name)) return Response.json({ name: "صفحتي", access_token: `PAGE${path}` });
+    if (call.name.endsWith("/messages")) return Response.json({ message_id: "m" });
+    if (call.name === "GET 900/video_reels") return Response.json({ data: [{ id: "888", description: "ريل قديم" }] });
+    if (/^GET \d+\/comments$/.test(call.name)) return Response.json({ data: comments[path.split("/")[0]] || [] });
+    if (call.name.startsWith("POST") && path.endsWith("/comments")) return Response.json({ id: "r" });
+    if (call.name === "GET 888") return Response.json({ post_id: "900_555" });
+    if (call.name === "GET 7") return Response.json({ name: "منى" });
+    return refusal(100);
+  };
+  await send("PUT", "/connection", { host: "graph.instagram.com", token: "IG", appSecret: SECRET });
+  await send("PUT", "/facebook", { token: "U", pageId: "900" });
+  calls.length = 0;
+});
+afterEach(() => { globalThis.fetch = realFetch; });
+
+const ctx = { waitUntil: (p) => waiting.push(p) };
+const send = (method, path, body) => service.fetch(new Request(`https://s${path}`, { method, headers: { "x-sync-key": "k" }, body: body && JSON.stringify(body) }), env, ctx);
+const read = async (path) => (await send("GET", path)).json();
+const on = async (reels = [reel()], auto) => {
+  assert.equal((await send("PUT", "/rules", { texts, reels, auto })).status, 200);
+  assert.equal((await send("PUT", "/page-replies", {})).status, 200);
+};
+async function event(body, secret = SECRET) {
+  const raw = JSON.stringify({ object: "page", ...body });
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const hex = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw))).toString("hex");
+  const res = await service.fetch(new Request("https://s/webhook", { method: "POST", body: raw, headers: { "content-length": String(Buffer.byteLength(raw)), "x-hub-signature-256": `sha256=${hex}` } }), env, ctx);
+  await Promise.all(waiting.splice(0));
+  return res.status;
+}
+const wrote = (id, patch = {}) => ({ entry: [{ id: "900", changes: [{ field: "feed", value: { item: "comment", verb: "add", comment_id: id, post_id: "900_555", parent_id: "900_555", video_id: "888", message: "عايز إضاءة", from: { id: "7", name: "منى" }, created_time: Math.floor(at(1) / 1000), ...patch } }] }] });
+const tap = (payload) => ({ entry: [{ id: "900", messaging: [{ sender: { id: "7" }, recipient: { id: "900" }, postback: { payload } }] }] });
+const messages = () => calls.filter((c) => c.name === "POST 900/messages");
+const button = (n = -1) => messages().at(n).body.message.attachment.payload.buttons[0];
+const log = async () => (await read("/log?after=0")).rows.map((r) => [r.username, r.result]);
+const written = (id, minutes, patch = {}) => ({ id, message: "إضاءة", from: { id: "7", name: "منى" }, created_time: at(minutes).toISOString(), ...patch });
+
+test("the word on Facebook brings a private message, then the follow button, then the file", async () => {
+  await on();
+  await Promise.all([event(wrote("555_1")), event(wrote("555_1"))]);
+  assert.equal(messages().length, 1);
+  assert.deepEqual([messages()[0].body.recipient, messages()[0].token, button().title], [{ comment_id: "555_1" }, "Bearer PAGE900", "ابعتلي الملف"]);
+  assert.deepEqual(calls.filter((c) => c.name === "POST 555_1/comments").map((c) => c.body), [{ message: "بعتلك رسالة" }]);
+  await event(tap(button().payload));
+  assert.deepEqual([button().title, JSON.stringify(messages().at(-1).body).includes(LINK)], ["تابعت", false]);
+  await event(tap(button().payload));
+  assert.equal(button().url, LINK, "Facebook does not say who follows, so their word is taken");
+  assert.deepEqual(await log(), [["منى", "sent"], ["منى", "asked_to_follow"], ["منى", "file_sent"]]);
+});
+
+test("a file for everyone comes with the first press", async () => {
+  await on([reel({ followersOnly: false })]);
+  await event(wrote("555_1"));
+  await event(tap(button().payload));
+  assert.equal(button().url, LINK);
+});
+
+test("Instagram cannot skip the follow check with Facebook's button", async () => {
+  await on([reel({ mediaIds: ["17900000000000001"] })]);
+  await event({ object: "instagram", entry: [{ id: "100", messaging: [{ sender: { id: "7" }, postback: { payload: `F:${REEL}` } }] }] });
+  assert.ok(!JSON.stringify(calls).includes(LINK));
+});
+
+test("on Facebook only new comments on our reels are answered, and never our own", async () => {
+  await on();
+  for (const [id, patch] of [
+    ["1", { from: { id: "900", name: "صفحتي" } }], ["2", { verb: "edited" }], ["3", { item: "reaction" }], ["4", { video_id: "889", post_id: "900_556" }],
+    ["5", { message: "جميل" }], ["6", { created_time: Math.floor(at(-60) / 1000) }], ["7", { from: undefined }],
+  ]) await event(wrote(`555_${id}`, patch));
+  assert.equal(await event(wrote("555_8"), "wrong"), 403);
+  assert.equal(await event({ ...wrote("555_9"), entry: [{ ...wrote("555_9").entry[0], id: "901" }] }), 200);
+  assert.equal(messages().length, 0);
+  await send("DELETE", "/page-replies");
+  await event(wrote("555_10"));
+  assert.equal(messages().length, 0, "it was turned off");
+});
+
+test("any comment, and an answer without a word, work on Facebook too", async () => {
+  await on([reel({ any: true, keyword: "" })]);
+  await event(wrote("555_1", { message: "جميل" }));
+  await event(wrote("555_2", { message: "تاني" }));
+  await event(wrote("555_3", { message: "رد على حد", parent_id: "555_1", from: { id: "8", name: "علي" } }));
+  assert.equal(messages().length, 1);
+  await on([reel()], { messages: false, comments: true, commentReplies: ["نورتنا"], since: "2026-01-01T00:00:00.000Z" });
+  await event(wrote("555_4", { message: "جميل", from: { id: "9", name: "سارة" } }));
+  assert.deepEqual(calls.filter((c) => c.name === "POST 555_4/comments").map((c) => c.body.message), ["نورتنا"]);
+});
+
+test("comments nobody told us about are found, once", async () => {
+  await on();
+  comments = { 888: [written("555_1", 1), written("555_2", -60), written("555_3", 1, { from: { id: "900", name: "صفحتي" } })] };
+  await sweepPage(env, at(10));
+  await sweepPage(env, at(11));
+  assert.equal(calls.filter((c) => c.name === "GET 888/comments").length, 1, "every five minutes");
+  await sweepPage(env, at(16));
+  await event(wrote("555_1"));
+  assert.deepEqual(messages().map((m) => m.body.recipient.comment_id), ["555_1"]);
+  await event(wrote("555_4", { video_id: undefined, from: { id: "8", name: "علي" } }));
+  assert.equal(messages().length, 2, "a reel is known by its post too");
+  assert.equal((await read("/status")).pageReplies.problem, null);
+});
+
+test("what Facebook does not allow is said", async () => {
+  await send("PUT", "/rules", { texts, reels: [reel()] });
+  answer = (c) => (c.path.endsWith("/subscribed_apps") ? refusal(200, 403) : null);
+  assert.deepEqual(await (await send("PUT", "/page-replies", {})).json(), { ok: false, error: "permission" });
+  assert.equal((await read("/status")).pageReplies, null);
+  answer = () => null;
+  await on();
+  assert.deepEqual((await read("/status")).pageReplies, { heard: null, problem: null });
+  answer = (c) => (c.name === "GET 888/comments" ? refusal(10, 403) : null);
+  await sweepPage(env, at(10));
+  assert.equal((await read("/status")).pageReplies.problem, "permission");
+  comments = { 888: [{ id: "555_1", message: "إضاءة", created_time: at(1).toISOString() }] };
+  answer = () => null;
+  await sweepPage(env, at(16));
+  assert.equal((await read("/status")).pageReplies.problem, "permission", "comments without who wrote them");
+  answer = (c) => (c.name === "POST 900/messages" ? refusal(10, 403) : null);
+  await event(wrote("555_9"));
+  assert.equal((await read("/status")).pageReplies.problem, "messages");
+  assert.ok((await read("/status")).pageReplies.heard);
+});
+
+test("another page has to be turned on by itself", async () => {
+  await on();
+  await send("PUT", "/facebook", { token: "U", pageId: "901" });
+  assert.equal((await read("/status")).pageReplies, null);
+  await event(wrote("555_1"));
+  assert.equal(messages().length, 0);
+});
+
+test("a reel that goes out on Facebook has its word at once, and older ones can be chosen", async () => {
+  env.DB.sqlite.exec(`INSERT INTO posts (id, reel, platform, attempt, due, state, touched, external_id, published_at) VALUES ('p', '${REEL}', 'facebook', 1, 0, 'published', '', '888', '')`);
+  await on([reel({ pageIds: undefined })]);
+  await event(wrote("555_1"));
+  assert.equal(messages().length, 1);
+  assert.deepEqual((await read("/page-media")).media, [{ id: "888", caption: "ريل قديم", permalink: "https://www.facebook.com/reel/888" }]);
+  assert.deepEqual((await (await send("PUT", "/rules", { texts, reels: [reel({ pageIds: ["../x"] })] })).json()).bad, [REEL]);
+});
