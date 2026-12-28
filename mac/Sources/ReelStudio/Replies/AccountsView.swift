@@ -226,7 +226,9 @@ struct AccountsView: View {
       switch platform {
       case .instagram: try await replies.disconnect(in: store)
       case .facebook: try await model.publisher.disconnectFacebook(in: store)
-      case .youtube: try model.publisher.disconnectYouTube()
+      case .youtube:
+        try model.publisher.disconnectYouTube()
+        await replies.refresh(in: store)  // the service has the key too, when it answers there
       case .tiktok: break
       }
     }

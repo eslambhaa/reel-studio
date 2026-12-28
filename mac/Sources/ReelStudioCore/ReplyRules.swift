@@ -17,6 +17,8 @@ public struct ReplyRule: Identifiable, Equatable, Sendable {
   public let since: Date
   /// Instagram's numbers for the posts it answers on. Empty until the reel is out.
   public let mediaIDs: [String]
+  /// YouTube's, known from when the upload ended: before its time, so that this Mac can be off by then.
+  public var videoIDs: [String] = []
 
   public init(
     id: UUID = UUID(), title: String, keyword: String, answersAll: Bool = false, link: URL, followersOnly: Bool = true, isOn: Bool = true,
@@ -123,6 +125,8 @@ public struct RulesPayload: Codable, Equatable, Sendable {
     public let followersOnly: Bool
     public let since: String
     public let mediaIds: [String]
+    /// Not said when there are none.
+    public var videoIds: [String]?
   }
 
   public let texts: ReplyTexts
@@ -143,7 +147,7 @@ public struct RulesPayload: Codable, Equatable, Sendable {
       return Line(
         id: rule.id, on: rule.isOn, keyword: rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
         any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly, since: StoredDate.text(rule.since),
-        mediaIds: rule.mediaIDs)
+        mediaIds: rule.mediaIDs, videoIds: rule.videoIDs.isEmpty ? nil : rule.videoIDs)
     }.prefix(Self.most).map(\.self)
   }
 }
@@ -213,18 +217,14 @@ extension ReelStore {
       SELECT id, title, keyword, link, followers_only, is_on, created_at, media_id, answers_all
       FROM old_posts ORDER BY created_at DESC, id
       """, read: Self.rule)
-    return (reels + old).compactMap(\.self)
-  }
-
-  /// The same words on YouTube, for the reels that went out there on this channel.
-  public func youTubeRules(for channel: String) throws -> [ReplyRule] {
-    try database.query(
-      """
-      SELECT r.id, r.title, COALESCE(r.reply_keyword, ''), r.reply_link, r.followers_only, r.replies_on, r.created_at, p.external_id, r.answers_all
-      FROM reels r JOIN posts p ON p.reel_id = r.id AND p.platform = 'youtube' AND p.status = 'published' AND p.external_id IS NOT NULL
-      WHERE (r.reply_keyword IS NOT NULL OR r.answers_all) AND r.reply_link IS NOT NULL AND r.replies_on AND p.account = ?
-      """, [.text(channel)], read: Self.rule
-    ).compactMap(\.self)
+    let videos = try database.query("SELECT p.reel_id, u.value FROM youtube_uploads u JOIN posts p ON p.id = u.post_id") { row in
+      (row.text(0), row.text(1).flatMap { try? JSONDecoder().decode(YouTubeUpload.self, from: Data($0.utf8)) }?.videoID)
+    }
+    return (reels + old).compactMap(\.self).map { rule in
+      var rule = rule
+      rule.videoIDs = videos.compactMap { $0.0 == rule.id.uuidString ? $0.1 : nil }
+      return rule
+    }
   }
 
   private static func rule(_ row: Database.Row) -> ReplyRule? {

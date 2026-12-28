@@ -87,7 +87,9 @@ struct RepliesView: View {
     let entry = model.entries.first { $0.id == rule.id }
     return VStack(alignment: .leading, spacing: 0) {
       rowControls(rule, entry)
-      if replies.refused.contains(rule.id) {
+      if rule.answersAll && replies.knowsOnlyWords {
+        WarningRow(text: "خدمتك أقدم من «أي كومنت». شغّلها تاني من صفحة الحسابات.")
+      } else if replies.refused.contains(rule.id) {
         WarningRow(text: "الخدمة مش قابلة الكلمة أو الرابط، فالرد ده مش شغال. عدّلهم.", isBad: true)
       }
     }

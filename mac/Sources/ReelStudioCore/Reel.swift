@@ -44,7 +44,10 @@ public struct Reel: Identifiable, Equatable, Sendable {
 
 extension Reel {
   /// An older service would leave something of it out, and say nothing.
-  public var neededService: Int { firstComment != nil || sharesStory || answersAll ? 8 : isCarousel ? 5 : 0 }
+  public func neededService(on platforms: Set<Platform>) -> Int {
+    if platforms.contains(.instagram), firstComment != nil || sharesStory || answersAll { return 8 }
+    return isCarousel ? 5 : 0
+  }
 
   public func caption(for platform: Platform) -> String {
     captions[platform].flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? caption

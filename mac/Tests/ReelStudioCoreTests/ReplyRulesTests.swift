@@ -69,11 +69,21 @@ private func rule(
     #expect(RulesPayload(texts: ReplyTexts(), rules: bad + [good]).reels.map(\.id) == [good.id])
   }
 
-  @Test func wordsAreFoundAsTheServiceFindsThem() throws {
-    struct Cases: Decodable { let matches, misses: [[String]] }
-    let cases = try JSONDecoder().decode(Cases.self, from: Data(contentsOf: repoRoot.appending(path: "shared/cases/keywords.json")))
-    for pair in cases.matches { #expect(ReplyRule.matches(pair[0], pair[1]), "\(pair)") }
-    for pair in cases.misses { #expect(!ReplyRule.matches(pair[0], pair[1]), "\(pair)") }
+  /// The upload ends long before the reel is public, and this Mac can be off by then.
+  @Test func aVideoOnYouTubeIsInTheRulesOnceItIsUploaded() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      let reel = Reel(title: "ر", videoPath: "v", replyKeyword: "دليل", replyLink: URL(string: "https://example.com/a"))
+      let entry = try await store.save(ReelDraft(reel: reel, platforms: [.youtube]), at: .now)
+      #expect(try await store.replyRules().first?.videoIDs == [])
+      var upload = YouTubeUpload(attempt: 1, size: 1, for: YouTubeKeys(clientID: "c", clientSecret: "s"))
+      upload.videoID = "V1"
+      try await store.save(upload, of: entry.posts[0].id)
+      let rules = try await store.replyRules()
+      #expect(rules.first?.videoIDs == ["V1"])
+      #expect(RulesPayload(texts: ReplyTexts(), rules: rules).reels.first?.videoIds == ["V1"])
+      #expect(RulesPayload(texts: ReplyTexts(), rules: [rule()]).reels.first?.videoIds == nil)
+    }
   }
 
   @Test func textsSayWhatIsWrong() {

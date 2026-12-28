@@ -65,6 +65,12 @@ final class Replies {
   private(set) var forMeta: (webhook: String, privacy: String, word: String)?
   /// This app came with a newer service than the one installed.
   private(set) var hasNewerService = false
+  /// It knows only words, and would say nothing about a rule for any comment.
+  private(set) var knowsOnlyWords = false
+  enum YouTubeState: Equatable {
+    case off, needsService, needsSignIn, on, quota, offline, refused
+  }
+  private(set) var youTube = YouTubeState.off
 
   /// Typed and not saved. Here and not in the page, so closing the window loses nothing.
   var typed: ReplyTexts?
@@ -79,17 +85,19 @@ final class Replies {
 
   @ObservationIgnored private let secrets: SecretStore
   @ObservationIgnored private let http: HTTP
+  @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let script: @Sendable () -> Data?
   @ObservationIgnored private let pause: @Sendable () async throws -> Void
   @ObservationIgnored private var last: Task<Void, Never>?
   @ObservationIgnored private lazy var bundledVersion = script().flatMap(Self.version)
 
   init(
-    secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http,
+    secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http, defaults: UserDefaults = .standard,
     script: @escaping @Sendable () -> Data? = { Replies.bundledScript },
     pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(4)) }
   ) {
     (self.secrets, self.http, self.script, self.pause) = (secrets, http, script, pause)
+    self.defaults = defaults
   }
 
   nonisolated static var bundledScript: Data? {
@@ -147,9 +155,14 @@ final class Replies {
     let wanted = RulesPayload(texts: texts, auto: auto, rules: rules)
     var sent = try? await store.setting(.sentRules, as: SentRules.self)
     do {
-      guard let service = try await service(store) else { return .notInstalled }
+      guard let service = try await service(store) else {
+        youTube = Extra.youTube.isOn(defaults) ? .needsService : .off
+        return .notInstalled
+      }
       let status = try await service.status()
       hasNewerService = status.version < bundledVersion ?? 0
+      knowsOnlyWords = status.version < 8
+      if let now = try? await youTube(status, service) { youTube = now }  // else as it was, and again in a minute
       try await store.know(status.accounts)
       if wanted != sent?.rules || status.reels != wanted.reels.count - (sent?.refused.count ?? 0) {
         do {
@@ -174,6 +187,31 @@ final class Replies {
     } catch is SecretError {
       return .stopped(.keys)
     } catch { return .stopped(.notUpdated) }
+  }
+
+  /// The service has the channel's key exactly while the user wants it to answer there.
+  private func youTube(_ status: ReplyStatus, _ service: ReplyService) async throws -> YouTubeState {
+    guard Extra.youTube.isOn(defaults) else {
+      if status.youTube != nil { try await service.disconnectYouTube() }
+      return .off
+    }
+    guard status.version >= 8 else { return .needsService }
+    let keys = try secrets.get(.youtube).flatMap { try? JSONDecoder().decode(YouTubeKeys.self, from: Data($0.utf8)) }
+    guard let keys, keys.canReply else {
+      if status.youTube != nil { try await service.disconnectYouTube() }
+      return .needsSignIn
+    }
+    guard status.youTube?.key == keys.fingerprint else {
+      try await service.connectYouTube(keys)
+      return .on
+    }
+    return switch status.youTube?.state {
+    case "expired": .needsSignIn
+    case "quota": .quota
+    case "offline": .offline
+    case "refused": .refused
+    default: .on
+    }
   }
 
   private static func state(_ status: ReplyStatus, now: Date) -> State {
@@ -290,6 +328,8 @@ final class Replies {
         try await service.cancel(post.id, attempt: post.attempt)
         taken.append(post.id)
       }
+      // One from before YouTube does not know the address.
+      do { try await service.disconnectYouTube() } catch ServiceError.missing {}
       try await service.disconnectFacebook()
       try await service.disconnect()
     } catch ServiceError.missing {

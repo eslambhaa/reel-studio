@@ -52,6 +52,21 @@
         typed.draft.reel.caption = "بإيدي"
         await typed.choose(file, in: library.media)
         #expect(typed.draft.reel.caption == "بإيدي")
+        // The wrong video was picked first.
+        let elsewhere = folder.appending(path: "other")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let right = elsewhere.appending(path: "right.mov")
+        try FileManager.default.copyItem(at: file, to: right)
+        await new.choose(right, in: library.media)
+        #expect(new.draft.reel.caption.isEmpty && new.draft.reel.captions.isEmpty && new.draft.reel.title == "right" && new.found == nil)
+        await typed.choose(right, in: library.media)
+        #expect(typed.draft.reel.caption == "بإيدي")
+        // Many beside the same files.
+        let second = folder.appending(path: "second.mov")
+        try FileManager.default.copyItem(at: file, to: second)
+        let batch = BatchForm()
+        await batch.add([file, second, right], in: library.media, defaults: defaults)
+        #expect(batch.items.count == 3 && batch.items.allSatisfy { $0.draft.reel.caption.isEmpty && $0.found == nil })
       }
     }
 

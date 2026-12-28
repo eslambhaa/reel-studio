@@ -24,16 +24,18 @@ final class BatchForm {
 
   var isUntouched: Bool { items.isEmpty }
 
-  func add(_ files: [URL], in media: MediaStore) async {
+  func add(_ files: [URL], in media: MediaStore, defaults: UserDefaults = .standard) async {
     guard !isAdding else { return }
     (isAdding, refused, extra) = (true, [], 0)
     defer { isAdding = false }
+    // The files in a folder are about one video. Beside many, nobody can say which.
+    let folders = Dictionary(grouping: files + items.compactMap(\.video)) { $0.resolvingSymlinksInPath().deletingLastPathComponent() }
     for file in files.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
       guard items.count < Self.most else {
         extra += 1
         continue
       }
-      let item = NewReel()
+      let item = NewReel(defaults: defaults, readsFolder: folders[file.resolvingSymlinksInPath().deletingLastPathComponent()]?.count == 1)
       await item.choose(file, in: media)
       if item.video == nil { refused.append(file.lastPathComponent) } else { items.append(item) }
     }

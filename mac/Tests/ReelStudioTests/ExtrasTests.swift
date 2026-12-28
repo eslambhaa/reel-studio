@@ -39,6 +39,9 @@ import Testing
     #expect(Post.extraText("comment")?.contains("كومنت") == true && Post.extraText("comment")?.contains("الاستوري") == false)
     #expect(Post.extraText("comment story")?.contains("الاستوري") == true)
     #expect(Post.extraText("9007") == nil)
+    let unsure = Post.extraText("story?")
+    #expect(unsure?.contains("مش متأكدين") == true && unsure?.contains("بإيدك") == false, "doing it again would show it twice")
+    #expect(Post.extraText("comment story?")?.contains("بإيدك") == true && Post.extraText("comment story?")?.contains("مش متأكدين") == true)
   }
 
   @Test func everySwitchSaysWhatPeopleWillSee() {
@@ -59,6 +62,8 @@ import Testing
     let found = VideoFolder(beside: video)
     #expect(found.caption == "الكابشن\n#وسم" && found.title == "العنوان" && found.youTubeCaption == "الوصف\nسطر تاني")
     #expect(found.cover?.lastPathComponent == "cover.png")
+    try Data("العنوان\r\nالوصف\r\n".utf8).write(to: folder.appending(path: "youtube.txt"))
+    #expect(VideoFolder(beside: video).title == "العنوان" && VideoFolder(beside: video).youTubeCaption == "الوصف")
     try Data(count: 60_000).write(to: folder.appending(path: "caption.txt"))
     #expect(VideoFolder(beside: video).caption == nil, "not a caption")
   }

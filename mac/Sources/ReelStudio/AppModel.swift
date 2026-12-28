@@ -229,10 +229,6 @@ final class AppModel {
       if let store = model.library?.store { await model.replies.refresh(in: store) }
       await model.noteSetup()
     }
-    every(.seconds(120)) { model in
-      while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
-      if let store = model.library?.store { await model.publisher.answerYouTube(in: store) }
-    }
     every(.seconds(1800)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
       await model.loadNumbers()
@@ -260,6 +256,8 @@ final class AppModel {
     for lane in Publisher.Lane.allCases {
       Task {
         await publisher.step(in: library, [lane])
+        // A video that just arrived at YouTube has its number, and the service answers on it from then on, without this Mac.
+        if lane == .youTube, let rules = try? await library.store.replyRules(), rules != replies.rules { await replies.refresh(in: library.store) }
         await load()
       }
     }

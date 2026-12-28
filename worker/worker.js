@@ -400,6 +400,91 @@ async function renewed(env, account, sealed, now) {
   return next;
 }
 
+// ---- YouTube. The same words under the channel's videos, answered in public with the link. YouTube tells nobody about a
+// new comment, so it is asked every two minutes: one or two units of the 10,000 that Google gives a day. An answer is 50.
+
+const YOUTUBE_EVERY = 2 * MINUTE, YOUTUBE_A_DAY = 50, YOUTUBE_A_RUN = 5;
+class YouTubeError extends Error {}
+
+async function google(url, init) {
+  let res, data;
+  try { res = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) }); data = await res.json(); } catch { throw new YouTubeError("offline"); }
+  if (res.ok) return data;
+  const reason = data.error?.errors?.[0]?.reason || data.error;
+  if (res.status >= 500) throw new YouTubeError("offline");
+  if (["quotaExceeded", "rateLimitExceeded", "dailyLimitExceeded"].includes(reason) || res.status === 429) throw new YouTubeError("quota");
+  if (["invalid_grant", "invalid_client", "insufficientPermissions"].includes(reason) || res.status === 401) throw new YouTubeError("expired");
+  throw new YouTubeError("refused");
+}
+
+/// null when it is not time, or there is nothing to do.
+export async function answerYouTube(env, now = new Date()) {
+  const [sealed, rules, saved] = await settings(env, "youtube", "rules", "youtubeState");
+  const account = await unseal(env, sealed);
+  const videos = new Map((rules?.reels || []).filter((r) => r.on).flatMap((r) => (r.videoIds || []).map((id) => [id, r])));
+  if (!account || !videos.size || (saved.looked && now - saved.looked < YOUTUBE_EVERY - 10_000) || now < saved.rest) return null;
+  const db = await database(env), state = { ...saved, looked: +now, rest: 0 };
+  // Only over the same sign-in: the user may have connected again, or disconnected, meanwhile.
+  const save = () => db.prepare("UPDATE settings SET value = ? WHERE key = 'youtubeState' AND json_extract(value, '$.key') = ?").bind(JSON.stringify(state), state.key).run();
+  const tried = await db.prepare("SELECT COUNT(*) AS n FROM claims WHERE substr(comment_id, 1, 2) = 'y:' AND state != 'theirs' AND at > ?").bind(new Date(+now - DAY).toISOString()).first("n");
+  if (tried >= YOUTUBE_A_DAY) return null;
+  let sends = Math.min(YOUTUBE_A_RUN, YOUTUBE_A_DAY - tried);
+  try {
+    const { access_token: token } = await google("https://oauth2.googleapis.com/token", { method: "POST",
+      body: new URLSearchParams({ grant_type: "refresh_token", client_id: account.clientId, client_secret: account.clientSecret, refresh_token: account.refreshToken }) });
+    const call = (method, path, query, body) => google(`https://www.googleapis.com/youtube/v3/${path}?${new URLSearchParams(query)}`,
+      { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    // A little further back, because a comment can show up late, and never far: nobody waits for an answer from last week.
+    const from = Math.max(state.since, (state.seen || state.since) - 10 * MINUTE, now - 3 * DAY);
+    const found = [], when = (thread) => Date.parse(thread.snippet.topLevelComment.snippet.publishedAt);
+    let next;
+    // shortcut: 300 comments every two minutes, enough until a video is seen by millions
+    for (let page = 0; page < 3; page++) {
+      const { items = [], nextPageToken } = await call("GET", "commentThreads", { part: "snippet,replies", allThreadsRelatedToChannelId: account.channelId, maxResults: "100", textFormat: "plainText",
+        fields: "nextPageToken,items(snippet(videoId,canReply,topLevelComment(id,snippet(textDisplay,authorChannelId,authorDisplayName,publishedAt))),replies(comments(snippet(authorChannelId))))", ...(next ? { pageToken: next } : {}) });
+      found.push(...items);
+      next = nextPageToken;
+      if (!next || items.some((t) => when(t) < from)) break;
+    }
+    let isDone = true;
+    for (const { snippet, replies } of found.sort((a, b) => when(a) - when(b))) {
+      const { id, snippet: comment } = snippet.topLevelComment, author = comment.authorChannelId?.value, rule = videos.get(snippet.videoId);
+      if (!rule || !author || author === account.channelId || snippet.canReply === false || Date.parse(comment.publishedAt) < from) continue;
+      if (!rule.any && !matches(rule.keyword, comment.textDisplay)) continue;
+      const person = `y:${author}|${snippet.videoId}`, username = String(comment.authorDisplayName || author).slice(0, 100);
+      const claim = async (as) => (await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, ?, ?, ?)")
+        .bind(person, as, now.toISOString(), JSON.stringify({ reel: rule.id, username, text: String(comment.textDisplay).slice(0, 500) })).run()).meta.changes === 1;
+      // By the app, the owner, or another tool.
+      if (replies?.comments?.some((r) => r.snippet.authorChannelId?.value === account.channelId)) { await claim("theirs"); continue; }
+      if (!sends) { isDone = false; break; }
+      if (!(await claim("sending"))) continue;
+      sends--;
+      const settle = (as, result) => db.batch([db.prepare("UPDATE claims SET state = ?, about = ? WHERE comment_id = ?").bind(as, JSON.stringify({ username }), person), logged(db, rule.id, username, comment.textDisplay, result, now)]);
+      try {
+        await call("POST", "comments", { part: "snippet" }, { snippet: { parentId: id, textOriginal: `${rules.texts.final}\n${rule.link}` } });
+        await settle("sent", "file_sent");
+        state.refusals = 0;
+      } catch (error) {
+        if (error.message !== "refused") {
+          // Not sent, or nobody knows. Whether it was shows under the comment the next time.
+          await db.prepare("DELETE FROM claims WHERE comment_id = ?").bind(person).run();
+          throw error;
+        }
+        await settle("failed", "failed");
+        state.refusals = (state.refusals || 0) + 1;
+        if (state.refusals >= 3) throw error;  // it is not these people
+      }
+    }
+    if (isDone) state.seen = +now;
+    if (!state.refusals) state.state = "on";
+  } catch (error) {
+    if (!(error instanceof YouTubeError)) throw error;
+    [state.state, state.rest] = [error.message, +now + (error.message === "offline" ? 10 * MINUTE : HOUR)];
+  }
+  await save();
+  return true;
+}
+
 // ---- Publishing. The last request, the one that makes a post public, is sent once and never again.
 //
 // waiting -> preparing -> ready -> publishing -> published. Facebook says yes before a post is public, so there it is
@@ -853,7 +938,8 @@ function goodLink(value) {
 const UUID = /^[0-9A-Fa-f-]{36}$/;
 const goodReel = (r) => !!r && UUID.test(r.id) && typeof r.on === "boolean" && typeof r.followersOnly === "boolean"
   && (r.any == null || typeof r.any === "boolean") && (text(r.keyword, 50) || (r.any === true && r.keyword === "")) && goodLink(r.link) && !Number.isNaN(Date.parse(r.since))
-  && Array.isArray(r.mediaIds) && r.mediaIds.length <= 10 && r.mediaIds.every((m) => /^\d{1,40}$/.test(m));
+  && Array.isArray(r.mediaIds) && r.mediaIds.length <= 10 && r.mediaIds.every((m) => /^\d{1,40}$/.test(m))
+  && (r.videoIds == null || (Array.isArray(r.videoIds) && r.videoIds.length <= 10 && r.videoIds.every((v) => /^[\w-]{1,40}$/.test(v))));
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const refuse = (error) => json({ ok: false, error }, 400);
@@ -975,6 +1061,21 @@ const routes = {
     await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('facebook', 'facebookExpired')").run();
     return json({ ok: true });
   },
+  /// Used from here, and never told to anyone: the status only says which one it is.
+  async "PUT /youtube"(env, body) {
+    const { clientId, clientSecret, refreshToken, channelId, key } = body || {};
+    if (![clientId, clientSecret, refreshToken, key].every((s) => text(s, 2000)) || !/^[\w-]{1,64}$/.test(channelId)) return refuse("incomplete");
+    const [old] = await settings(env, "youtubeState");
+    // The same channel goes on from where it stopped. Comments from before the first time are left alone.
+    const kept = old?.channel === channelId ? { since: old.since, seen: old.seen } : { since: Date.now() };
+    await saveSealed(env, "youtube", { clientId, clientSecret, refreshToken, channelId });
+    await setSetting(env, "youtubeState", { ...kept, channel: channelId, key, state: "on" });
+    return json({ ok: true });
+  },
+  async "DELETE /youtube"(env) {
+    await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('youtube', 'youtubeState')").run();
+    return json({ ok: true });
+  },
   async "PUT /rules"(env, body) {
     if (!goodTexts(body?.texts) || !goodAuto(body.auto)) return refuse("texts");
     if (!Array.isArray(body.reels) || body.reels.length > 1000) return refuse("reels");
@@ -1021,12 +1122,13 @@ const routes = {
     return json({ ok: true });
   },
   async "GET /status"(env) {
-    const [sealed, rules, check, heard, sealedPage, facebookExpired] = await settings(env, "connection", "rules", "check", "heard", "facebook", "facebookExpired");
+    const [sealed, rules, check, heard, sealedPage, facebookExpired, youtube] = await settings(env, "connection", "rules", "check", "heard", "facebook", "facebookExpired", "youtubeState");
     const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
     const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
     return json({
       ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, account: idOf(account), page: idOf(facebook), facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
+      youtube: youtube && { key: youtube.key, state: youtube.state },
     });
   },
   async "GET /log"(env, _body, url) {
@@ -1041,7 +1143,7 @@ const routes = {
     const db = await database(env);
     await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), 
       // Those with a person's number in them go whole. The rest only lose the name: a comment is not answered twice.
-      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('a:', 'f:', 'g:', 't:')").bind(username),
+      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('a:', 'f:', 'g:', 't:', 'y:')").bind(username),
       db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
     return json({ ok: true });
   },
@@ -1096,8 +1198,10 @@ export default {
       const busy = await publish(env).catch((error) => { console.log(`posts: ${error.message}`); return 1; });
       if (busy === Infinity) return;
       const looked = await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => { console.log(`check: ${error.message}`); return []; });
+      if (looked) return;
+      const asked = await answerYouTube(env).catch((error) => { console.log(`youtube: ${error.message}`); return null; });
       // Numbers can wait for a minute with nothing else in it.
-      if (!looked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
+      if (!asked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
     })());
   },
   async fetch(req, env, ctx) {

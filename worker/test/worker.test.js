@@ -153,9 +153,11 @@ test("ignores its own comments, other words, unknown reels and comments from bef
 });
 
 test("matches the word the way people type it", () => {
-  const cases = JSON.parse(readFileSync(new URL("../../shared/cases/keywords.json", import.meta.url)));
-  for (const [word, text] of cases.matches) assert.ok(matches(word, text), `${word}: ${text}`);
-  for (const [word, text] of cases.misses) assert.ok(!matches(word, text), `${word}: ${text}`);
+  for (const text of ["إضاءة", "اضاءه", "عايز الإضاءة", "إضاءة!", "إِضاءة", "ابعت اضاءة لو سمحت"]) assert.ok(matches("إضاءة", text), text);
+  for (const text of ["إضاءات", "الضوء", ""]) assert.ok(!matches("إضاءة", text), text);
+  assert.ok(matches("Guide", "send GUIDE please"));
+  assert.ok(!matches("Guide", "guides"));
+  assert.ok(matches("c++", "c++"));
 });
 
 test("an empty list of reels stops every reply", async () => {

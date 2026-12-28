@@ -11,6 +11,8 @@ public struct VideoFolder: Equatable, Sendable {
   /// cover.png or cover.jpg
   public var cover: URL?
 
+  public init() {}
+
   public init(beside video: URL) {
     let folder = video.resolvingSymlinksInPath().deletingLastPathComponent()
     func text(_ name: String) -> String? {
@@ -21,7 +23,7 @@ public struct VideoFolder: Equatable, Sendable {
       return text
     }
     caption = text("caption.txt")
-    if let lines = text("youtube.txt")?.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false) {
+    if let lines = text("youtube.txt")?.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       title = lines[0].trimmingCharacters(in: .whitespaces)
       let rest = lines.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       youTubeCaption = rest.isEmpty ? nil : rest

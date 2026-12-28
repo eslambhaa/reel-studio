@@ -190,7 +190,8 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
       let (instagram, facebook) = (try order(.instagram), try order(.facebook))
       #expect(instagram.firstComment == "إيه رأيكم؟" && instagram.story == true)
       #expect(facebook.firstComment == nil && facebook.story == nil)
-      #expect(reel.neededService == 8 && entry.reel.neededService == 0)
+      #expect(reel.neededService(on: [.instagram, .facebook]) == 8 && reel.neededService(on: [.facebook]) == 0)
+      #expect(entry.reel.neededService(on: [.instagram]) == 0)
     }
   }
 

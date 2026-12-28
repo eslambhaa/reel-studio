@@ -15,6 +15,8 @@ final class NewReel {
   private(set) var found: String?
   @ObservationIgnored private var cover: URL?
   @ObservationIgnored private let readsFolder: Bool
+  /// As it came from the files, so that another video does not keep it.
+  @ObservationIgnored private var filled = VideoFolder()
   /// Reading a video that was just picked. A large one takes a while.
   private(set) var isChoosing = false
   /// The idea it started from. It names the reel, and is done once the reel is saved.
@@ -24,8 +26,9 @@ final class NewReel {
   @ObservationIgnored private let opened: (reel: Reel, video: URL)?
   var isOpened: Bool { opened != nil }
 
-  init(from idea: Idea? = nil, defaults: UserDefaults = .standard) {
-    (self.idea, opened, readsFolder) = (idea, nil, Extra.folder.isOn(defaults))
+  init(from idea: Idea? = nil, defaults: UserDefaults = .standard, readsFolder: Bool = true) {
+    (self.idea, opened) = (idea, nil)
+    self.readsFolder = readsFolder && Extra.folder.isOn(defaults)
     func isOn(_ key: String, at first: Bool) -> Bool { defaults.object(forKey: "newReel.\(key)") as? Bool ?? first }
     draft = ReelDraft(
       reel: Reel(title: idea?.title ?? "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
@@ -59,6 +62,8 @@ final class NewReel {
       (video, self.info, failure) = (file, info, nil)
       if !isOpened { draft.reel.title = idea?.title ?? file.deletingPathExtension().lastPathComponent }
       read(VideoFolder(beside: file))
+      // The setting is for every reel, and this one cannot be one. Nothing to ask the user about.
+      if !isOpened, !ReelDraft.isForStory(info) { draft.reel.sharesStory = false }
     } catch {
       media.unstage(file)
       if mine == choice { failure = Failure.text(error) }
@@ -69,6 +74,9 @@ final class NewReel {
   private func read(_ folder: VideoFolder) {
     (found, cover) = (nil, nil)
     guard readsFolder else { return }
+    if let old = filled.caption, draft.reel.caption == old { draft.reel.caption = "" }
+    if let old = filled.youTubeCaption, draft.reel.captions[.youtube] == old { draft.reel.captions[.youtube] = nil }
+    filled = folder
     var names: [String] = []
     if idea == nil, let title = folder.title { draft.reel.title = title; names.append("العنوان") }
     if draft.reel.caption.isEmpty, let caption = folder.caption { draft.reel.caption = caption; names.append("الكابشن") }

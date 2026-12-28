@@ -146,9 +146,6 @@ enum Schema {
     ALTER TABLE reels ADD COLUMN shares_story INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE old_posts ADD COLUMN answers_all INTEGER NOT NULL DEFAULT 0;
 
-    -- Whom YouTube comments were answered: only a fingerprint of the person and the video together, so nobody gets it twice.
-    CREATE TABLE youtube_replies (person TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL) STRICT;
-
     """#,
   ]
 }

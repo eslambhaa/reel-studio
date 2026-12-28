@@ -12,6 +12,10 @@ public struct YouTubeKeys: Codable, Equatable, Sendable {
   /// What the user agreed to, as Google said it. nil: from before answers to comments were asked for.
   public var scope: String?
   public var canReply: Bool { scope?.contains(YouTube.scope) == true }
+  /// Says which sign-in this is, and nothing about it.
+  public var fingerprint: String {
+    SHA256.hash(data: Data("\(clientID)|\(clientSecret)|\(refreshToken)".utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+  }
 
   public init(
     clientID: String, clientSecret: String, refreshToken: String = "", channel: String = "", channelID: String = ""
@@ -199,69 +203,6 @@ public struct YouTube: Sendable {
       all.numbers.append(line)
     }
     return all
-  }
-
-  // MARK: Comments
-
-  /// The newest comments on all of the channel's videos, from the newest back to `since`. One unit of the day's 10,000 for
-  /// each 100 of them.
-  public func comments(since: Date) async throws(YouTubeError) -> [YouTubeComment] {
-    struct Page: Decodable {
-      struct Thread: Decodable {
-        struct Snippet: Decodable {
-          let videoId: String?
-          let canReply: Bool?
-          let topLevelComment: Comment
-        }
-        struct Replies: Decodable { let comments: [Comment]? }
-        let snippet: Snippet
-        let replies: Replies?
-      }
-      struct Comment: Decodable {
-        struct Author: Decodable { let value: String }
-        struct Snippet: Decodable {
-          let textDisplay: String
-          let authorChannelId: Author?
-          let publishedAt: String
-        }
-        let id: String
-        let snippet: Snippet
-      }
-      let items: [Thread]?
-      let nextPageToken: String?
-    }
-    var found: [YouTubeComment] = []
-    var next: String?
-    // shortcut: at most 1,000 at a time, which matters only when more than that came while the app was closed
-    for _ in 0..<10 {
-      var query = [("part", "snippet,replies"), ("allThreadsRelatedToChannelId", keys.channelID), ("maxResults", "100"), ("textFormat", "plainText")]
-      if let next { query.append(("pageToken", next)) }
-      let (data, _) = try await call("GET", "commentThreads", query)
-      guard let page = try? JSONDecoder().decode(Page.self, from: data) else { throw .refused("no comments") }
-      let read = (page.items ?? []).compactMap { thread -> YouTubeComment? in
-        let top = thread.snippet.topLevelComment
-        guard let video = thread.snippet.videoId, let author = top.snippet.authorChannelId?.value,
-          let at = try? Date(top.snippet.publishedAt, strategy: .iso8601)
-        else { return nil }
-        let isAnswered = thread.replies?.comments?.contains { $0.snippet.authorChannelId?.value == keys.channelID } == true
-        return YouTubeComment(
-          id: top.id, video: video, author: author, text: top.snippet.textDisplay, at: at,
-          canAnswer: thread.snippet.canReply != false && !isAnswered && author != keys.channelID)
-      }
-      found += read.filter { $0.at >= since }
-      next = page.nextPageToken
-      if next == nil || read.contains(where: { $0.at < since }) { break }
-    }
-    return found
-  }
-
-  /// 50 units.
-  public func answer(_ comment: String, with text: String) async throws(YouTubeError) {
-    struct Body: Encodable {
-      struct Snippet: Encodable { let parentId, textOriginal: String }
-      let snippet: Snippet
-    }
-    _ = try await call("POST", "comments", [("part", "snippet")], json: Body(snippet: .init(parentId: comment, textOriginal: text)))
   }
 
   // MARK: Uploading

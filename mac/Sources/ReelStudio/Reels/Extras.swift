@@ -23,9 +23,9 @@ enum Extra: String, CaseIterable {
     switch self {
     case .everyComment: "أي حد يكتب أي حاجة توصله الرسالة، مش الكلمة بس. مرة واحدة لكل شخص على كل ريل."
     case .firstComment: "تكتب كومنت مع الريل، وينزل باسمك تحته على إنستجرام أول ما يتنشر."
-    case .story: "نفس الفيديو ينزل ستوري على إنستجرام بعد الريل. لحد 60 ثانية، ومن غير رابط."
-    case .folder: "لما تختار فيديو، بنقرا caption.txt وyoutube.txt وcover.png اللي جنبه، ونملا الفاضي بس."
-    case .youTube: "نفس الكلمة على يوتيوب، والرد كومنت فيه رابط الملف، والرابط بيبان للكل. بيشتغل والتطبيق مفتوح بس، ولحد 50 رد في اليوم."
+    case .story: "نفس الفيديو ينزل ستوري على إنستجرام بعد الريل. لحد 60 ثانية. الضغط عليه مابيفتحش الريل، لأن إنستجرام مابتسمحش بده للتطبيقات."
+    case .folder: "لما تختار فيديو بالزرار (مش بالسحب)، بنقرا caption.txt وyoutube.txt وcover.png اللي جنبه، ونملا الفاضي بس."
+    case .youTube: "نفس الكلمة على يوتيوب، والرد كومنت فيه رابط الملف، والرابط بيبان للكل. بيشتغل من خدمتك حتى والجهاز مقفول، ولحد 50 رد في اليوم. إذن قناتك بيتحفظ متشفّر على خدمتك."
     }
   }
 }
@@ -41,14 +41,18 @@ struct ExtrasCard: View {
         if extra != Extra.allCases.first { Rectangle().fill(.token(.border)).frame(height: 1) }
         ExtraSwitch(extra: extra)
       }
-      if answersYouTube, let text = model.publisher.youTubeReplies.state.text {
-        if model.publisher.youTubeReplies.state == .needsSignIn {
+      if answersYouTube, let text = model.replies.youTube.text {
+        if [.needsSignIn, .needsService].contains(model.replies.youTube) {
           WarningRow(text: text)
           Button("افتح الحسابات") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton())
         } else {
           Text(text).font(.plex(13)).foregroundStyle(.token(.muted))
         }
       }
+    }
+    .onChange(of: answersYouTube) {
+      guard let store = model.library?.store else { return }
+      Task { await model.replies.refresh(in: store) }
     }
   }
 }
@@ -65,15 +69,16 @@ private struct ExtraSwitch: View {
   var body: some View { SwitchRow(title: extra.title, detail: extra.detail, isOn: $isOn) }
 }
 
-extension YouTubeReplies.State {
+extension Replies.YouTubeState {
   var text: String? {
     switch self {
     case .off: nil
+    case .needsService: "ردود يوتيوب محتاجة خدمتك تكون شغالة وآخر نسخة. شغّلها من صفحة الحسابات."
     case .needsSignIn: "ردود يوتيوب محتاجة إذن جديد. اربط قناتك تاني من صفحة الحسابات."
-    case .on(let count): count == 0 ? "ردود يوتيوب شغالة." : "ردود يوتيوب شغالة. آخر 24 ساعة: \(count)."
-    case .resting: "حصة جوجل خلصت النهارده. الردود هترجع لوحدها."
-    case .offline: "مش قادرين نوصل ليوتيوب. بنجرّب تاني لوحدنا."
-    case .refused: "يوتيوب مارضيش يورّينا الكومنتات. بنجرّب تاني لوحدنا."
+    case .on: "ردود يوتيوب شغالة."
+    case .quota: "حصة جوجل خلصت النهارده. الردود هترجع لوحدها."
+    case .offline: "خدمتك مش قادرة توصل ليوتيوب. بتجرّب تاني لوحدها."
+    case .refused: "يوتيوب رافض الردود دلوقتي. خدمتك بتجرّب تاني كل ساعة."
     }
   }
 }
@@ -117,7 +122,14 @@ extension Post {
 
   /// `failure`: the service's own words for what was not done.
   static func extraText(_ failure: String) -> String? {
-    let missing = [failure.contains("comment") ? "أول كومنت ما اتكتبش" : nil, failure.contains("story") ? "الاستوري ما نزلتش" : nil].compactMap(\.self)
-    return missing.isEmpty ? nil : "الريل نزل، بس \(missing.joined(separator: "، و")). اعملها بإيدك من إنستجرام."
+    let words = Set(failure.split(separator: " "))
+    func named(_ mark: String) -> String? {
+      let names = [words.contains("comment\(mark)") ? "أول كومنت" : nil, words.contains("story\(mark)") ? "الاستوري" : nil].compactMap(\.self)
+      return names.isEmpty ? nil : names.joined(separator: " و")
+    }
+    let missing = named("").map { "الريل نزل، بس من غير \($0). ممكن تعملها بإيدك من إنستجرام." }
+    // It may be there, and doing it again would show it twice.
+    let unsure = named("?").map { "الريل نزل، بس مش متأكدين من \($0). بص على إنستجرام الأول." }
+    return missing == nil && unsure == nil ? nil : [missing, unsure].compactMap(\.self).joined(separator: " ")
   }
 }
