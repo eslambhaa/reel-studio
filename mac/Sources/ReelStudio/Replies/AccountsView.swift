@@ -76,7 +76,8 @@ struct AccountsView: View {
   /// Whose button opened the service's form, so it shows there. nil: its own.
   @State private var serviceFor: Platform?
   @State private var pageKey = ""
-  @State private var pageID = ""
+  /// What the key may publish on, when there is more than one to choose from.
+  @State private var pages: [FacebookPage] = []
   @State private var pageFailure: String?
   @State private var dropping: Platform?
   @State private var failure: String?
@@ -178,30 +179,45 @@ struct AccountsView: View {
   }
 
   @ViewBuilder private var facebook: some View {
-    Steps([
-      "افتح صفحة المفاتيح عند Meta (Graph API Explorer)، واختار التطبيق اللي عملته لإنستجرام.",
-      "ضيف الصلاحيات: pages_show_list وpages_read_engagement وpages_manage_posts، ودوس Generate Access Token، واختار صفحتك.",
-      "دوس على علامة المعلومات جنب المفتاح، وبعدها Open in Access Token Tool، وبعدها Extend، عشان المفتاح مايخلصش بعد ساعة.",
-      "انسخ المفتاح الجديد هنا، ومعاه رقم الصفحة (Page ID) من «حول» في صفحتك.",
-    ])
+    Steps(Self.facebookSteps)
     if let pageFailure { WarningRow(text: pageFailure, isBad: true) }
-    SecretField(title: "مفتاح فيسبوك", text: $pageKey)
-    LabeledField(title: "رقم الصفحة", text: $pageID, isLatin: true)
+    SecretField(title: "مفتاح فيسبوك", text: $pageKey).onChange(of: pageKey) { pages = [] }
+    if !pages.isEmpty {
+      Text("اختار الصفحة اللي الريلز هتنزل عليها:").font(.plex(15))
+      ForEach(pages) { page in Button(page.name) { connectPage(page) }.buttonStyle(QuietButton()) }
+    }
     HStack(spacing: 12) {
-      Button("اربط الصفحة") {
-        Task {
-          (pageFailure, isWorking) = (nil, true)
-          do {
-            try await model.publisher.connectFacebook(token: pageKey, page: pageID, in: store)
-            (pageKey, pageID, open) = ("", "", nil)
-          } catch { pageFailure = Failure.facebook(error) }
-          isWorking = false
-        }
+      if pages.isEmpty {
+        Button("اربط الصفحة") { connectPage() }.buttonStyle(PrimaryButton()).disabled(pageKey.allSatisfy(\.isWhitespace))
       }
-      .buttonStyle(PrimaryButton()).disabled(pageKey.isEmpty || pageID.isEmpty)
-      Button("افتح صفحة Meta") { NSWorkspace.shared.open(SetupLinks.explorer) }.buttonStyle(QuietButton())
+      Button("افتح تطبيقاتك") { NSWorkspace.shared.open(SetupLinks.meta) }.buttonStyle(QuietButton())
+      Button("افتح صفحة المفاتيح") { NSWorkspace.shared.open(SetupLinks.explorer) }.buttonStyle(QuietButton())
       if isWorking { ProgressView().controlSize(.small).accessibilityLabel("بنربط الصفحة") }
-      Button("إلغاء") { (pageKey, pageID, open) = ("", "", nil) }.buttonStyle(QuietButton())
+      Button("إلغاء") { (pageKey, pages, open) = ("", [], nil) }.buttonStyle(QuietButton())
+    }
+  }
+
+  /// Meta's own names, as its pages showed them on 2026-12-28.
+  static let facebookSteps = [
+    "افتح تطبيقاتك عند Meta، وادخل على التطبيق اللي عملته لإنستجرام. من Use cases دوس Add use cases، واختار Manage everything on your Page، واحفظ.",
+    "دوس Customize قدامها، وبعدها Add قدام pages_manage_posts وpages_read_engagement.",
+    "افتح صفحة المفاتيح، واتأكد إن نفس التطبيق مختار في Meta App. من Add a Permission ضيف التلاتة دول: pages_show_list وpages_read_engagement وpages_manage_posts.",
+    "دوس Generate Access Token، ووافق، واختار صفحتك.",
+    "دوس على علامة المعلومات جنب المفتاح، وبعدها Open in Access Token Tool، وبعدها Extend Access Token في آخر الصفحة، عشان المفتاح مايخلصش بعد ساعة.",
+    "انسخ المفتاح الجديد اللي ظهر تحت الزرار، والصقه هنا.",
+  ]
+
+  /// Without a page: the only one there is, or a choice.
+  private func connectPage(_ page: FacebookPage? = nil) {
+    Task {
+      (pageFailure, isWorking) = (nil, true)
+      defer { isWorking = false }
+      do {
+        let found = if let page { [page] } else { try await model.publisher.facebookPages(token: pageKey) }
+        guard found.count == 1 else { return pages = found }
+        try await model.publisher.connectFacebook(token: pageKey, page: found[0].id, in: store)
+        (pageKey, pages, open) = ("", [], nil)
+      } catch { pageFailure = Failure.facebook(error) }
     }
   }
 
