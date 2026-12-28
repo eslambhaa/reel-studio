@@ -15,13 +15,7 @@ struct YouTubeForm: View {
     if isAgain {
       Note("لو نفس مشروع جوجل، سيب الخانتين فاضيين وادخل بحساب القناة على طول.")
     } else {
-      Steps([
-        "افتح جوجل كلاود بحساب القناة، واعمل مشروع جديد بأي اسم.",
-        "شغّل خدمة YouTube Data API للمشروع: دوس Enable.",
-        "جهّز شاشة الموافقة: اختار External، واكتب الإيميل بتاعك، وبعدها دوس Publish app. لو سبتها Testing، الربط هيقف كل 7 أيام.",
-        "اعمل المفتاحين: دوس Create client، واختار Desktop app، وانسخ الاتنين هنا.",
-        "دوس «ادخل بحساب جوجل» تحت. هتظهر صفحة بتقول إن التطبيق مش موثّق (Google hasn’t verified this app). ده طبيعي، لأنه تطبيقك انت. دوس Advanced، وبعدها Go to، ووافق على كل الصلاحيات.",
-      ])
+      Steps(Self.steps)
       HStack(spacing: 12) {
         ForEach(Self.pages, id: \.title) { page in
           Button(page.title) { if let url = URL(string: page.url) { NSWorkspace.shared.open(url) } }
@@ -45,11 +39,18 @@ struct YouTubeForm: View {
     }
   }
 
-  private static let pages = [
-    (title: "1. اعمل مشروع", url: "https://console.cloud.google.com/projectcreate"),
-    (title: "2. شغّل الخدمة", url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com"),
-    (title: "3. شاشة الموافقة", url: "https://console.cloud.google.com/auth/overview"),
-    (title: "4. المفتاحين", url: "https://console.cloud.google.com/auth/clients"),
+  /// The kind Google has for an app only its maker uses: nothing to verify, and no end after 7 days. An ordinary one
+  /// cannot be published without a website and a privacy page. No line starts with a Latin word: it would be laid out backwards.
+  static let steps = [
+    "افتح أول صفحة بحساب جوجل اللي عليه قناتك. لو عندك كذا حساب، اتأكد من الصورة اللي فوق. أي حساب تاني مش هينفع يدخل بعد كده.",
+    "اختار Desktop app، ووافق على سياسة جوجل، ودوس Continue.",
+    "هيظهر Client ID وClient secret. انسخ الاتنين هنا قبل ما تقفل النافذة، لأن التاني مابيظهرش غير مرة واحدة.",
+    "افتح تاني صفحة، واتأكد إن اسم المشروع اللي فوق personal-mode-app، ودوس Enable.",
+    "دوس «ادخل بحساب جوجل» تحت، واختار نفس الحساب، ووافق على كل الصلاحيات.",
+  ]
+  static let pages = [
+    (title: "1. اعمل المفتاحين", url: "https://console.cloud.google.com/auth/overview/personal"),
+    (title: "2. شغّل خدمة يوتيوب", url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com"),
   ]
 }
 
@@ -93,7 +94,7 @@ extension Failure {
     case YouTubeError.expired: "جوجل رفض البيانات. راجع الـ Client ID والـ secret، واتأكد إن النوع Desktop app."
     case YouTubeError.refused("no channel"): "الحساب ده مفيهوش قناة يوتيوب. اعمل قناة، أو ادخل بحساب القناة."
     case YouTubeError.refused("not finished"): "الدخول ما كملش في المتصفح. جرّب تاني، ووافق على كل الصلاحيات."
-    case is YouTubeError: "جوجل رفض الخطوة دي. اتأكد إن YouTube Data API متفعّل في المشروع، وجرّب تاني."
+    case is YouTubeError: "جوجل رفض الخطوة دي. اتأكد إنك دوست Enable في صفحة خدمة يوتيوب. لو لسه دايسها، استنى دقيقتين وجرّب تاني."
     default: "مانفعش نحفظ الربط على الجهاز. جرّب تاني."
     }
   }
