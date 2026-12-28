@@ -68,6 +68,21 @@ import Testing
     #expect(SetupView.instagramSteps.allSatisfy { $0.first?.isASCII == false })
   }
 
+  /// Google's own names, in the order its pages come. Seen on a real account on 2026-12-28: an ordinary app cannot be
+  /// published any more without a website, and stops every 7 days until it is.
+  @Test func youTubeStepsAreForAnAppOfOnesOwn() {
+    let all = YouTubeForm.steps.joined(separator: "\n")
+    var from = all.startIndex
+    for name in ["Desktop app", "Continue", "Client ID", "Client secret", "personal-mode-app", "Enable"] {
+      let found = all.range(of: name, range: from..<all.endIndex)
+      #expect(found != nil, "\(name)")
+      from = found?.upperBound ?? from
+    }
+    #expect(!all.contains("External") && !all.contains("Publish app"))
+    #expect(YouTubeForm.steps.allSatisfy { $0.first?.isASCII == false })
+    #expect(YouTubeForm.pages.map(\.url) == ["https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/youtube.googleapis.com"])
+  }
+
   /// Someone new came to connect something. Every platform is there with its button, whatever else is missing.
   @Test func everyPlatformIsAlwaysOnTheAccountsPage() throws {
     let status = try JSONDecoder().decode(ReplyStatus.self, from: Data(#"{"version": 4, "connected": true, "username": "me", "reels": 0}"#.utf8))

@@ -197,6 +197,6 @@
 - شاشات Meta وGoogle بتتغير، فالفيديوهات محتاجة تحديث مستمر.
 - **توثيق النشاط:** [صفحة إنشاء التطبيق](https://developers.facebook.com/documentation/instagram-platform/create-an-instagram-app) بتطلبه قبل النشر، و[النظرة العامة](https://developers.facebook.com/documentation/instagram-platform/overview) بتربطه بخدمة حسابات غيرك.
 - **مراجعة التطبيق:** [صفحة الإشعارات](https://developers.facebook.com/documentation/instagram-platform/webhooks/setup) بتطلب صلاحية متقدمة للكومنتات، و[صفحة المراجعة](https://developers.facebook.com/documentation/instagram-platform/app-review) بتقول مش مطلوبة لحسابك. مرحلة 0 بتحسم الاتنين.
-- قاعدة يوتيوب الرسمية بتخلي رفع المشاريع الجديدة غير الموثقة خاص.
+- يوتيوب: [صفحة المراجعة](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits) بتقول إن رفع المشاريع غير الموثقة مابقاش بيتقفل كخاص (اتقرت 2026-12-28). تجربة الـ 8 أيام بتأكد ده. ونوع Personal mode بيدخل بحساب اللي عمله بس، ولسه ما اتجربش مع قناة على Brand Account.
 - تطبيقين بلغتين: أي ميزة أو تغيير من المنصات بيتكتب ويتختبر مرتين.
 - الجلسات بتاخد من وقت إسلام، فعدد المبيعات في الأول محدود بوقته.
