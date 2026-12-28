@@ -100,6 +100,8 @@ public struct AccountPost: Identifiable, Equatable, Decodable, Sendable {
   public let id: String
   public let caption: String
   public let permalink: String
+
+  public init(id: String, caption: String, permalink: String) { (self.id, self.caption, self.permalink) = (id, caption, permalink) }
 }
 
 public enum ServiceError: Error, Equatable, Sendable {

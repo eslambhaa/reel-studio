@@ -170,6 +170,20 @@ private func rule(
     }
   }
 
+  @Test func aVideoThatWasOnTheChannelCanHaveAWord() async throws {
+    try await withTemporaryDirectory { directory in
+      let store = try ReelStore(directory: directory)
+      var video = ReplyRule(title: "فيديو", keyword: "دليل", link: URL(string: "https://example.com/a")!, mediaIDs: [], videoIDs: ["AEvpx-46mJc"])
+      try await store.save(video)
+      #expect(try await store.replyRules() == [video])
+      video.keyword = "ملف"
+      try await store.save(video)
+      #expect(try await store.replyRules() == [video])
+      let line = try #require(RulesPayload(texts: ReplyTexts(), rules: [video]).reels.first)
+      #expect(line.mediaIds == [] && line.videoIds == ["AEvpx-46mJc"])
+    }
+  }
+
   @Test func theLogIsKeptOnceAndGoesOnFromTheLastLine() async throws {
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)

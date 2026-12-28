@@ -18,15 +18,15 @@ public struct ReplyRule: Identifiable, Equatable, Sendable {
   /// Instagram's numbers for the posts it answers on. Empty until the reel is out.
   public let mediaIDs: [String]
   /// YouTube's, known from when the upload ended: before its time, so that this Mac can be off by then.
-  public var videoIDs: [String] = []
+  public var videoIDs: [String]
 
   public init(
     id: UUID = UUID(), title: String, keyword: String, answersAll: Bool = false, link: URL, followersOnly: Bool = true, isOn: Bool = true,
-    since: Date = .now, mediaIDs: [String]
+    since: Date = .now, mediaIDs: [String], videoIDs: [String] = []
   ) {
     (self.id, self.title, self.keyword, self.link) = (id, title, keyword, link)
     self.answersAll = answersAll
-    (self.followersOnly, self.isOn, self.mediaIDs) = (followersOnly, isOn, mediaIDs)
+    (self.followersOnly, self.isOn, self.mediaIDs, self.videoIDs) = (followersOnly, isOn, mediaIDs, videoIDs)
     self.since = since.wholeMilliseconds
   }
 
@@ -216,17 +216,24 @@ extension ReelStore {
       """, read: Self.rule)
     let old = try database.query(
       """
-      SELECT id, title, keyword, link, followers_only, is_on, created_at, media_id, answers_all
+      SELECT id, title, keyword, link, followers_only, is_on, created_at, media_id, answers_all, platform
       FROM old_posts ORDER BY created_at DESC, id
-      """, read: Self.rule)
+      """
+    ) { row in
+      let rule = Self.rule(row)
+      guard row.text(9) == Platform.youtube.rawValue, let rule else { return rule }
+      return ReplyRule(
+        id: rule.id, title: rule.title, keyword: rule.keyword, answersAll: rule.answersAll, link: rule.link, followersOnly: rule.followersOnly,
+        isOn: rule.isOn, since: rule.since, mediaIDs: [], videoIDs: rule.mediaIDs)
+    }
     let videos = try database.query("SELECT p.reel_id, u.value FROM youtube_uploads u JOIN posts p ON p.id = u.post_id") { row in
       (row.text(0), row.text(1).flatMap { try? JSONDecoder().decode(YouTubeUpload.self, from: Data($0.utf8)) }?.videoID)
     }
-    return (reels + old).compactMap(\.self).map { rule in
+    return reels.compactMap(\.self).map { rule in
       var rule = rule
       rule.videoIDs = videos.compactMap { $0.0 == rule.id.uuidString ? $0.1 : nil }
       return rule
-    }
+    } + old.compactMap(\.self)
   }
 
   private static func rule(_ row: Database.Row) -> ReplyRule? {
@@ -262,18 +269,18 @@ extension ReelStore {
           ])
         return
       }
-      guard let media = rule.mediaIDs.first else { throw StoreError.changed }
+      guard let media = rule.mediaIDs.first ?? rule.videoIDs.first else { throw StoreError.changed }
       try database.run(
         """
-        INSERT INTO old_posts (id, media_id, title, keyword, link, followers_only, is_on, created_at, answers_all)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO old_posts (id, media_id, title, keyword, link, followers_only, is_on, created_at, answers_all, platform)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET title = excluded.title, keyword = excluded.keyword, link = excluded.link,
           followers_only = excluded.followers_only, is_on = excluded.is_on, answers_all = excluded.answers_all
         """,
         [
           .text(rule.id.uuidString), .text(media), .text(rule.title), .text(keyword), .text(rule.link.absoluteString),
           .integer(rule.followersOnly ? 1 : 0), .integer(rule.isOn ? 1 : 0), .text(StoredDate.text(rule.since)),
-          .integer(rule.answersAll ? 1 : 0),
+          .integer(rule.answersAll ? 1 : 0), .text((rule.mediaIDs.isEmpty ? Platform.youtube : .instagram).rawValue),
         ])
     }
   }

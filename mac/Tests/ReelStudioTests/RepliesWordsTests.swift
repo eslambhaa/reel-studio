@@ -73,7 +73,14 @@ import Testing
     #expect(form.rule?.link.absoluteString == "https://example.com/a")
     form.keyword = String(repeating: "س", count: 51)
     #expect(form.rule == nil)
-    form = RuleForm(form.rule ?? ReplyRule(title: "ر", keyword: "ك", link: URL(string: "https://a.com")!, mediaIDs: []))
+    form.keyword = "إضاءة"
+    form.platform = .youtube
+    #expect(form.rule == nil, "it was a post on Instagram")
+    form.post = ("AEvpx-46mJc", "فيديو")
+    let video = form.rule
+    #expect(video?.mediaIDs == [] && video?.videoIDs == ["AEvpx-46mJc"] && video?.isOnlyOnYouTube == true)
+    #expect(RuleForm(video!).platform == .youtube)
+    form = RuleForm(ReplyRule(title: "ر", keyword: "ك", link: URL(string: "https://a.com")!, mediaIDs: []))
     form.link = "مش رابط"
     #expect(form.rule == nil)
   }

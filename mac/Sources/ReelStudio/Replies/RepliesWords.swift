@@ -160,6 +160,8 @@ struct RuleForm {
   /// The same however many times it is saved.
   let id: UUID
   private var old: ReplyRule?
+  /// Instagram or YouTube.
+  var platform = Platform.instagram { didSet { if platform != oldValue { post = nil } } }
   var post: (id: String, title: String)?
   var keyword = ""
   var link = ""
@@ -172,6 +174,7 @@ struct RuleForm {
     (id, old) = (rule.id, rule)
     (keyword, link, followersOnly) = (rule.keyword, rule.link.absoluteString, rule.followersOnly)
     answersAll = rule.answersAll
+    if rule.isOnlyOnYouTube { platform = .youtube }
   }
 
   var title: String { old?.title ?? "رد لريل قديم" }
@@ -187,7 +190,8 @@ struct RuleForm {
       return rule
     }
     return post.map {
-      ReplyRule(id: id, title: $0.title, keyword: keyword, answersAll: answersAll, link: link, followersOnly: followersOnly, mediaIDs: [$0.id])
+      ReplyRule(id: id, title: $0.title, keyword: keyword, answersAll: answersAll, link: link, followersOnly: followersOnly, mediaIDs: platform == .instagram ? [$0.id] : [],
+        videoIDs: platform == .youtube ? [$0.id] : [])
     }
   }
 }

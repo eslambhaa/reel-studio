@@ -87,7 +87,9 @@ struct RepliesView: View {
     let entry = model.entries.first { $0.id == rule.id }
     return VStack(alignment: .leading, spacing: 0) {
       rowControls(rule, entry)
-      if rule.answersAll && replies.knowsOnlyWords {
+      if rule.isOnlyOnYouTube && entry == nil && replies.youTube == .off {
+        WarningRow(text: "ردود يوتيوب مقفولة. افتحها من مميزات زيادة في الإعدادات.")
+      } else if rule.answersAll && replies.knowsOnlyWords {
         WarningRow(text: "خدمتك أقدم من «أي كومنت». شغّلها تاني من صفحة الحسابات.")
       } else if replies.refused.contains(rule.id) {
         WarningRow(text: "الخدمة مش قابلة الكلمة أو الرابط، فالرد ده مش شغال. عدّلهم.", isBad: true)
@@ -99,7 +101,7 @@ struct RepliesView: View {
     HStack(spacing: 12) {
       SwitchRow(
         title: rule.name,
-        detail: [rule.title, rule.link.host(), rule.followersOnly ? "للمتابعين بس" : "للكل"].compactMap(\.self)
+        detail: [rule.title, rule.link.host(), rule.isOnlyOnYouTube ? "يوتيوب" : rule.followersOnly ? "للمتابعين بس" : "للكل"].compactMap(\.self)
           .joined(separator: "، "),
         isOn: Binding(get: { rule.isOn }, set: { isOn in attempt { try await replies.turn(isOn, rule, in: store) } }))
       if let entry, entry.status != .published {
@@ -126,11 +128,15 @@ struct RepliesView: View {
 
   private func loadPosts() {
     posts = nil
-    let id = form?.id
+    let (id, platform) = (form?.id, form?.platform)
     Task {
-      do { posts = try await replies.posts(in: store) } catch {
-        failure = Failure.setup(error)
-        if form?.id == id { form = nil }
+      do {
+        let found = platform == .youtube ? try await replies.videos() : try await replies.posts(in: store)
+        if form?.id == id && form?.platform == platform { posts = found }  // else another list is on its way
+      } catch {
+        guard form?.id == id && form?.platform == platform else { return }
+        failure = platform == .youtube ? "مش قادرين نجيب فيديوهات قناتك دلوقتي. جرّب تاني، ولو فضلت كده اربط القناة تاني." : Failure.setup(error)
+        form = nil
       }
     }
   }
@@ -139,14 +145,26 @@ struct RepliesView: View {
     if let form {
       let bound = Binding(get: { self.form ?? form }, set: { self.form = $0 })
       Card(form.title, .edit) {
-        if form.isNew { postPicker(bound) }
+        if form.isNew {
+          if replies.youTube != .off {
+            Picker("المنصة", selection: bound.platform) {
+              ForEach([Platform.instagram, .youtube], id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().frame(minHeight: 44).onChange(of: form.platform) { loadPosts() }
+          }
+          postPicker(bound)
+        }
         LabeledField(title: "الكلمة اللي هيكتبوها", text: bound.keyword, prompt: "مثلًا: إضاءة")
         if ReplyRule.longestKeyword < form.keyword.unicodeScalars.count {
           WarningRow(text: ReelProblem.keywordTooLong.text)
         }
         LabeledField(title: "رابط الملف اللي هيوصلهم", text: bound.link, prompt: "الصق الرابط من Google Drive", isLatin: true)
         if form.linkIsBad { WarningRow(text: Failure.badLink) }
-        SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: bound.followersOnly)
+        if form.platform == .youtube {
+          Text("الرد بينزل تحت الكومنت باسم قناتك، والرابط بيبان للكل.").font(.plex(13)).foregroundStyle(.token(.muted))
+        } else {
+          SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: bound.followersOnly)
+        }
         EveryCommentRow(isOn: bound.answersAll)
         HStack(spacing: 12) {
           Button("احفظ") {
@@ -167,7 +185,7 @@ struct RepliesView: View {
 
   @ViewBuilder private func postPicker(_ form: Binding<RuleForm>) -> some View {
     if let posts {
-      if posts.isEmpty { Text("مفيش ريلز على الحساب.").font(.plex(15)).foregroundStyle(.token(.muted)) }
+      if posts.isEmpty { Text("مفيش فيديوهات على الحساب.").font(.plex(15)).foregroundStyle(.token(.muted)) }
       Picker("الريل", selection: Binding(get: { form.wrappedValue.post?.id }, set: { id in
         form.wrappedValue.post = posts.first { $0.id == id }.map { ($0.id, $0.title) }
       })) {
@@ -178,7 +196,7 @@ struct RepliesView: View {
     } else {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)
-        Text("بنجيب ريلز حسابك").font(.plex(13)).foregroundStyle(.token(.muted))
+        Text("بنجيب فيديوهات حسابك").font(.plex(13)).foregroundStyle(.token(.muted))
       }
       .frame(minHeight: 44)
     }

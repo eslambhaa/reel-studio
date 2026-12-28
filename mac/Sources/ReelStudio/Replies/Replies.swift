@@ -196,8 +196,7 @@ final class Replies {
       return .off
     }
     guard status.version >= 8 else { return .needsService }
-    let keys = try secrets.get(.youtube).flatMap { try? JSONDecoder().decode(YouTubeKeys.self, from: Data($0.utf8)) }
-    guard let keys, keys.canReply else {
+    guard let keys = try youTubeKeys(), keys.canReply else {
       if status.youTube != nil { try await service.disconnectYouTube() }
       return .needsSignIn
     }
@@ -290,6 +289,16 @@ final class Replies {
 
   /// The account's newest posts, for choosing one to answer on.
   func posts(in store: ReelStore) async throws -> [AccountPost] { try await service(store)?.posts() ?? [] }
+
+  /// The same from the user's YouTube channel: its newest public videos.
+  func videos() async throws -> [AccountPost] {
+    guard let keys = try youTubeKeys() else { throw YouTubeError.expired }
+    return try await YouTube(keys, http: http).numbers(at: .now).media.map { AccountPost(id: $0.id, caption: $0.caption, permalink: $0.permalink) }
+  }
+
+  private func youTubeKeys() throws -> YouTubeKeys? {
+    try secrets.get(.youtube).flatMap { try? JSONDecoder().decode(YouTubeKeys.self, from: Data($0.utf8)) }
+  }
 
   // MARK: Setting up
 
