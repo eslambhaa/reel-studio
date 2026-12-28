@@ -205,7 +205,7 @@ final class Replies {
     }
     guard status.version >= 11 else { return .needsService }
     // The app the page's signals come from is known by Instagram's keys.
-    guard status.isConnected else { return .needsInstagram }
+    guard status.isPageSigned else { return .needsInstagram }
     guard status.facebook != nil else { return .needsPage }
     guard let page = status.pageReplies else {
       do { try await service.answerOnPage() } catch {

@@ -218,3 +218,23 @@ test("turning Facebook off does not touch what Instagram hears", async () => {
   await send("DELETE", "/page-replies");
   assert.ok(!calls.some((c) => c.name.startsWith("DELETE")));
 });
+
+test("the page can be on another app of Meta's than Instagram", async () => {
+  await send("PUT", "/facebook", { token: "U", pageId: "900", appSecret: "page-app-secret" });
+  await on();  // signed by Instagram's app, which has nothing to say about this page
+  assert.equal((await read("/status")).pageReplies.heard, null);
+  assert.equal(await event(wrote("555_1")), 403);
+  assert.equal(await event(wrote("555_1"), "page-app-secret"), 200);
+  assert.equal(messages().length, 1);
+  // Its secret opens nothing of Instagram's.
+  await send("PUT", "/rules", { texts, reels: [reel({ mediaIds: ["17900000000000001"] })] });
+  await event({ object: "instagram", entry: [{ id: "100", changes: [{ field: "comments", value: { id: "c1", text: "إضاءة", media: { id: "17900000000000001" }, from: { id: "5", username: "fan" } } }] }] }, "page-app-secret");
+  assert.equal(messages().length, 1);
+  assert.ok(!calls.some((c) => c.name === "POST 100/messages") && !env.DB.dump().includes("page-app-secret"));
+  // Connected again without typing it, and with Instagram gone.
+  await send("PUT", "/facebook", { token: "U2", pageId: "900" });
+  await send("DELETE", "/connection");
+  assert.equal(await event(wrote("555_2", { from: { id: "8", name: "علي" } }), "page-app-secret"), 200);
+  assert.equal(messages().length, 2);
+  assert.equal((await read("/status")).pageSigned, true);
+});

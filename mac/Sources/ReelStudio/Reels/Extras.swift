@@ -103,7 +103,8 @@ struct FacebookReplySteps: View {
     "ضيف الصلاحيات دي: pages_messaging وpages_manage_metadata. ومن Manage everything on your Page ضيف pages_manage_engagement وpages_read_user_content.",
     "من Webhooks اختار Page، والصق العنوان وكلمة التأكيد اللي تحت، ودوس Verify and save. وبعدها دوس Subscribe قدام feed وmessages وmessaging_postbacks.",
     "اعمل مفتاح جديد للصفحة بالصلاحيات دي مع القديمة، واربطها تاني من صفحة الحسابات.",
-    "اكتب كومنت تجربة على ريل في الصفحة من حساب تاني. أول ما يوصل، السطر ده هيتغيّر لـ «شغالة».",
+    "من غير مراجعة Meta للتطبيق، ماسنجر بيوصّل الرسايل للي ليهم دور في التطبيق بس. ضيف حساب التجربة من App roles.",
+    "اكتب كومنت تجربة على ريل في الصفحة من الحساب ده. أول ما يوصل، السطر ده هيتغيّر لـ «شغالة».",
   ]
 }
 
@@ -112,7 +113,7 @@ extension Replies.FacebookState {
     switch self {
     case .off: nil
     case .needsService: "ردود فيسبوك محتاجة خدمتك تكون شغالة وآخر نسخة. شغّلها من صفحة الحسابات."
-    case .needsInstagram: "ردود فيسبوك محتاجة إنستجرام يكون مربوط، لأن الاتنين على نفس التطبيق عند Meta."
+    case .needsInstagram: "ردود فيسبوك محتاجة المفتاح السري لتطبيق الصفحة. اربط إنستجرام على نفس التطبيق، أو اربط الصفحة تاني واكتبه."
     case .needsPage: "ردود فيسبوك محتاجة صفحتك تكون مربوطة. اربطها من صفحة الحسابات."
     case .needsPermission: "ردود فيسبوك ناقصها صلاحيات عند Meta. اعمل الخطوات دي:"
     case .needsMessages: "فيسبوك رافض يبعت رسايل للي بيكتبوا. راجع صلاحية pages_messaging:"

@@ -320,7 +320,7 @@ async function pageWebhook(env, body, { account, replies }, all) {
 export async function sweepPage(env, now = new Date()) {
   const [found, [all, saved, heard, connection]] = await Promise.all([pageAt(env), settings(env, "rules", "pageCheck", "pageHeard", "connection")]);
   // Until Facebook has told us something, and without the app's secret that shows it is Facebook, a button would do nothing.
-  if (!found || !all || !heard || !connection) return null;
+  if (!found || !all || !heard || !(connection || found.account.appSecret)) return null;
   const { account, replies } = found, rules = forPage(all, replies);
   const state = saved?.page === account.pageId ? saved : { page: account.pageId, tried: 0, read: {}, posts: {}, problem: null };
   const wanted = [...new Set(rules.reels.filter((r) => r.on).flatMap((r) => r.mediaIds))];
@@ -1200,7 +1200,7 @@ const routes = {
     return json({ ok: true, store, posts: results.map((p) => ({ id: p.id, attempt: p.attempt, state: p.state === "confirming" ? "publishing" : p.state, externalId: p.external_id, url: p.url, error: p.error, publishedAt: p.published_at })) });
   },
   async "PUT /facebook"(env, body) {
-    if (!text(body?.token, 2000) || !/^\d{1,40}$/.test(body.pageId)) return refuse("incomplete");
+    if (!text(body?.token, 2000) || !/^\d{1,40}$/.test(body.pageId) || !(body.appSecret == null || text(body.appSecret, 200))) return refuse("incomplete");
     try {
       // The page's own key, made from the user's. It is the only one kept.
       const { name = "", access_token: token } = await graph({ host: HOSTS[1], token: body.token }, "GET", body.pageId, { query: { fields: "name,access_token" } });
@@ -1208,7 +1208,10 @@ const routes = {
       // A key made from one that lasts an hour ends with it, days before the first reel is due.
       const { data } = await graph({ host: HOSTS[1], token: body.token }, "GET", "debug_token", { query: { input_token: token } }).catch(() => ({}));
       if (data?.expires_at > 0 && data.expires_at * 1000 < Date.now() + 7 * DAY) return refuse("short");
-      await saveSealed(env, "facebook", { token, pageId: body.pageId, name });
+      // Not typed again for the same page: it is still on the same app.
+      const old = await unseal(env, (await settings(env, "facebook"))[0]);
+      const appSecret = body.appSecret ?? (old?.pageId === body.pageId ? old.appSecret : undefined);
+      await saveSealed(env, "facebook", { token, pageId: body.pageId, name, ...(appSecret ? { appSecret } : {}) });
       await setSetting(env, "facebookExpired", false);
       return json({ ok: true, name });
     } catch (error) { return refuse(error.expired ? "expired" : error.code ? "refused" : "unreachable"); }
@@ -1312,6 +1315,7 @@ const routes = {
     return json({
       ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, account: idOf(account), page: idOf(facebook), facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
+      pageSigned: !!(account || facebook?.appSecret),
       pageReplies: facebook && pageReplies?.page === facebook.pageId ? { heard: pageHeard, problem: pageBlocked ? "messages" : pageCheck?.page === facebook.pageId ? pageCheck.problem : null } : null,
       youtube: youtube && { key: youtube.key, state: youtube.state },
     });
@@ -1363,15 +1367,22 @@ async function receive(req, env, ctx, url) {
   if (raw.byteLength > 256 * 1024) return nothing(413);
   const [sealed, rules, heard] = await settings(env, "connection", "rules", "heard");
   const account = await unseal(env, sealed);
-  if (!account) return nothing(403);
-  const isMeta = await validSignature(raw, req.headers.get("x-hub-signature-256"), account.appSecret);
+  const own = (await unseal(env, (await settings(env, "facebook"))[0]))?.appSecret;
+  if (!account && !own) return nothing(403);
+  const signature = req.headers.get("x-hub-signature-256");
+  // The page can be on another app of Meta's, and then only that one speaks for it, and for nothing else.
+  const isPages = await validSignature(raw, signature, own);
+  if (!isPages && !account) return nothing(403);
+  const isMeta = isPages || await validSignature(raw, signature, account.appSecret);
   // Written once an hour at most. No good one and only bad ones means the app's secret was copied wrong.
   const what = isMeta ? "lastEvent" : "badSignature";
-  if (Date.now() - new Date(heard?.[what] || 0) > HOUR) await setSetting(env, "heard", { ...heard, [what]: new Date().toISOString() });
+  if (!isPages && Date.now() - new Date(heard?.[what] || 0) > HOUR) await setSetting(env, "heard", { ...heard, [what]: new Date().toISOString() });
   if (!isMeta) return nothing(403);
   let body;
   try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return nothing(400); }
+  if (body?.object !== "page" && isPages) return new Response("ok");
   if (body?.object === "page") {
+    if (own && !isPages) return nothing(403);
     const found = rules && await pageAt(env);
     if (found) {
       const [last] = await settings(env, "pageHeard");
