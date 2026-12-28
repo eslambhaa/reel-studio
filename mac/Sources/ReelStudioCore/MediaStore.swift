@@ -97,7 +97,8 @@ public struct MediaStore: Sendable {
     _ = try await Self.info(of: file)
     let folder = folder(of: reel)
     let isNew = !FileManager.default.fileExists(atPath: folder.path)
-    let name = "video.\(file.pathExtension.isEmpty ? "mov" : file.pathExtension.lowercased())"
+    // Another video has another name: files on their way are known by it.
+    let name = "video\(isNew ? "" : "-\(UUID())").\(file.pathExtension.isEmpty ? "mov" : file.pathExtension.lowercased())"
     let part = folder.appending(path: ".part-\(UUID())-\(name)")
     do {
       try Self.disk {
@@ -157,6 +158,12 @@ public struct MediaStore: Sendable {
   /// Call after the database has the new cover. Only ever deletes a cover of this reel.
   public func removeCover(_ path: String, of reel: UUID) {
     guard path.hasPrefix("media/\(reel.uuidString)/cover-"), let file = url(path) else { return }
+    try? FileManager.default.removeItem(at: file)
+  }
+
+  /// The same for a video that another one took the place of.
+  public func removeVideo(_ path: String, of reel: UUID) {
+    guard path.hasPrefix("media/\(reel.uuidString)/video"), let file = url(path) else { return }
     try? FileManager.default.removeItem(at: file)
   }
 

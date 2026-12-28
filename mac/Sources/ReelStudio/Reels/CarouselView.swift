@@ -12,6 +12,18 @@ final class CarouselForm {
   var linkText = ""
   private(set) var failure: String?
   private(set) var isSaving = false
+  /// The pictures of the carousel it was opened from again, where the app keeps them.
+  @ObservationIgnored private let opened: [URL: String]
+  var isOpened: Bool { !opened.isEmpty }
+
+  init() { opened = [:] }
+
+  /// One that is saved, to change anything in it.
+  init(opening entry: ReelEntry, files: [URL]) {
+    (draft, images) = (entry.draft, files)
+    opened = Dictionary(zip(files, entry.reel.slides)) { first, _ in first }
+    linkText = entry.reel.replyLink?.absoluteString ?? ""
+  }
 
   var isUntouched: Bool { images.isEmpty && draft.reel.caption.isEmpty && linkText.isEmpty && draft.scheduledAt == nil }
   var canSave: Bool { Reel.slideCount.contains(images.count) && !isSaving }
@@ -30,9 +42,10 @@ final class CarouselForm {
 
   func remove(_ file: URL) { images.removeAll { $0 == file } }
 
-  func move(_ file: URL, by step: Int) {
-    guard let from = images.firstIndex(of: file), images.indices.contains(from + step) else { return }
-    images.swapAt(from, from + step)
+  /// To the place of another one. The ones between move up.
+  func move(_ file: URL, to place: URL) {
+    guard file != place, let from = images.firstIndex(of: file), let to = images.firstIndex(of: place) else { return }
+    images.insert(images.remove(at: from), at: to)
   }
 
   /// All or nothing, as with a video.
@@ -52,9 +65,11 @@ final class CarouselForm {
       if reel.title.allSatisfy(\.isWhitespace) { reel.title = "كاروسيل \(ArabicDate.day(now))" }
       let keyword = reel.replyKeyword?.trimmingCharacters(in: .whitespacesAndNewlines)
       (reel.replyKeyword, reel.replyLink) = (keyword?.isEmpty == false ? keyword : nil, link)
+      reel.slides = []
       for image in images {
         number += 1
-        reel.slides.append(try await library.media.addSlide(image, to: id))
+        let path = if let path = opened[image] { path } else { try await library.media.addSlide(image, to: id) }
+        reel.slides.append(path)
       }
       let entry = try await library.store.save(ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: draft.scheduledAt), at: now)
       isStored = true
@@ -62,7 +77,7 @@ final class CarouselForm {
       for post in entry.posts { _ = try? await library.store.apply(.submit, to: post.id, at: now) }  // a draft can still be approved
       return id
     } catch {
-      if !isStored { library.media.undoAdding(id) }
+      if !isStored && !isOpened { library.media.undoAdding(id) }
       failure = (error is MediaError ? "الصورة رقم \(number): " : "") + Failure.text(error)
       return nil
     }
@@ -72,19 +87,20 @@ final class CarouselForm {
 struct CarouselView: View {
   let model: AppModel
   @Bindable var form: CarouselForm
-  @State private var isChoosing = false
+  @State private var dragged: URL?
 
   var body: some View {
-    StepPage {
+    StepPage(model: model) {
       PageHeader("كاروسيل صور", "من صورتين لـ 10، بينزلوا مع بعض على إنستجرام.")
       if let failure = form.failure { WarningRow(text: failure, isBad: true) }
       Card("الصور", .image) {
         if form.images.isEmpty { Note("إنستجرام بيقص كل الصور على مقاس أول صورة، فخلّيهم مقاس واحد. الأحسن 4:5 بالطول.") }
+        if form.images.count > 1 { Note("اسحب الصورة وسيبها في المكان اللي عايزه.") }
         ScrollView(.horizontal) {
-          HStack(spacing: 12) {
+          HStack(alignment: .top, spacing: 12) {
             ForEach(Array(form.images.enumerated()), id: \.element) { index, file in tile(file, index) }
             Button {
-              isChoosing = true
+              Task { form.add(await FilePanel.pick([.image])) }
             } label: {
               VStack(spacing: 8) {
                 IconView(.add)
@@ -97,6 +113,7 @@ struct CarouselView: View {
             .buttonStyle(.bare(14)).disabled(form.images.count >= Reel.slideCount.upperBound)
           }
           .padding(4)
+          .selectionMotion(form.images)
         }
       }
       HStack(alignment: .top, spacing: 16) {
@@ -122,9 +139,6 @@ struct CarouselView: View {
       Button("كمّل للمراجعة") { Task { await model.saveCarousel() } }.buttonStyle(PrimaryButton()).disabled(!form.canSave)
     }
     .disabled(form.isSaving)
-    .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
-      if case .success(let files) = result { form.add(files) }
-    }
   }
 
   private func tile(_ file: URL, _ index: Int) -> some View {
@@ -134,17 +148,33 @@ struct CarouselView: View {
           Text("\(index + 1)").font(.plex(13, .semibold)).foregroundStyle(.white).frame(width: 26, height: 26)
             .background(.black.opacity(0.6), in: .circle).padding(8)
         }
-      HStack(spacing: 0) {
-        button(.previous, "قدّمها", index) { form.move(file, by: -1) }.disabled(index == 0)
-        button(.trash, "شيلها", index) { form.remove(file) }
-        button(.next, "أخّرها", index) { form.move(file, by: 1) }.disabled(index == form.images.count - 1)
-      }
+      Button { form.remove(file) } label: { IconView(.trash, size: 18).frame(width: 44, height: 40).contentShape(.rect) }
+        .buttonStyle(.bare(12)).help("شيلها").accessibilityLabel("شيل صورة \(index + 1)")
     }
+    .onDrag {
+      dragged = file
+      return NSItemProvider(object: file.lastPathComponent as NSString)
+    }
+    .onDrop(of: [.text], delegate: PictureDrop(place: file, form: form, dragged: $dragged))
+    // Without a mouse.
+    .accessibilityElement(children: .contain).accessibilityLabel("صورة \(index + 1)")
+    .accessibilityAction(named: "قدّمها") { if index > 0 { form.move(file, to: form.images[index - 1]) } }
+    .accessibilityAction(named: "أخّرها") { if index + 1 < form.images.count { form.move(file, to: form.images[index + 1]) } }
   }
+}
 
-  private func button(_ icon: Icon, _ name: String, _ index: Int, action: @escaping () -> Void) -> some View {
-    Button(action: action) { IconView(icon, size: 18).frame(width: 44, height: 40).contentShape(.rect) }
-      .buttonStyle(.bare(12)).help(name).accessibilityLabel("\(name): صورة \(index + 1)")
+/// The pictures make room while one is still in the hand.
+private struct PictureDrop: DropDelegate {
+  let place: URL
+  let form: CarouselForm
+  @Binding var dragged: URL?
+
+  func validateDrop(info: DropInfo) -> Bool { dragged != nil }
+  func dropEntered(info: DropInfo) { if let dragged { form.move(dragged, to: place) } }
+  func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+  func performDrop(info: DropInfo) -> Bool {
+    dragged = nil
+    return true
   }
 }
 

@@ -18,11 +18,15 @@ struct ReelView: View {
     _editor = State(initialValue: model.editor(for: entry, in: library))
   }
 
+  /// Another one is open in the form that this one needs.
+  @State private var formIsTaken = false
+
   var body: some View {
     let problems = editor.videoIsLoaded ? editor.problems(at: model.now) : []
-    StepPage {
+    StepPage(model: model) {
       header
       if let failure = editor.failure { WarningRow(text: failure, isBad: true) }
+      if formIsTaken { WarningRow(text: "فيه واحد تاني بتكتبه ولسه ما اتحفظش. احفظه الأول، وبعدها عدّل ده.") }
       if editor.entry.status == .missed && !editor.isLocked {
         WarningRow(text: "الميعاد عدّى بأكتر من ساعتين والريل مانزلش. اختار ميعاد جديد ووافق، أو انشره دلوقتي.", isBad: true)
       }
@@ -161,6 +165,18 @@ struct ReelView: View {
       .foregroundStyle(.token(.fg))
       Spacer()
       editor.entry.posts.badge
+      if !editor.isLocked {
+        Button {
+          Task { formIsTaken = await !model.openForm(of: editor.entry.id) }
+        } label: {
+          HStack(spacing: 8) {
+            IconView(.edit, size: 20)
+            Text("عدّل")
+          }
+        }
+        .buttonStyle(QuietButton()).disabled(editor.isWorking)
+        .help(editor.entry.reel.isCarousel ? "غيّر الصور أو ترتيبها أو الكلام" : "غيّر الفيديو أو الكلام")
+      }
       if !editor.isLocked || editor.canUnlock {
         Button {
           isDeleting = true

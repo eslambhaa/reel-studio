@@ -7,6 +7,14 @@ enum Screen: Hashable {
   case reel(UUID)
   case replies, stats, accounts, settings, setup
 
+  /// A page on the way to publishing, with a way back.
+  var isStep: Bool {
+    switch self {
+    case .newReel, .batch, .carousel, .reel: true
+    default: false
+    }
+  }
+
   static let tabs: [Screen] = [.home, .reels, .replies, .stats, .accounts, .settings]
 
   var tab: Screen {
@@ -28,6 +36,8 @@ enum QuitAnswer { case save, discard, cancel }
 @MainActor @Observable
 final class AppModel {
   private(set) var screen = Screen.home
+  /// Where "back" goes from a step.
+  private var origin = Screen.reels
   private(set) var entries: [ReelEntry] = []
   private(set) var library: Library?
   private(set) var problem: AppProblem?
@@ -300,11 +310,61 @@ final class AppModel {
   func show(_ next: Screen) async {
     guard next != screen else { return }
     if let leave, await !leave() { return }
+    guard await closeOpened() else { return }
+    if next.isStep {
+      // From a form to its review and back again. Any other step was not the page before this one.
+      if case .reel = next, [.newReel, .carousel].contains(screen) { origin = screen } else { origin = screen.isStep ? .reels : screen }
+    }
     leave = nil
     openEditor = nil
     if next == .newReel && newReel.isUntouched { newReel = NewReel(from: startingIdea) }  // settings may have changed
     if next == .newReel && publisher.channel == nil { newReel.draft.platforms.remove(.youtube) }
     screen = next
+  }
+
+  /// One page back. From the review of what was just written, that is the form with all of it: something was forgotten.
+  /// What is approved already is left alone.
+  func goBack() async {
+    guard case .reel(let id) = screen, [.newReel, .carousel].contains(origin) else { return await show(origin) }
+    if await openForm(of: id) { origin = .reels } else { await show(.reels) }
+  }
+
+  /// The form of a saved reel, to change anything in it. false: it is approved or out, or another one is being written.
+  func openForm(of id: UUID) async -> Bool {
+    func saved() -> ReelEntry? {
+      entries.first { $0.id == id && !$0.posts.contains { [.scheduled, .publishing, .published, .unknown].contains($0.status) } }
+    }
+    guard let library, let entry = saved(), entry.reel.isCarousel ? carousel.isUntouched : newReel.isUntouched else { return false }
+    if let leave, await !leave() { return false }
+    leave = nil
+    guard let entry = saved() else { return false }  // with what was typed last
+    let files = (entry.reel.isCarousel ? entry.reel.slides : [entry.reel.videoPath]).compactMap(library.media.url)
+    guard let first = files.first else { return false }
+    if entry.reel.isCarousel {
+      carousel = CarouselForm(opening: entry, files: files)
+    } else {
+      newReel = NewReel(opening: entry, video: first)
+      await newReel.look()
+    }
+    await show(entry.reel.isCarousel ? .carousel : .newReel)
+    origin = .reel(id)
+    return true
+  }
+
+  /// A saved reel that was opened in its form again is saved when the user goes elsewhere, as on its own page.
+  private func closeOpened() async -> Bool {
+    guard let library else { return true }
+    if screen == .newReel, newReel.isOpened {
+      guard await newReel.save(in: library, at: .now) != nil else { return false }
+      newReel = NewReel()
+    } else if screen == .carousel, carousel.isOpened {
+      guard await carousel.save(in: library, at: .now) != nil else { return false }
+      carousel = CarouselForm()
+    } else {
+      return true
+    }
+    await load()
+    return true
   }
 
   func saveNewReel(thenReview: Bool) async {

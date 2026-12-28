@@ -16,14 +16,26 @@ final class NewReel {
   /// The idea it started from. It names the reel, and is done once the reel is saved.
   private(set) var idea: Idea?
   @ObservationIgnored private var choice = 0
+  /// The reel it was opened from again, and that reel's own video.
+  @ObservationIgnored private let opened: (reel: Reel, video: URL)?
+  var isOpened: Bool { opened != nil }
 
   init(from idea: Idea? = nil, defaults: UserDefaults = .standard) {
-    self.idea = idea
+    (self.idea, opened) = (idea, nil)
     func isOn(_ key: String, at first: Bool) -> Bool { defaults.object(forKey: "newReel.\(key)") as? Bool ?? first }
     draft = ReelDraft(
       reel: Reel(title: idea?.title ?? "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
       platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
   }
+
+  /// One that is saved, to change anything in it.
+  init(opening entry: ReelEntry, video: URL) {
+    (draft, opened, self.video) = (entry.draft, (entry.reel, video), video)
+    linkText = entry.reel.replyLink?.absoluteString ?? ""
+  }
+
+  /// Reads the video of an opened reel.
+  func look() async { if let video { info = try? await MediaStore.info(of: video) } }
 
   var isUntouched: Bool {
     video == nil && linkText.isEmpty && (draft.reel.replyKeyword ?? "").isEmpty && draft.scheduledAt == nil
@@ -40,7 +52,7 @@ final class NewReel {
       guard mine == choice else { return media.unstage(file) }  // another file was picked meanwhile
       if let video { media.unstage(video) }
       (video, self.info, failure) = (file, info, nil)
-      draft.reel.title = idea?.title ?? file.deletingPathExtension().lastPathComponent
+      if !isOpened { draft.reel.title = idea?.title ?? file.deletingPathExtension().lastPathComponent }
     } catch {
       media.unstage(file)
       if mine == choice { failure = Failure.text(error) }
@@ -62,20 +74,22 @@ final class NewReel {
     failure = nil
     let (id, draft) = (draft.reel.id, draft)  // as it was when the button was pressed
     do {
-      let path = try await library.media.addVideo(video, to: id)
+      let path = if let opened, opened.video == video { opened.reel.videoPath } else { try await library.media.addVideo(video, to: id) }
       let keyword = draft.reel.replyKeyword?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let reel = Reel(
+      var reel = Reel(
         id: id, title: draft.reel.title, videoPath: path, caption: draft.reel.caption,
         replyKeyword: keyword?.isEmpty == false ? keyword : nil, replyLink: link,
-        followersOnly: draft.reel.followersOnly, createdAt: now)
+        followersOnly: draft.reel.followersOnly, createdAt: opened?.reel.createdAt ?? now)
+      (reel.coverPath, reel.captions) = (draft.reel.coverPath, draft.reel.captions)
       do {
         _ = try await library.store.save(
           ReelDraft(reel: reel, platforms: draft.platforms, scheduledAt: draft.scheduledAt), at: now)
       } catch {
-        library.media.undoAdding(id)
+        if !isOpened { library.media.undoAdding(id) }
         throw error
       }
       library.media.keep(id)
+      if let old = opened?.reel.videoPath, old != path { library.media.removeVideo(old, of: id) }
       if let idea { try? await library.store.finishIdea(idea.id) }
       library.media.unstage(video)
       return id
