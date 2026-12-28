@@ -639,6 +639,8 @@ final class Publisher {
     return id
   }
 
+  func facebookPages(token: String) async throws -> [FacebookPage] { try await FacebookPage.all(for: token, http: http) }
+
   func connectFacebook(token: String, page: String, in store: ReelStore) async throws {
     guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
     _ = try await service.connectFacebook(token: token, page: page)

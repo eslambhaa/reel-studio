@@ -83,6 +83,19 @@ import Testing
     #expect(YouTubeForm.pages.map(\.url) == ["https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/youtube.googleapis.com"])
   }
 
+  /// Seen on a real account on 2026-12-28: an app made for Instagram cannot ask for a page until it is given that use.
+  @Test func facebookStepsStartWithWhatTheAppMayDo() {
+    let all = AccountsView.facebookSteps.joined(separator: "\n")
+    var from = all.startIndex
+    for name in ["Add use cases", "Manage everything on your Page", "Customize", "Add a Permission", "Generate Access Token", "Extend Access Token"] {
+      let found = all.range(of: name, range: from..<all.endIndex)
+      #expect(found != nil, "\(name)")
+      from = found?.upperBound ?? from
+    }
+    for name in ["pages_show_list", "pages_read_engagement", "pages_manage_posts"] { #expect(all.contains(name), "\(name)") }
+    #expect(!all.contains("Page ID") && AccountsView.facebookSteps.allSatisfy { $0.first?.isASCII == false })
+  }
+
   /// Someone new came to connect something. Every platform is there with its button, whatever else is missing.
   @Test func everyPlatformIsAlwaysOnTheAccountsPage() throws {
     let status = try JSONDecoder().decode(ReplyStatus.self, from: Data(#"{"version": 4, "connected": true, "username": "me", "reels": 0}"#.utf8))
