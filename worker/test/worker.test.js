@@ -629,3 +629,13 @@ test("a rule has a word, or answers everyone", async () => {
   const bad = async (patch) => (await read("PUT", "/rules", { texts, reels: [{ ...reel(), ...patch }] })).bad.length;
   assert.deepEqual([await bad({ keyword: "" }), await bad({ keyword: "", any: false }), await bad({ any: "yes" }), await bad({ keyword: "", any: true }), await bad({ any: true })], [1, 1, 1, 0, 0]);
 });
+
+test("answers on other platforms do not hide that Instagram refuses", async () => {
+  await ready();
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(10, 403) : null);
+  await event(comment("c1"));
+  env.DB.sqlite.exec("INSERT INTO claims (comment_id, state, at) VALUES ('y:UCabc|VIDEO1', 'sent', '2099-01-01T00:00:00.000Z'), ('p:123', 'sent', '2099-01-02T00:00:00.000Z')");
+  ig.answer = () => null;
+  await sweep(env, now);
+  assert.equal((await read("GET", "/status")).problem, "permission");
+});

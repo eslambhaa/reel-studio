@@ -78,8 +78,11 @@ import Testing
     #expect(form.rule == nil, "it was a post on Instagram")
     form.post = ("AEvpx-46mJc", "فيديو")
     let video = form.rule
-    #expect(video?.mediaIDs == [] && video?.videoIDs == ["AEvpx-46mJc"] && video?.isOnlyOnYouTube == true)
+    #expect(video?.mediaIDs == [] && video?.videoIDs == ["AEvpx-46mJc"] && video?.onlyPlatform == .youtube)
     #expect(RuleForm(video!).platform == .youtube)
+    form.platform = .facebook
+    form.post = ("888", "ريل الصفحة")
+    #expect(form.rule?.pageIDs == ["888"] && form.rule?.onlyPlatform == .facebook && RuleForm(form.rule!).platform == .facebook)
     form = RuleForm(ReplyRule(title: "ر", keyword: "ك", link: URL(string: "https://a.com")!, mediaIDs: []))
     form.link = "مش رابط"
     #expect(form.rule == nil)

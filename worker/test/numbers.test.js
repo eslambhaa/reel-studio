@@ -235,6 +235,28 @@ test("the page's last two years are asked for once, and then only the end", asyn
   assert.equal((await numbers("2024-01-01")).past.filter((d) => d.platform === "facebook").length, 0, "another page");
 });
 
+test("history that was refused comes once it is allowed", async () => {
+  let isRefused = true;
+  ig.answer = (c) => (c.path !== "100/insights" || c.query.get("metric") !== "views" ? null : isRefused ? refusal(10, 403) : Response.json({ data: [{ name: "views", total_value: { value: 9 } }] }));
+  await untilDone(at(26));
+  isRefused = false;
+  await untilDone(at(27));
+  assert.ok((await numbers()).past.length >= 89);
+});
+
+test("one bad answer does not cut the page's history short", async () => {
+  let n = 0;
+  ig.answer = (c) => {
+    if (c.path === "900/video_reels") return Response.json({ data: [] });
+    if (c.path !== "900/insights") return null;
+    return ++n === 4 ? refusal(2, 502) : byDay(c.query.get("metric"), c, () => 5);
+  };
+  await send("PUT", "/facebook", { token: "U", pageId: "900" });
+  await untilDone(at(26));
+  await untilDone(at(27));
+  assert.ok((await numbers()).past.filter((d) => d.platform === "facebook").length >= 700);
+});
+
 test("comes in pages, and needs the key", async () => {
   await measure(env, at(27));
   const add = env.DB.sqlite.prepare("INSERT INTO numbers (day, media, views) VALUES (?, ?, 1)");

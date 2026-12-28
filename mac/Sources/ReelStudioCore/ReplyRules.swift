@@ -19,15 +19,23 @@ public struct ReplyRule: Identifiable, Equatable, Sendable {
   public let mediaIDs: [String]
   /// YouTube's, known from when the upload ended: before its time, so that this Mac can be off by then.
   public var videoIDs: [String]
+  /// Facebook's, on the user's page.
+  public var pageIDs: [String]
 
   public init(
     id: UUID = UUID(), title: String, keyword: String, answersAll: Bool = false, link: URL, followersOnly: Bool = true, isOn: Bool = true,
-    since: Date = .now, mediaIDs: [String], videoIDs: [String] = []
+    since: Date = .now, mediaIDs: [String], videoIDs: [String] = [], pageIDs: [String] = []
   ) {
     (self.id, self.title, self.keyword, self.link) = (id, title, keyword, link)
     self.answersAll = answersAll
-    (self.followersOnly, self.isOn, self.mediaIDs, self.videoIDs) = (followersOnly, isOn, mediaIDs, videoIDs)
+    (self.followersOnly, self.isOn, self.mediaIDs, self.videoIDs, self.pageIDs) = (followersOnly, isOn, mediaIDs, videoIDs, pageIDs)
     self.since = since.wholeMilliseconds
+  }
+
+  /// An older post is on one platform. nil: Instagram, or more than one.
+  public var onlyPlatform: Platform? {
+    guard mediaIDs.isEmpty, videoIDs.isEmpty != pageIDs.isEmpty else { return nil }
+    return pageIDs.isEmpty ? .youtube : .facebook
   }
 
   public static func isGood(keyword: String) -> Bool {
@@ -126,7 +134,7 @@ public struct RulesPayload: Codable, Equatable, Sendable {
     public let since: String
     public let mediaIds: [String]
     /// Not said when there are none.
-    public var videoIds: [String]?
+    public var videoIds, pageIds: [String]?
   }
 
   public let texts: ReplyTexts
@@ -147,7 +155,8 @@ public struct RulesPayload: Codable, Equatable, Sendable {
       return Line(
         id: rule.id, on: rule.isOn, keyword: rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
         any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly, since: StoredDate.text(rule.since),
-        mediaIds: rule.mediaIDs, videoIds: rule.videoIDs.isEmpty ? nil : rule.videoIDs)
+        mediaIds: rule.mediaIDs, videoIds: rule.videoIDs.isEmpty ? nil : rule.videoIDs,
+        pageIds: rule.pageIDs.isEmpty ? nil : rule.pageIDs)
     }.prefix(Self.most).map(\.self)
   }
 }
@@ -223,17 +232,23 @@ extension ReelStore {
       """
     ) { row in
       let rule = Self.rule(row)
-      guard row.text(9) == Platform.youtube.rawValue, let rule else { return rule }
+      let platform = row.text(9).flatMap(Platform.init(rawValue:)) ?? .instagram
+      guard platform != .instagram, let rule else { return rule }
       return ReplyRule(
         id: rule.id, title: rule.title, keyword: rule.keyword, answersAll: rule.answersAll, link: rule.link, followersOnly: rule.followersOnly,
-        isOn: rule.isOn, since: rule.since, mediaIDs: [], videoIDs: rule.mediaIDs)
+        isOn: rule.isOn, since: rule.since, mediaIDs: [], videoIDs: platform == .youtube ? rule.mediaIDs : [],
+        pageIDs: platform == .facebook ? rule.mediaIDs : [])
     }
     let videos = try database.query("SELECT p.reel_id, u.value FROM youtube_uploads u JOIN posts p ON p.id = u.post_id") { row in
       (row.text(0), row.text(1).flatMap { try? JSONDecoder().decode(YouTubeUpload.self, from: Data($0.utf8)) }?.videoID)
     }
+    let pages = try database.query(
+      "SELECT reel_id, external_id FROM posts WHERE platform = 'facebook' AND status = 'published' AND external_id IS NOT NULL"
+    ) { ($0.text(0), $0.text(1)) }
     return reels.compactMap(\.self).map { rule in
       var rule = rule
       rule.videoIDs = videos.compactMap { $0.0 == rule.id.uuidString ? $0.1 : nil }
+      rule.pageIDs = pages.compactMap { $0.0 == rule.id.uuidString ? $0.1 : nil }
       return rule
     } + old.compactMap(\.self)
   }
@@ -271,7 +286,7 @@ extension ReelStore {
           ])
         return
       }
-      guard let media = rule.mediaIDs.first ?? rule.videoIDs.first else { throw StoreError.changed }
+      guard let media = rule.mediaIDs.first ?? rule.videoIDs.first ?? rule.pageIDs.first else { throw StoreError.changed }
       try database.run(
         """
         INSERT INTO old_posts (id, media_id, title, keyword, link, followers_only, is_on, created_at, answers_all, platform)
@@ -282,7 +297,7 @@ extension ReelStore {
         [
           .text(rule.id.uuidString), .text(media), .text(rule.title), .text(keyword), .text(rule.link.absoluteString),
           .integer(rule.followersOnly ? 1 : 0), .integer(rule.isOn ? 1 : 0), .text(StoredDate.text(rule.since)),
-          .integer(rule.answersAll ? 1 : 0), .text((rule.mediaIDs.isEmpty ? Platform.youtube : .instagram).rawValue),
+          .integer(rule.answersAll ? 1 : 0), .text((rule.onlyPlatform ?? .instagram).rawValue),
         ])
     }
   }

@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 10;
+const VERSION = 11;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -131,7 +131,7 @@ async function graph(account, method, path, { query = {}, body, versioned = true
 }
 
 const button = (text, one) => ({ attachment: { type: "template", payload: { template_type: "button", text, buttons: [one] } } });
-const ask = (text, title, reel) => button(text, { type: "postback", title, payload: `R:${reel.id}` });
+const ask = (text, title, reel, kind = "R") => button(text, { type: "postback", title, payload: `${kind}:${reel.id}` });
 const fileMessage = (texts, reel) => button(texts.final, { type: "web_url", title: texts.finalButton, url: reel.link });
 const say = (account, recipient, message) => graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } });
 
@@ -142,6 +142,13 @@ export function matches(keyword, text) {
   const word = plain(keyword).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return !!word && new RegExp(`(?<![\\p{L}\\p{N}_])(?:ال)?${word}(?![\\p{L}\\p{N}_])`, "u").test(plain(text));
 }
+
+/// The Facebook page, in the shape of an Instagram account: what answers there answers here too.
+const page = (account) => ({ ...account, host: HOSTS[1], userId: account.pageId, isPage: true });
+/// Facebook has more than one way to write a comment's number, and the end of it is the same in all of them.
+const claimOf = (account, id) => (account.isPage ? `p:${id.split("_").pop()}` : id);
+/// Facebook calls an answer under a comment a comment.
+const under = (account, id, message) => graph(account, "POST", `${encodeURIComponent(id)}/${account.isPage ? "comments" : "replies"}`, { body: { message } });
 
 // ---- Replies
 
@@ -157,18 +164,18 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   const reel = rules.reels.find((r) => r.on && isFor(r) && !(comment.timestamp && new Date(comment.timestamp) < new Date(r.since)));
   if (!reel) return rules.reels.some(isFor) ? null : thank(env, account, rules, comment, mediaId, username, now);
 
-  const db = await database(env), at = now.toISOString();
+  const db = await database(env), at = now.toISOString(), key = claimOf(account, id);
   const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
-  let claim = await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, 'sending', ?, ?)").bind(id, at, about).run();
+  let claim = await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, 'sending', ?, ?)").bind(key, at, about).run();
   if (claim.meta.changes !== 1) {
     claim = await db.prepare("UPDATE claims SET state = 'sending', at = ?, about = ? WHERE comment_id = ? AND state = 'refused' AND at < ?")
-      .bind(at, about, id, new Date(+now - HOUR).toISOString()).run();
+      .bind(at, about, key, new Date(+now - HOUR).toISOString()).run();
   }
   if (claim.meta.changes !== 1) return null;
   // Whoever writes three comments under such a reel gets one message.
   const person = reel.any && `a:${comment.from?.id || username}:${reel.id}`;
   if (person && !(await turn(db, person, now, "", username))) {
-    await db.prepare("UPDATE claims SET state = 'answered', about = NULL WHERE comment_id = ?").bind(id).run();
+    await db.prepare("UPDATE claims SET state = 'answered', about = NULL WHERE comment_id = ?").bind(key).run();
     return null;
   }
   const { texts } = rules;
@@ -179,22 +186,22 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   } catch (error) {
     if (person && (error.notSent || error.forbidden)) await giveBack(db, person);
     if (error.notSent) {
-      await db.prepare("DELETE FROM claims WHERE comment_id = ?").bind(id).run();
+      await db.prepare("DELETE FROM claims WHERE comment_id = ?").bind(key).run();
       throw error;
     }
     if (error.forbidden) {
       // Kept for an hour from now: the user may put it right, and it may also be this one person.
-      await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(id).run();
+      await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(key).run();
       return "refused";
     }
     result = "failed";  // it may have arrived, so it is never sent again
   }
   if (result === "sent" && texts.publicReplies.length) {
     const message = texts.publicReplies[Math.floor(Math.random() * texts.publicReplies.length)];
-    await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }).catch(() => {});  // the message is what counts
+    await under(account, id, message).catch(() => {});  // the message is what counts
   }
   await db.batch([
-    db.prepare("UPDATE claims SET state = ?, about = NULL WHERE comment_id = ?").bind(result, id),
+    db.prepare("UPDATE claims SET state = ?, about = NULL WHERE comment_id = ?").bind(result, key),
     logged(db, reel.id, username, comment.text || "", result, now),
   ]);
   return result;
@@ -216,13 +223,13 @@ const giveBack = (db, ...keys) => db.prepare("DELETE FROM claims WHERE comment_i
 async function thank(env, account, { auto }, comment, mediaId, username, now) {
   if (!auto?.comments || !auto.commentReplies.length || comment.parent_id || !String(comment.text || "").trim()) return null;
   if (comment.timestamp && new Date(comment.timestamp) < new Date(auto.since)) return null;
-  const db = await database(env), id = String(comment.id), person = `t:${comment.from?.id || username}:${mediaId}`;
-  if (!(await turn(db, id, now, "", username)) || !(await turn(db, person, now, "", username))) return null;
+  const db = await database(env), id = String(comment.id), key = claimOf(account, id), person = `t:${comment.from?.id || username}:${mediaId}`;
+  if (!(await turn(db, key, now, "", username)) || !(await turn(db, person, now, "", username))) return null;
   const message = auto.commentReplies[Math.floor(Math.random() * auto.commentReplies.length)];
-  try { await graph(account, "POST", `${encodeURIComponent(id)}/replies`, { body: { message } }); } catch (error) {
-    if (error.notSent || error.expired) await giveBack(db, id, person);
+  try { await under(account, id, message); } catch (error) {
+    if (error.notSent || error.expired) await giveBack(db, key, person);
     // Said in the app: without this permission the word does not work either.
-    if (error.forbidden) await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(id).run();
+    if (error.forbidden) await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(key).run();
     return null;
   }
   await logged(db, NO_REEL, username, comment.text, "answered", now).run();
@@ -241,32 +248,117 @@ async function hear(env, account, rules, event) {
 
 /// Someone pressed the button in our message.
 async function deliver(env, account, rules, event) {
-  const id = /^R:([0-9A-Fa-f-]{36})$/.exec(String(event.postback?.payload || ""))?.[1];
+  const [, kind, id] = /^([RF]):([0-9A-Fa-f-]{36})$/.exec(String(event.postback?.payload || "")) || [];
   const reel = id && rules.reels.find((r) => r.id === id);
-  return reel ? give(env, account, rules, reel, String(event.sender?.id || "")) : null;
+  // Facebook tells nobody who follows a page. Who says "I did" is believed there, and only there.
+  return reel ? give(env, account, rules, reel, String(event.sender?.id || ""), false, kind === "F" && account.isPage) : null;
 }
 
 /// The file, or the request to follow first. Whoever presses always gets an answer; only a double press is one press.
 /// `wrote`: they did not press, so both come once an hour: another account's automatic answer would go on forever.
-async function give(env, account, rules, reel, userId, wrote = false) {
+async function give(env, account, rules, reel, userId, wrote = false, saysSo = false) {
   if (!/^\d{1,40}$/.test(userId)) return null;
-  let follows = !reel.followersOnly, username = "";
+  let follows = !reel.followersOnly || saysSo, username = "";
   try {
     // The name also when the file is for everyone: the numbers count people, and someone can ask to be forgotten.
-    const person = await graph(account, "GET", userId, { query: { fields: "username,is_user_follow_business" } });
-    [follows, username] = [follows || person.is_user_follow_business === true, person.username || ""];
+    const person = await graph(account, "GET", userId, { query: { fields: account.isPage ? "name" : "username,is_user_follow_business" } });
+    [follows, username] = [follows || person.is_user_follow_business === true, person.username || person.name || ""];
   } catch { /* counted as not following: asked again, and the link stays safe */ }
   const db = await database(env), now = new Date(), again = new Date(+now - (wrote ? HOUR : 10_000)).toISOString(), key = `${follows ? "f" : "g"}:${userId}:${reel.id}`;
   if ((follows || wrote) && !(await turn(db, key, now, again, username))) return null;
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
-    await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel));
+    await say(account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel, account.isPage ? "F" : "R"));
   } catch (error) {
     result = "failed";
     if (error.notSent || error.forbidden || error.expired) await giveBack(db, key);  // it did not arrive, so they may ask again
   }
   await logged(db, reel.id, username, "", result).run();
   return result;
+}
+
+/// The rules as they are for the page: its own posts, and nothing from before it was turned on.
+function forPage(rules, { since }) {
+  const later = (a) => (Date.parse(a) > since ? a : new Date(since).toISOString());
+  return { ...rules, auto: rules.auto && { ...rules.auto, since: later(rules.auto.since) }, reels: rules.reels.map((r) => ({ ...r, mediaIds: r.pageIds || [], since: later(r.since) })) };
+}
+/// A comment as Instagram would write it.
+const fromPage = (c, parent) => ({ id: c.comment_id || c.id, text: c.message, parent_id: parent, from: c.from && { id: c.from.id, username: c.from.name || String(c.from.id) },
+  timestamp: new Date(typeof c.created_time === "number" ? c.created_time * 1000 : c.created_time).toISOString() });
+/// null: not connected, or not turned on for this page.
+async function pageAt(env) {
+  const [sealed, replies] = await settings(env, "facebook", "pageReplies");
+  const account = await unseal(env, sealed);
+  return account && replies?.page === account.pageId ? { account: page(account), replies } : null;
+}
+/// Whether Facebook lets us write to people, for the app to say.
+async function tellPage(env, result) {
+  if (result === "refused" || result === "sent") await setSetting(env, "pageBlocked", result === "refused");
+}
+
+async function pageWebhook(env, body, { account, replies }, all) {
+  const rules = forPage(all, replies), [check] = await settings(env, "pageCheck");
+  let left = SENDS;
+  for (const entry of body.entry || []) {
+    if (String(entry.id) !== account.pageId) continue;
+    for (const { field, value: v } of entry.changes || []) {
+      if (field !== "feed" || v?.item !== "comment" || v.verb !== "add" || left <= 0) continue;
+      // Not known yet which reel it is on: the look every five minutes finds out, and nothing is said before that.
+      const video = v.video_id || check?.posts?.[String(v.post_id || "").split("_").pop()];
+      if (!video) continue;
+      const result = await answer(env, account, rules, fromPage(v, v.parent_id && v.parent_id !== v.post_id ? v.parent_id : undefined), String(video));
+      if (result) { left--; await tellPage(env, result); }
+    }
+    for (const event of entry.messaging || []) {
+      if (left <= 0) continue;
+      if (event.postback ? await deliver(env, account, rules, event) : event.message && await hear(env, account, rules, event)) left--;
+    }
+  }
+}
+
+/// The same look for comments nobody told us about, on the page's reels. null: it is not time, or there is nothing to do.
+export async function sweepPage(env, now = new Date()) {
+  const [found, [all, saved, heard, connection]] = await Promise.all([pageAt(env), settings(env, "rules", "pageCheck", "pageHeard", "connection")]);
+  // Until Facebook has told us something, and without the app's secret that shows it is Facebook, a button would do nothing.
+  if (!found || !all || !heard || !(connection || found.account.appSecret)) return null;
+  const { account, replies } = found, rules = forPage(all, replies);
+  const state = saved?.page === account.pageId ? saved : { page: account.pageId, tried: 0, read: {}, posts: {}, problem: null };
+  const wanted = [...new Set(rules.reels.filter((r) => r.on).flatMap((r) => r.mediaIds))];
+  if (!wanted.length || now - state.tried < CHECK_EVERY - 10_000) return null;
+  state.tried = +now;
+  const turn = wanted.sort((a, b) => (state.read[a] || 0) - (state.read[b] || 0)).slice(0, REELS_READ);
+  const db = await database(env);
+  let problem = null, sends = 4;
+  for (const id of turn) {
+    if (sends <= 0) break;  // the others go first the next time
+    state.read[id] = +now;
+    try {
+      // A new comment names the post, and the rules name the video.
+      if (!Object.values(state.posts).includes(id)) {
+        const { post_id: post } = await graph(account, "GET", id, { query: { fields: "post_id" } }).catch(() => ({}));
+        if (post) state.posts[String(post).split("_").pop()] = id;
+      }
+      const { data = [] } = await graph(account, "GET", `${id}/comments`, { query: { fields: "id,message,from,created_time", filter: "toplevel", order: "reverse_chronological", limit: "50" } });
+      if (data.length && !data.some((c) => c.from)) problem = "permission";  // without who wrote them nobody can be answered
+      const recent = data.filter((c) => c.from && now - new Date(c.created_time) < DAY && String(c.from.id) !== account.userId);
+      const { results: known } = await db.prepare("SELECT comment_id FROM claims WHERE comment_id IN (SELECT value FROM json_each(?)) AND (state != 'refused' OR at > ?)")
+        .bind(JSON.stringify(recent.map((c) => claimOf(account, String(c.id)))), new Date(+now - HOUR).toISOString()).all();
+      const done = new Set(known.map((k) => k.comment_id));
+      for (const c of recent) {
+        if (sends <= 0) break;
+        if (done.has(claimOf(account, String(c.id)))) continue;
+        const result = await answer(env, account, rules, fromPage(c), id, now);
+        if (result) { sends--; await tellPage(env, result); }
+      }
+    } catch (error) {
+      if (!(error instanceof GraphError)) throw error;
+      if (error.code === 100) continue;  // this one reel is gone
+      problem = error.expired ? "expired" : error.forbidden ? "permission" : problem || "unreachable";
+      if (error.expired || error.notSent) break;
+    }
+  }
+  await setSetting(env, "pageCheck", { ...state, problem });
+  return true;
 }
 
 async function webhook(env, body, account, rules) {
@@ -324,7 +416,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
         if (error.forbidden) forbidden = true; else if (!error.code || error.status >= 500) silent++;
       }
     }
-    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state NOT IN ('sending', 'answered') ORDER BY at DESC LIMIT 1").first("state");
+    const last = await (await database(env)).prepare("SELECT state FROM claims WHERE state NOT IN ('sending', 'answered') AND substr(comment_id, 1, 2) NOT IN ('p:', 'y:') ORDER BY at DESC LIMIT 1").first("state");
     state.lastCheck = now.toISOString();
     state.problem = forbidden || last === "refused" ? "permission" : silent && silent === turn.length ? "unreachable" : null;
   } catch (error) {
@@ -451,7 +543,7 @@ export async function answerYouTube(env, now = new Date()) {
     let isDone = true;
     for (const { snippet, replies } of found.sort((a, b) => when(a) - when(b))) {
       const { id, snippet: comment } = snippet.topLevelComment, author = comment.authorChannelId?.value, rule = videos.get(snippet.videoId);
-      if (!rule || !author || author === account.channelId || snippet.canReply === false || Date.parse(comment.publishedAt) < from) continue;
+      if (!rule || !author || author === account.channelId || snippet.canReply === false || Date.parse(comment.publishedAt) < Math.max(from, Date.parse(rule.since))) continue;
       if (!rule.any && !matches(rule.keyword, comment.textDisplay)) continue;
       const person = `y:${author}|${snippet.videoId}`, username = String(comment.authorDisplayName || author).slice(0, 100);
       const claim = async (as) => (await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, ?, ?, ?)")
@@ -493,7 +585,6 @@ export async function answerYouTube(env, now = new Date()) {
 // "confirming" in between. When nobody can say whether a post is out it is "unknown", and only a look at the platform
 // settles it. It is never settled by guessing: a wrong "no" makes the user publish a second time.
 
-const page = (account) => ({ ...account, host: HOSTS[1] });
 const fileUrl = (env, id, kind) => `${env.ADDRESS}/v/${id}.${kind}`;
 const connected = async (env) => {
   const [instagram, facebook] = await Promise.all((await settings(env, "connection", "facebook")).map((sealed) => unseal(env, sealed)));
@@ -716,20 +807,20 @@ async function out(env, account, platform, post, now, id) {
   if (id) {
     const url = await platform.url(account, String(id)).catch(() => null);
     if (url) await (await database(env)).prepare("UPDATE posts SET url = ? WHERE id = ?").bind(url, post.id).run();
-    if (post.platform === "instagram") await answerOn(env, post.reel, String(id));
+    if (["instagram", "facebook"].includes(post.platform)) await answerOn(env, post.reel, post.platform === "instagram" ? "mediaIds" : "pageIds", String(id));
   }
   await platform.after?.(env, account, post).catch(() => {});
   await dropFiles(env, post);
 }
 
 /// The reel's word works from its first comment, before the app hears that it is out.
-async function answerOn(env, reel, mediaId) {
+async function answerOn(env, reel, where, id) {
   const db = await database(env);
   for (let i = 0; i < 3; i++) {
     const old = await db.prepare("SELECT value FROM settings WHERE key = 'rules'").first("value");
     const rules = old && JSON.parse(old), rule = rules?.reels.find((r) => r.id === reel);
-    if (!rule || rule.mediaIds.includes(mediaId)) return;
-    rule.mediaIds.push(mediaId);
+    if (!rule || rule[where]?.includes(id)) return;
+    rule[where] = [...(rule[where] || []), id];
     // Only over what was read: the app may have sent new rules in between.
     const { meta } = await db.prepare("UPDATE settings SET value = ? WHERE key = 'rules' AND value = ?").bind(JSON.stringify({ ...rules, at: crypto.randomUUID() }), old).run();
     if (meta.changes === 1) return;
@@ -807,8 +898,8 @@ export async function measure(env, now = new Date()) {
     [state.left, state.next, state.pastPage, state.hasPagePast] = [[], null, null, false];
   }
   if (facebook) state.page = facebook.pageId;
-  if (!state.left.length && !(state.past?.length && now >= (state.pastAfter || 0)) && state.next && now < new Date(state.next)) return;
   const db = await database(env), day = now.toISOString().slice(0, 10);
+  if (!state.left.length && !(facebook && state.next && state.pastPage !== day) && !(state.past?.length && now >= (state.pastAfter || 0)) && state.next && now < new Date(state.next)) return;
   const write = (media, n) => {
     const names = Object.keys(n);
     return db.prepare(`INSERT INTO numbers (day, media, ${names}) VALUES (?, ?${", ?".repeat(names.length)}) ON CONFLICT (day, media) DO UPDATE SET ${names.map((k) => `${k} = COALESCE(excluded.${k}, ${k})`)}`)
@@ -839,7 +930,7 @@ export async function measure(env, now = new Date()) {
         }
       }
       if (facebook) {
-        const { results } = await db.prepare("SELECT external_id AS id, caption, published_at AS at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL ORDER BY published_at DESC LIMIT 20").all();
+        const { results } = await db.prepare("SELECT external_id AS id, caption, published_at AS at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL AND (account IS NULL OR account = ?) ORDER BY published_at DESC LIMIT 20").bind(facebook.pageId).all();
         // A refusal here is only missing numbers, and must not cost Instagram its own.
         const [who, listed] = await Promise.all([
           graph(page(facebook), "GET", facebook.pageId, { query: { fields: "followers_count" } }).catch(() => ({})),
@@ -850,14 +941,17 @@ export async function measure(env, now = new Date()) {
         if (whole(who.followers_count) !== null) lines.push(db.prepare("INSERT INTO page_days (day, followers) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET followers = excluded.followers").bind(day, who.followers_count));
         if (lines.length) await db.batch(lines);
         todo.push(...[...reels.keys()].map((id) => ["facebook", id]));
-        if (state.pastPage !== day) {
-          state.pastPage = day;
-          if (await pastOfPage(env, page(facebook), now, state.hasPagePast ? 1 : 8)) state.hasPagePast = true;
-        }
       }
       [state.left, state.refused, state.next, isFirst] = [todo, false, new Date(+now + MEASURE_EVERY).toISOString(), true];
     }
-    const most = isFirst ? MEASURED / 2 : MEASURED;  // the first run has asked for the lists too
+    // In a run of its own, because it can take 16 requests.
+    const asksPage = facebook && !isFirst && state.pastPage !== day;
+    if (asksPage) {
+      state.pastPage = day;
+      const came = await pastOfPage(env, page(facebook), now, state.hasPagePast ? 1 : 8);
+      [state.hasPagePast, state.pageRefused] = [state.hasPagePast || came === true, came === null];
+    }
+    const most = isFirst || asksPage ? MEASURED / 2 : MEASURED;  // the first run has asked for the lists too
     const turn = state.left.splice(0, most), found = [];
     for (let i = 0; i < turn.length; i += 5) {
       await Promise.all(turn.slice(i, i + 5).map(async ([platform, id]) => {
@@ -871,7 +965,8 @@ export async function measure(env, now = new Date()) {
       await Promise.all(days.slice(i, i + 5).map(async (d) => {
         try { const views = await viewsOn(account, d); if (views !== null) found.push(past(db, "instagram", d, "views", views)); } catch (error) {
           if (!(error instanceof GraphError)) throw error;
-          if (!error.code || error.temporary) { state.past.push(d); state.pastAfter = +now + HOUR / 2; }  // a bad minute, not an answer
+          // A bad minute, or something the user can put right. Neither is an answer.
+          if (!error.code || error.temporary || error.forbidden || error.expired) { state.past.push(d); state.pastAfter = +now + (error.temporary || !error.code ? HOUR / 2 : 12 * HOUR); }
         }
       }));
     }
@@ -916,9 +1011,10 @@ async function pastFollowers(env, account, now) {
     if (days.length) await db.batch(days.map(([day, n]) => past(db, "instagram", day, "followers", n)));
   } catch (error) { if (!(error instanceof GraphError)) throw error; }
 }
-/// Meta keeps two years of a page, and gives 90 days at a time. false: it does not let us, for example without read_insights.
+/// Meta keeps two years of a page, and gives 90 days at a time. false: not all of it came, for example without read_insights.
 async function pastOfPage(env, account, now, windows) {
   const db = await database(env), today = Date.parse(dayOf(now)), lines = [];
+  let isWhole = true;
   try {
     for (let n = 0; n < windows; n++) {
       const [since, until] = [today - (n + 1) * 90 * DAY, today - n * 90 * DAY];
@@ -926,9 +1022,9 @@ async function pastOfPage(env, account, now, windows) {
       lines.push(...views.map(([day, v]) => past(db, "facebook", day, "views", v)),
         ...followers.map(([day, v]) => db.prepare("INSERT INTO page_days (day, followers) VALUES (?, ?) ON CONFLICT (day) DO NOTHING").bind(day, v)));
     }
-  } catch (error) { if (!(error instanceof GraphError)) throw error; if (!lines.length) return false; }
+  } catch (error) { if (!(error instanceof GraphError)) throw error; if (error.forbidden) return null; isWhole = false; }
   for (let i = 0; i < lines.length; i += 500) await db.batch(lines.slice(i, i + 500));
-  return true;
+  return isWhole;
 }
 
 /// All the posts of an account, the newest 300 at most: each is asked about on its own.
@@ -997,6 +1093,7 @@ const UUID = /^[0-9A-Fa-f-]{36}$/;
 const goodReel = (r) => !!r && UUID.test(r.id) && typeof r.on === "boolean" && typeof r.followersOnly === "boolean"
   && (r.any == null || typeof r.any === "boolean") && (text(r.keyword, 50) || (r.any === true && r.keyword === "")) && goodLink(r.link) && !Number.isNaN(Date.parse(r.since))
   && Array.isArray(r.mediaIds) && r.mediaIds.length <= 10 && r.mediaIds.every((m) => /^\d{1,40}$/.test(m))
+  && (r.pageIds == null || (Array.isArray(r.pageIds) && r.pageIds.length <= 10 && r.pageIds.every((m) => /^\d{1,40}$/.test(m))))
   && (r.videoIds == null || (Array.isArray(r.videoIds) && r.videoIds.length <= 10 && r.videoIds.every((v) => /^[\w-]{1,40}$/.test(v))));
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -1092,7 +1189,7 @@ const routes = {
     const { results: past } = await db.prepare("SELECT platform, day, views, followers FROM past_days ORDER BY day DESC LIMIT 1000").all();
     const { results: media } = await db.prepare("SELECT id, platform, caption, permalink, at FROM media ORDER BY at DESC LIMIT 700").all();
     const [state, online] = await settings(env, "measure", "online");
-    return json({ ok: true, more, online, account: state?.account ?? null, page: state?.page ?? null, pageRefused: !!state?.page && !!state.pastPage && !state.hasPagePast, refused: !!state?.refused, days: days.reverse(), pageDays: pageDays.reverse(), past: past.reverse(), media, numbers });
+    return json({ ok: true, more, online, account: state?.account ?? null, page: state?.page ?? null, pageRefused: !!state?.pageRefused, refused: !!state?.refused, days: days.reverse(), pageDays: pageDays.reverse(), past: past.reverse(), media, numbers });
   },
   async "GET /posts"(env) {
     const db = await database(env);
@@ -1103,7 +1200,7 @@ const routes = {
     return json({ ok: true, store, posts: results.map((p) => ({ id: p.id, attempt: p.attempt, state: p.state === "confirming" ? "publishing" : p.state, externalId: p.external_id, url: p.url, error: p.error, publishedAt: p.published_at })) });
   },
   async "PUT /facebook"(env, body) {
-    if (!text(body?.token, 2000) || !/^\d{1,40}$/.test(body.pageId)) return refuse("incomplete");
+    if (!text(body?.token, 2000) || !/^\d{1,40}$/.test(body.pageId) || !(body.appSecret == null || text(body.appSecret, 200))) return refuse("incomplete");
     try {
       // The page's own key, made from the user's. It is the only one kept.
       const { name = "", access_token: token } = await graph({ host: HOSTS[1], token: body.token }, "GET", body.pageId, { query: { fields: "name,access_token" } });
@@ -1111,7 +1208,10 @@ const routes = {
       // A key made from one that lasts an hour ends with it, days before the first reel is due.
       const { data } = await graph({ host: HOSTS[1], token: body.token }, "GET", "debug_token", { query: { input_token: token } }).catch(() => ({}));
       if (data?.expires_at > 0 && data.expires_at * 1000 < Date.now() + 7 * DAY) return refuse("short");
-      await saveSealed(env, "facebook", { token, pageId: body.pageId, name });
+      // Not typed again for the same page: it is still on the same app.
+      const old = await unseal(env, (await settings(env, "facebook"))[0]);
+      const appSecret = body.appSecret ?? (old?.pageId === body.pageId ? old.appSecret : undefined);
+      await saveSealed(env, "facebook", { token, pageId: body.pageId, name, ...(appSecret ? { appSecret } : {}) });
       await setSetting(env, "facebookExpired", false);
       return json({ ok: true, name });
     } catch (error) { return refuse(error.expired ? "expired" : error.code ? "refused" : "unreachable"); }
@@ -1119,6 +1219,32 @@ const routes = {
   async "DELETE /facebook"(env) {
     await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('facebook', 'facebookExpired')").run();
     return json({ ok: true });
+  },
+  /// Answers under the page's comments. Facebook tells us about them only after the page agrees to it.
+  async "PUT /page-replies"(env) {
+    const [sealed, old] = await settings(env, "facebook", "pageReplies"), account = await unseal(env, sealed);
+    if (!account) return refuse("not connected");
+    try {
+      const { success } = await graph(page(account), "POST", `${account.pageId}/subscribed_apps`, { query: { subscribed_fields: "feed,messages,messaging_postbacks" } });
+      if (!success) return refuse("refused");
+    } catch (error) { return refuse(error.expired ? "expired" : error.forbidden ? "permission" : error.code ? "refused" : "unreachable"); }
+    if (old?.page !== account.pageId) await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('pageCheck', 'pageHeard', 'pageBlocked')").run();
+    // Comments from before the first time are left alone.
+    await setSetting(env, "pageReplies", { page: account.pageId, since: old?.page === account.pageId ? old.since : Date.now() });
+    return json({ ok: true });
+  },
+  async "DELETE /page-replies"(env) {
+    // The page goes on telling us, and nobody listens. Its subscription is not ours alone: Instagram's can hang on it.
+    await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('pageReplies', 'pageCheck', 'pageHeard', 'pageBlocked')").run();
+    return json({ ok: true });
+  },
+  async "GET /page-media"(env) {
+    const account = await unseal(env, (await settings(env, "facebook"))[0]);
+    if (!account) return refuse("not connected");
+    try {
+      const data = await everyone(page(account), `${account.pageId}/video_reels`, "id,description,created_time");
+      return json({ ok: true, media: data.map((v) => ({ id: String(v.id), caption: v.description || "", permalink: `https://www.facebook.com/reel/${v.id}` })) });
+    } catch (error) { return refuse(error.expired ? "expired" : "unreachable"); }
   },
   /// Used from here, and never told to anyone: the status only says which one it is.
   async "PUT /youtube"(env, body) {
@@ -1141,10 +1267,11 @@ const routes = {
     // One bad line must not stop the others, or keep a reel that was just turned off answering.
     const [reels, bad] = [body.reels.filter(goodReel), body.reels.filter((r) => !goodReel(r))];
     // The app may not have heard yet that a reel is out, and its first comments would find no word.
-    const out = (await (await database(env)).prepare("SELECT reel, external_id FROM posts WHERE platform = 'instagram' AND state = 'published' AND external_id IS NOT NULL").all()).results;
-    for (const { reel, external_id: id } of out) {
-      const rule = reels.find((r) => r.id === reel);
-      if (rule && !rule.mediaIds.includes(id)) rule.mediaIds.push(id);
+    const page = idOf(await unseal(env, (await settings(env, "facebook"))[0]));
+    const out = (await (await database(env)).prepare("SELECT reel, platform, external_id FROM posts WHERE (platform = 'instagram' OR (platform = 'facebook' AND (account IS NULL OR account = ?))) AND state = 'published' AND external_id IS NOT NULL").bind(page).all()).results;
+    for (const { reel, platform, external_id: id } of out) {
+      const rule = reels.find((r) => r.id === reel), where = platform === "instagram" ? "mediaIds" : "pageIds";
+      if (rule && !rule[where]?.includes(id)) rule[where] = [...(rule[where] || []), id];
     }
     await setSetting(env, "rules", { at: crypto.randomUUID(), texts: body.texts, auto: body.auto ?? null, reels });
     return json({ ok: true, reels: reels.length, bad: bad.map((r) => String(r?.id ?? "").slice(0, 36)) });
@@ -1182,11 +1309,14 @@ const routes = {
   },
   async "GET /status"(env) {
     const [sealed, rules, check, heard, sealedPage, facebookExpired, youtube] = await settings(env, "connection", "rules", "check", "heard", "facebook", "facebookExpired", "youtubeState");
+    const [pageReplies, pageCheck, pageHeard, pageBlocked] = await settings(env, "pageReplies", "pageCheck", "pageHeard", "pageBlocked");
     const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
     const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
     return json({
       ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, account: idOf(account), page: idOf(facebook), facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
+      pageSigned: !!(account || facebook?.appSecret),
+      pageReplies: facebook && pageReplies?.page === facebook.pageId ? { heard: pageHeard, problem: pageBlocked ? "messages" : pageCheck?.page === facebook.pageId ? pageCheck.problem : null } : null,
       youtube: youtube && { key: youtube.key, state: youtube.state },
     });
   },
@@ -1218,8 +1348,8 @@ const routes = {
 
 const PRIVACY = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>سياسة الخصوصية</title>
 <h1>سياسة الخصوصية</h1>
-<p>الخدمة دي بيشغلها صاحب حساب إنستجرام اللي علّقت عنده، عشان ترد على التعليقات وتبعت الملف المطلوب.</p>
-<p>بنحفظ اسم المستخدم ورقم حسابه عند إنستجرام ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. الرسايل الخاصة بنقراها عشان نعرف طلبت ملف ولا لأ، ومش بنحفظ نصها. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
+<p>الخدمة دي بيشغلها صاحب حساب إنستجرام أو صفحة فيسبوك اللي علّقت عنده، عشان ترد على التعليقات وتبعت الملف المطلوب.</p>
+<p>بنحفظ اسم المستخدم ورقم حسابه عند المنصة ونص التعليق ونتيجة الرد، عشان مانبعتش نفس الرسالة مرتين. الرسايل الخاصة بنقراها عشان نعرف طلبت ملف ولا لأ، ومش بنحفظ نصها. البيانات بتتمسح لوحدها بعد 90 يوم، ومش بنبيعها أو نشاركها مع حد.</p>
 <p>لو عايز بياناتك تتمسح قبل كده، ابعت رسالة خاصة لصاحب الحساب واطلب ده، وهو يقدر يمسحها.</p></html>`;
 
 const nothing = (status) => new Response(null, { status });
@@ -1237,14 +1367,30 @@ async function receive(req, env, ctx, url) {
   if (raw.byteLength > 256 * 1024) return nothing(413);
   const [sealed, rules, heard] = await settings(env, "connection", "rules", "heard");
   const account = await unseal(env, sealed);
-  if (!account) return nothing(403);
-  const isMeta = await validSignature(raw, req.headers.get("x-hub-signature-256"), account.appSecret);
+  const own = (await unseal(env, (await settings(env, "facebook"))[0]))?.appSecret;
+  if (!account && !own) return nothing(403);
+  const signature = req.headers.get("x-hub-signature-256");
+  // The page can be on another app of Meta's, and then only that one speaks for it, and for nothing else.
+  const isPages = await validSignature(raw, signature, own);
+  if (!isPages && !account) return nothing(403);
+  const isMeta = isPages || await validSignature(raw, signature, account.appSecret);
   // Written once an hour at most. No good one and only bad ones means the app's secret was copied wrong.
   const what = isMeta ? "lastEvent" : "badSignature";
-  if (Date.now() - new Date(heard?.[what] || 0) > HOUR) await setSetting(env, "heard", { ...heard, [what]: new Date().toISOString() });
+  if (!isPages && Date.now() - new Date(heard?.[what] || 0) > HOUR) await setSetting(env, "heard", { ...heard, [what]: new Date().toISOString() });
   if (!isMeta) return nothing(403);
   let body;
   try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return nothing(400); }
+  if (body?.object !== "page" && isPages) return new Response("ok");
+  if (body?.object === "page") {
+    if (own && !isPages) return nothing(403);
+    const found = rules && await pageAt(env);
+    if (found) {
+      const [last] = await settings(env, "pageHeard");
+      if (Date.now() - new Date(last || 0) > HOUR) await setSetting(env, "pageHeard", new Date().toISOString());
+      ctx.waitUntil(pageWebhook(env, body, found, rules).catch((error) => console.log(`page webhook: ${error.message}`)));
+    }
+    return new Response("ok");
+  }
   // Meta sends a slow one again, so it is answered first and worked on after.
   if (rules) ctx.waitUntil(webhook(env, body, account, rules).catch((error) => console.log(`webhook: ${error.message}`)));
   return new Response("ok");
@@ -1259,8 +1405,10 @@ export default {
       const looked = await sweep(env, new Date(), busy ? 4 : SENDS).catch((error) => { console.log(`check: ${error.message}`); return []; });
       if (looked) return;
       const asked = await answerYouTube(env).catch((error) => { console.log(`youtube: ${error.message}`); return null; });
+      if (asked) return;
+      const onPage = await sweepPage(env).catch((error) => { console.log(`page: ${error.message}`); return null; });
       // Numbers can wait for a minute with nothing else in it.
-      if (!asked) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
+      if (!onPage) await measure(env).catch((error) => console.log(`numbers: ${error.message}`));
     })());
   },
   async fetch(req, env, ctx) {

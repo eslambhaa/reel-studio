@@ -76,6 +76,7 @@ struct AccountsView: View {
   /// Whose button opened the service's form, so it shows there. nil: its own.
   @State private var serviceFor: Platform?
   @State private var pageKey = ""
+  @State private var pageSecret = ""
   /// What the key may publish on, when there is more than one to choose from.
   @State private var pages: [FacebookPage] = []
   @State private var pageFailure: String?
@@ -182,6 +183,7 @@ struct AccountsView: View {
     Steps(Self.facebookSteps)
     if let pageFailure { WarningRow(text: pageFailure, isBad: true) }
     SecretField(title: "مفتاح فيسبوك", text: $pageKey).onChange(of: pageKey) { pages = [] }
+    SecretField(title: "المفتاح السري للتطبيق (App secret)، بس لو الصفحة على تطبيق غير بتاع إنستجرام", text: $pageSecret)
     if !pages.isEmpty {
       Text("اختار الصفحة اللي الريلز هتنزل عليها:").font(.plex(15))
       ForEach(pages) { page in Button(page.name) { connectPage(page) }.buttonStyle(QuietButton()) }
@@ -193,7 +195,7 @@ struct AccountsView: View {
       Button("افتح تطبيقاتك") { NSWorkspace.shared.open(SetupLinks.meta) }.buttonStyle(QuietButton())
       Button("افتح صفحة المفاتيح") { NSWorkspace.shared.open(SetupLinks.explorer) }.buttonStyle(QuietButton())
       if isWorking { ProgressView().controlSize(.small).accessibilityLabel("بنربط الصفحة") }
-      Button("إلغاء") { (pageKey, pages, open) = ("", [], nil) }.buttonStyle(QuietButton())
+      Button("إلغاء") { (pageKey, pageSecret, pages, open) = ("", "", [], nil) }.buttonStyle(QuietButton())
     }
   }
 
@@ -215,8 +217,8 @@ struct AccountsView: View {
       do {
         let found = if let page { [page] } else { try await model.publisher.facebookPages(token: pageKey) }
         guard found.count == 1 else { return pages = found }
-        try await model.publisher.connectFacebook(token: pageKey, page: found[0].id, in: store)
-        (pageKey, pages, open) = ("", [], nil)
+        try await model.publisher.connectFacebook(token: pageKey, page: found[0].id, appSecret: pageSecret, in: store)
+        (pageKey, pageSecret, pages, open) = ("", "", [], nil)
       } catch { pageFailure = Failure.facebook(error) }
     }
   }

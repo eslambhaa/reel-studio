@@ -198,7 +198,7 @@ final class AppModel {
         // Both, whatever the first one says.
         let changes = [try await store.startNumbers(for: page.account), try await store.startNumbers(forPage: page.page)]
         if changes.contains(true) {
-          since = try await store.lastNumberDay()
+          since = "2026-01-01"  // all that the service has: some of it went with the old ones
           page = try await service.numbers(since: since)
         }
         try await store.absorb(page)

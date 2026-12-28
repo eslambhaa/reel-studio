@@ -71,6 +71,13 @@ final class Replies {
     case off, needsService, needsSignIn, on, quota, offline, refused
   }
   private(set) var youTube = YouTubeState.off
+  enum FacebookState: Equatable {
+    case off, needsService, needsInstagram, needsPage, needsPermission, needsMessages, expired, offline
+    /// Facebook never told the service anything, so no button would work.
+    case unheard
+    case on
+  }
+  private(set) var facebook = FacebookState.off
 
   /// Typed and not saved. Here and not in the page, so closing the window loses nothing.
   var typed: ReplyTexts?
@@ -157,12 +164,14 @@ final class Replies {
     do {
       guard let service = try await service(store) else {
         youTube = Extra.youTube.isOn(defaults) ? .needsService : .off
+        facebook = Extra.facebook.isOn(defaults) ? .needsService : .off
         return .notInstalled
       }
       let status = try await service.status()
       hasNewerService = status.version < bundledVersion ?? 0
       knowsOnlyWords = status.version < 8
       if let now = try? await youTube(status, service) { youTube = now }  // else as it was, and again in a minute
+      if let now = try? await facebook(status, service) { facebook = now }
       try await store.know(status.accounts)
       if wanted != sent?.rules || status.reels != wanted.reels.count - (sent?.refused.count ?? 0) {
         do {
@@ -187,6 +196,34 @@ final class Replies {
     } catch is SecretError {
       return .stopped(.keys)
     } catch { return .stopped(.notUpdated) }
+  }
+
+  private func facebook(_ status: ReplyStatus, _ service: ReplyService) async throws -> FacebookState {
+    guard Extra.facebook.isOn(defaults) else {
+      if status.pageReplies != nil { try await service.stopOnPage() }
+      return .off
+    }
+    guard status.version >= 11 else { return .needsService }
+    // The app the page's signals come from is known by Instagram's keys.
+    guard status.isPageSigned else { return .needsInstagram }
+    guard status.facebook != nil else { return .needsPage }
+    guard let page = status.pageReplies else {
+      do { try await service.answerOnPage() } catch {
+        switch error {
+        case .refused("permission"), .refused("refused"): return .needsPermission
+        case .refused("expired"): return .expired
+        default: return .offline
+        }
+      }
+      return .unheard
+    }
+    return switch page.problem {
+    case "permission": .needsPermission
+    case "messages": .needsMessages
+    case "expired": .expired
+    case "unreachable": .offline
+    default: page.heard == nil ? .unheard : .on
+    }
   }
 
   /// The service has the channel's key exactly while the user wants it to answer there.
@@ -289,6 +326,9 @@ final class Replies {
 
   /// The account's newest posts, for choosing one to answer on.
   func posts(in store: ReelStore) async throws -> [AccountPost] { try await service(store)?.posts() ?? [] }
+
+  /// The same from the Facebook page.
+  func pagePosts(in store: ReelStore) async throws -> [AccountPost] { try await service(store)?.pagePosts() ?? [] }
 
   /// The same from the user's YouTube channel: its newest public videos.
   func videos() async throws -> [AccountPost] {
