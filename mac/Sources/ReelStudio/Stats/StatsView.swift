@@ -243,7 +243,7 @@ private struct TotalsCard: View {
   var body: some View {
     if !totals.rows.isEmpty {
       Card("حساباتك دلوقتي", .stats) {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
+        Grid(alignment: .leading, horizontalSpacing: 44, verticalSpacing: 0) {
           GridRow {
             Text("المنصة")
             Text("المتابعين")
