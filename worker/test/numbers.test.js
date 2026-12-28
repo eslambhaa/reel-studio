@@ -53,7 +53,7 @@ test("writes the numbers down every day, and the last of the day stays", async (
 
 test("asks again only after six hours", async () => {
   ig.media = [post(1)];
-  for (let i = 0; i < 3; i++) await measure(env, new Date(+at(27, "08") + i * 60_000));  // with the month before
+  for (let i = 0; i < 8; i++) await measure(env, new Date(+at(27, "08") + i * 60_000));  // with the days before it
   calls.length = 0;
   await measure(env, at(27, 13));
   assert.equal(calls.length, 0);
@@ -85,8 +85,9 @@ test("many posts are measured in turns inside the limits", async () => {
     assert.ok(calls.length <= 40, `${calls.length}`);
   }
   assert.equal((await numbers()).numbers.length, 50);
+  for (let i = 4; i < 12; i++) await measure(env, new Date(+at(27) + i * 60_000));  // the days before it
   calls.length = 0;
-  await measure(env, new Date(+at(27) + 5 * 60_000));
+  await measure(env, new Date(+at(27) + 12 * 60_000));
   assert.equal(calls.length, 0, "done for now");
 });
 
@@ -157,29 +158,79 @@ test("more than a hundred posts are all counted", async () => {
   assert.equal((await numbers()).numbers.length, 130);
 });
 
-test("the last month is asked for, so that a chart does not start empty", async () => {
+/// How Meta answers about a whole account, day by day.
+const byDay = (name, c, value) => {
+  const [since, until] = ["since", "until"].map((k) => Number(c.query.get(k)) * 1000), values = [];
+  for (let t = since; t < until; t += 86_400_000) values.push({ value: value(new Date(t).toISOString().slice(0, 10)), end_time: new Date(t + 86_400_000).toISOString() });
+  return Response.json({ data: [{ name, values }] });
+};
+const untilDone = async (time) => {
+  for (let i = 0; i < 12; i++) {
+    calls.length = 0;
+    await measure(env, new Date(+time + i * 60_000));
+    assert.ok(calls.length <= 45, `${calls.length}`);
+  }
+};
+
+test("what Instagram keeps of the past is asked for, so that a chart does not start empty", async () => {
   const asked = [];
-  let isLate = true;
+  let isLate = true, fails = true;
   ig.answer = (c) => {
     if (c.path !== "100/insights" || c.query.get("metric") === "online_followers") return null;
+    if (c.query.get("metric") === "active_follower_count") {
+      assert.ok(Number(c.query.get("since")) * 1000 >= Date.parse("2026-07-07"));
+      return byDay("active_follower_count", c, () => 1400);
+    }
     const since = Number(c.query.get("since")), day = new Date(since * 1000).toISOString().slice(0, 10);
-    if (c.query.get("metric") === "follower_count") return Response.json({ data: [{ name: "follower_count", values: [{ value: 5, end_time: "2026-12-20T08:00:00+0000" }, { value: 7, end_time: "2026-12-21T08:00:00+0000" }] }] });
     assert.deepEqual([c.query.get("metric"), c.query.get("period"), c.query.get("metric_type"), Number(c.query.get("until")) - since], ["views", "day", "total_value", 86400]);
+    if (day === "2026-12-10" && fails) { fails = false; return refusal(2, 500); }
     asked.push(day);
     return Response.json({ data: day === "2026-12-26" && isLate ? [] : [{ name: "views", total_value: { value: 1000 } }] });
   };
-  for (let i = 0; i < 4; i++) {
-    calls.length = 0;
-    await measure(env, new Date(+at(27) + i * 60_000));
-    assert.ok(calls.length <= 40, `${calls.length}`);
-  }
-  let past = (await numbers()).past;
-  assert.deepEqual([asked.length, asked.includes("2026-12-27"), past.length], [29, false, 28], "today is not over, and an empty answer is not a zero");
-  assert.deepEqual(past.find((d) => d.day === "2026-12-20"), { day: "2026-12-20", views: 1000, followers: 7 });
+  await untilDone(at(27));
+  await untilDone(at(27, 13));
+  let all = await numbers();
+  assert.deepEqual([all.past.length, all.past.some((d) => d.day === "2026-12-27"), all.past.some((d) => d.day === "2026-12-10")], [88, false, true], "today is not over, an empty answer is not a zero, and a bad minute passes");
+  assert.deepEqual(all.past.find((d) => d.day === "2026-12-20"), { platform: "instagram", day: "2026-12-20", views: 1000, followers: null });
+  assert.deepEqual([all.days[0], all.days.at(-1)], [{ day: "2026-07-07", followers: 1400 }, { day: "2026-12-27", followers: 1500 }]);
   isLate = false; asked.length = 0;
-  for (let i = 0; i < 3; i++) await measure(env, new Date(+at(28) + i * 60_000));
-  past = (await numbers()).past;
-  assert.deepEqual([asked.sort(), past.length], [["2026-12-25", "2026-12-26", "2026-12-27"], 30], "only what can still change");
+  await untilDone(at(28));
+  assert.deepEqual([asked.sort(), (await numbers()).past.length], [["2026-12-25", "2026-12-26", "2026-12-27"], 90], "only what can still change");
+});
+
+test("an account without the newer followers' count still has the last month's", async () => {
+  ig.answer = (c) => (c.path !== "100/insights" ? null : c.query.get("metric") === "follower_count" ? byDay("follower_count", c, () => 7) : refusal(100));
+  await untilDone(at(27));
+  const { past } = await numbers();
+  assert.deepEqual([past.length, past[0].followers, past[0].views], [29, 7, null]);
+});
+
+test("the page's last two years are asked for once, and then only the end", async () => {
+  let windows = [], isRefused = true;
+  ig.answer = (c) => {
+    if (c.path === "900" && c.query.get("fields") === "followers_count") return Response.json({ followers_count: 70 });
+    if (c.path === "900/video_reels") return Response.json({ data: [] });
+    if (c.path === "901") return Response.json({ name: "ص", access_token: "P" });
+    if (c.path !== "900/insights") return null;
+    if (isRefused) return refusal(10, 403);
+    windows.push((c.query.get("until") - c.query.get("since")) / 86400);
+    return byDay(c.query.get("metric"), c, () => (c.query.get("metric") === "page_follows" ? 60 : 30));
+  };
+  await send("PUT", "/facebook", { token: "U", pageId: "900" });
+  await untilDone(at(26));
+  assert.equal((await numbers()).past.filter((d) => d.platform === "facebook").length, 0);
+  isRefused = false;
+  await untilDone(at(27));
+  let all = await numbers("2024-01-01");
+  const page = all.past.filter((d) => d.platform === "facebook");
+  assert.ok(page.length >= 700 && page.length <= 730 && windows.every((n) => n <= 90), `${page.length}`);
+  assert.deepEqual([page[0].views, all.pageDays.at(-1), all.pageDays.at(-3).followers], [30, { day: "2026-12-27", followers: 70 }, 60]);
+  windows = [];
+  await untilDone(at(28));
+  assert.equal(windows.length, 2);
+  await send("PUT", "/facebook", { token: "U", pageId: "901" });
+  await untilDone(at(29));
+  assert.equal((await numbers("2024-01-01")).past.filter((d) => d.platform === "facebook").length, 0, "another page");
 });
 
 test("comes in pages, and needs the key", async () => {
