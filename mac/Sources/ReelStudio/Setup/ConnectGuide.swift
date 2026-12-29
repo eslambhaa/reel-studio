@@ -198,17 +198,17 @@ struct ConnectGuide: View {
 }
 
 extension Guide {
-  /// What the screens are for, so that eight of them are three things.
+  /// What the screens are for, so that many small ones are three things.
   func stages(of count: Int) -> [(title: String, from: Int, count: Int)] {
     switch self {
-    case .instagram, .facebook: [("تطبيقك", 0, 3), ("بياناته", 3, count - 3), ("الموافقة", count, 0)]
-    case .shared: [("صلاحياته", 0, 3), ("النشر", 3, count - 3), ("الموافقة", count, 0)]
+    case .instagram, .facebook: [("تطبيقك", 0, 5), ("بياناته", 5, count - 5), ("الموافقة", count, 0)]
+    case .shared: [("صلاحياته", 0, 4), ("النشر", 4, count - 4), ("الموافقة", count, 0)]
     case .replies: [("الإشعارات", 0, 3), ("النشر", 3, count - 3)]
     }
   }
 }
 
-/// Meta's page as it looks, with a ring around the place. The names under it are for who cannot see it, and to compare.
+/// Meta's page drawn simply, with a ring around the place. `names` say it to who cannot see it.
 struct GuidePicture: View {
   let id: String
   var names: [String] = []
@@ -222,26 +222,14 @@ struct GuidePicture: View {
       return bundled
     #endif
   }()
-  static func image(_ id: String) -> NSImage? { directory.flatMap { NSImage(contentsOf: $0.appending(path: "\(id).png")) } }
+  static func image(_ id: String) -> NSImage? { directory.flatMap { NSImage(contentsOf: $0.appending(path: "\(id).pdf")) } }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      if let image = Self.image(id) {
-        Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 680, alignment: .leading)
-          .clipShape(.rect(cornerRadius: 14)).overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
-          .accessibilityHidden(true)  // the words above and below say it
-      }
-      if !names.isEmpty {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(names, id: \.self) { name in
-            HStack(spacing: 8) {
-              IconView(.check, size: 18).foregroundStyle(.token(.goodInk))
-              Text(verbatim: name).font(.plex(15)).textSelection(.enabled)
-            }
-          }
-        }
-        .accessibilityElement(children: .combine)
-      }
+    if let image = Self.image(id) {
+      Image(nsImage: image).resizable().scaledToFit()
+        .clipShape(.rect(cornerRadius: 14)).overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.token(.border)) }
+        .frame(maxWidth: 560, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(names.joined(separator: "، ")).accessibilityHidden(names.isEmpty)
     }
   }
 }

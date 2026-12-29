@@ -49,7 +49,7 @@ import Testing
   @Test func theScreensNameWhatMetaShows() {
     func words(_ guide: Guide) -> String { guide.screens.map { ([$0.title, $0.detail] + $0.names).joined(separator: "\n") }.joined(separator: "\n") }
     let instagram = words(.instagram)
-    for name in ["Business portfolio", "Instagram Tester", "Create new configuration", "Login URL", "Redirect URL",
+    for name in ["business portfolio", "Instagram Tester", "Create app", "Login URL", "redirect URL", "Never", "System-user access token",
       "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights"] { #expect(instagram.contains(name), "\(name)") }
     for name in ["Verify and save", "comments", "messages", "messaging_postbacks", "Publish"] { #expect(words(.replies).contains(name), "\(name)") }
     for guide in [Guide.shared, .facebook] {
@@ -60,6 +60,7 @@ import Testing
       let screens = guide.screens
       #expect(screens.allSatisfy { $0.title.first?.isASCII == false && $0.detail.first?.isASCII == false && $0.title.count < 45 })
       #expect(Set(screens.map(\.id)).count == screens.count)
+      for screen in screens { #expect(GuidePicture.image(screen.id) != nil, "\(screen.id) has no picture") }
       #expect(guide.stages(of: screens.count).map(\.count).reduce(0, +) == screens.count)
     }
   }
@@ -76,31 +77,33 @@ import Testing
     defer { UserDefaults.discard(suite) }
     let defaults = UserDefaults(suiteName: suite)!
     var login = MetaLogin(defaults: defaults)
-    func at(_ connected: String = "s", known: Bool = false) -> Int { login.at(.instagram, connected, known: known) }
-    #expect(at() == 0 && at(known: true) == 8)
-    login.finish(0, of: .instagram, "s")
-    login.finish(1, of: .instagram, "s")
+    func finish(_ ids: String...) { for id in ids { login.finish(Guide.instagram.screens.firstIndex { $0.id == id }!, of: .instagram, "s") } }
+    func now(_ connected: String = "s", known: Bool = false) -> String? {
+      let (screens, at) = (Guide.instagram.screens, login.at(.instagram, connected, known: known))
+      return at < screens.count ? screens[at].id : nil
+    }
+    #expect(now() == "name" && now(known: true) == nil)
+    finish("name", "create", "business", "finish")
     #expect(await login.paste("https://example.com", for: .address, .instagram, known: nil, nil) != nil)
     #expect(await login.paste("https://developers.facebook.com/apps/11/dashboard/", for: .address, .instagram, known: nil, nil) == nil)
-    login.finish(2, of: .instagram, "s")
+    finish("address")
     #expect(await login.paste("https://x/y", for: .secret, .instagram, known: nil, nil) != nil)
     #expect(await login.paste(" abc ", for: .secret, .instagram, known: nil, nil) == nil && login.secrets[.instagram] == "abc")
-    login.finish(3, of: .instagram, "s")
-    login.finish(4, of: .instagram, "s")
-    #expect(at() == 5 && at("other") == 0, "another service has another address to paste")
+    finish("secret", "invite")
+    #expect(now() == "accept" && now("other") == "name", "another service has another address to paste")
     login = MetaLogin(defaults: defaults)
-    #expect(at() == 3 && login.secrets.isEmpty)
+    #expect(now() == "secret" && login.secrets.isEmpty)
     #expect(!"\(defaults.persistentDomain(forName: suite) ?? [:])".contains("abc"))
     login.secrets[.instagram] = "abc"
-    login.finish(3, of: .instagram, "s")
-    #expect(at() == 5)
+    finish("secret")
+    #expect(now() == "accept")
     let link = { (id: String) in "https://www.facebook.com/dialog/oauth?client_id=\(id)&config_id=22" }
     #expect(await login.paste(link("12"), for: .link, .instagram, known: nil, nil) != nil, "of another app")
     #expect(login.app(.instagram, known: nil) == nil && login.app(.instagram, known: "11") != nil)
     #expect(await login.paste(link("11"), for: .link, .instagram, known: nil, nil) == nil)
     #expect(login.app(.instagram, known: nil) == MetaApp(appId: "11", appSecret: "abc", configId: "22"))
     login.goBack(to: .secret, .instagram)
-    #expect(at() == 3 && at(known: true) == 3)
+    #expect(now() == "secret" && now(known: true) == "secret")
   }
 
   /// Google's own names, in the order its pages come. Seen on a real account on 2026-12-28: an ordinary app cannot be

@@ -20,11 +20,11 @@ enum Guide: String, CaseIterable {
     /// Chosen or turned on at Meta, by its own names, for who cannot see the picture.
     var names: [String] = []
   }
-  enum Page { case creation, basic, roles, invites, login, useCases, back, publish }
+  enum Page { case creation, basic, roles, invites, configuration, login, useCases, page, messages, back, publish }
   enum Copy { case connected, webhook, word, privacy }
   enum End: Equatable { case done(String), address, secret, link }
 
-  /// Each opens at the very place, so nothing is looked for in Meta's menus. Seen on 2026-12-29.
+  /// Each opens at the very place, so nothing is looked for in Meta's menus. Opened on a real app on 2026-12-29.
   static func url(_ page: Page, app: String?) -> URL {
     let path: String
     switch page {
@@ -32,6 +32,9 @@ enum Guide: String, CaseIterable {
     case .creation: return URL(string: "https://developers.facebook.com/apps/creation/")!
     case .basic: path = "settings/basic/"
     case .roles: path = "roles/roles/"
+    case .configuration: path = "create-login-configuration/"
+    case .page: path = "use_cases/customize/?use_case_enum=PAGES_API"
+    case .messages: path = "use_cases/customize/?use_case_enum=FACEBOOK_MESSAGING"
     case .login: path = "use_cases/customize/Unified-Login-API-Setup/?use_case_enum=INSTAGRAM_BUSINESS"
     case .useCases: path = "use_cases/"
     case .back: path = "business-login/settings/"
@@ -42,45 +45,50 @@ enum Guide: String, CaseIterable {
 
   /// No line starts with a Latin word: it would be laid out backwards.
   var screens: [Screen] {
-    let name = Screen(id: "name", title: "اكتب أي اسم، ودوس الزرار الأزرق", detail: "الاسم ليك انت بس. لو طلب Business portfolio، اختار بتاعك، أو اعمل واحد باسمك. مجاني.")
-    let address = Screen(id: "address", title: "انسخ العنوان اللي فوق في المتصفح", detail: "منه هنعرف تطبيقك، ونفتحلك كل صفحة بعد كده على طول.", end: .address)
-    let secret = Screen(id: "secret", title: "دوس Show، وانسخ اللي هيظهر", detail: "ده مفتاحك السري. بيتحفظ مشفّر في خدمتك انت، وماتبعتوش لحد.", page: .basic, end: .secret)
-    let back = Screen(id: "back", title: "الصق العنوان هنا، ودوس Save changes", detail: "الخانة اسمها Valid OAuth Redirect URIs. العنوان بيتنسخ لوحده.", page: .back, copy: .connected, end: .done("حفظته"))
-    let publish = Screen(id: "publish", title: "دوس Publish", detail: "آخر حاجة هناك. من غيرها الناس مش هتشوف ولا هيوصلها حاجة.", page: .publish, end: .done("نشرته"))
-    let permissions = [
-      Screen(id: "page", title: "دوس Add قدام الصلاحيات دي", detail: "افتح Manage everything on your Page من زرار Customize.", page: .useCases, end: .done("ضفتها"),
+    let name = Screen(id: "name", title: "اكتب أي اسم، ودوس Next", detail: "الاسم ليك انت بس. وسيب الإيميل زي ما هو.", page: .creation)
+    let app = [
+      Screen(id: "business", title: "اختار نشاطك، ودوس Next", detail: "لو القايمة فاضية، دوس Create a business portfolio، واعمله باسمك. مجاني."),
+      Screen(id: "finish", title: "دوس Next، وبعدها Create app", detail: "ممكن يطلب باسورد فيسبوك. ده عند Meta بس، ومش بيوصلنا."),
+      Screen(id: "address", title: "انسخ العنوان اللي فوق في المتصفح", detail: "منه هنعرف تطبيقك، ونفتحلك كل صفحة بعد كده على طول.", end: .address),
+      Screen(id: "secret", title: "دوس Show، وانسخ اللي هيظهر", detail: "ده مفتاحك السري. بيتحفظ مشفّر في خدمتك انت، وماتبعتوش لحد.", page: .basic, end: .secret),
+    ]
+    let boxes = ["Manage everything on your Page", "Engage with customers on Messenger from Meta"]
+    let places = "الأول في Content management، والتاني في Business messaging."
+    let publish = Screen(id: "publish", title: "دوس Publish", detail: "الزرار تحت خالص. من غيره الناس مش هتشوف ولا هيوصلها حاجة.", page: .publish, end: .done("نشرته"))
+    let page = [
+      Screen(id: "page", title: "دوس Add قدام الخمسة دول", detail: "انزل في الصفحة لحد ما تلاقيهم. اللي مكتوب قدامه Actions خلصان.", page: .page, end: .done("ضفتها"),
         names: ["pages_manage_posts", "pages_read_engagement", "pages_manage_engagement", "pages_read_user_content", "read_insights"]),
-      Screen(id: "messages", title: "وقدام الاتنين دول كمان", detail: "افتح Engage with customers on Messenger from Meta من زرار Customize.", page: .useCases, end: .done("ضفتهم"),
-        names: ["pages_messaging", "pages_manage_metadata"]),
+      Screen(id: "messages", title: "دوس Add قدام الاتنين دول كمان", detail: "نفس الطريقة، في صفحة الرسايل.", page: .messages, end: .done("ضفتهم"), names: ["pages_messaging", "pages_manage_metadata"]),
+      Screen(id: "back", title: "الصق العنوان هنا، ودوس Save changes", detail: "الخانة اسمها Valid OAuth Redirect URIs. العنوان بيتنسخ لوحده.", page: .back, copy: .connected, end: .done("حفظته")),
+      publish,
     ]
     switch self {
     case .instagram:
-      return [
-        Screen(id: "create", title: "دوس على مربع إنستجرام", detail: "اسمه Manage messaging & content on Instagram. وبعده الزرار الأزرق اللي تحت.", page: .creation),
-        name, address, secret,
-        Screen(id: "invite", title: "دوس Add People، وضيف حسابك", detail: "اختار Instagram Tester، واكتب اسم حسابك على إنستجرام.", page: .roles, end: .done("ضفته")),
-        Screen(id: "accept", title: "اقبل الدعوة من إنستجرام", detail: "افتح دعوات المختبرين (Tester invites)، ودوس Accept.", page: .invites, end: .done("قبلتها")),
-        Screen(id: "choices", title: "خلّي اختياراتك زي الصورة", detail: "دوس Create new configuration. والعنوان بيتنسخ لوحده، الصقه في Redirect URL ودوس Save.", page: .login, copy: .connected, end: .done("حفظتها"),
-          names: ["System-user access token", "Never", "Instagram accounts", "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights"]),
-        Screen(id: "link", title: "دوس زرار النسخ ده", detail: "اللي جنب Login URL. آخر حاجة هتنسخها من هناك.", end: .link),
+      return [name, Screen(id: "create", title: "دوس Content management، وعلّم على إنستجرام", detail: "اسمه Manage messaging & content on Instagram. وبعدها Next.")] + app + [
+        Screen(id: "invite", title: "ضيف حسابك على إنستجرام", detail: "دوس Add People، واختار Instagram Tester، واكتب اسم حسابك، ودوس Add.", page: .roles, end: .done("ضفته")),
+        Screen(id: "accept", title: "افتح دعوات المختبرين، واقبلها", detail: "في إنستجرام بنفس الحساب. اسمها بالإنجليزي Tester invites.", page: .invites, end: .done("قبلتها")),
+        Screen(id: "configuration", title: "اكتب أي اسم، ودوس Next", detail: "ودوس Next كمان مرتين من غير ما تختار حاجة، لحد Access token.", page: .configuration),
+        Screen(id: "token", title: "علّم على الاتنين دول، ودوس Next", detail: "علّم على Never مش 60 days، عشان الربط مايقفش بعد شهرين.", names: ["System-user access token", "Never"]),
+        Screen(id: "assets", title: "علّم على Instagram accounts، ودوس Next", detail: "سيب الباقي زي ما هو."),
+        Screen(id: "permissions", title: "علّم على الخمسة بتوع instagram", detail: "دوس على القايمة، وعلّم عليهم، وبعدها دوس Create.",
+          names: ["instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_insights", "instagram_manage_messages"]),
+        Screen(id: "redirect", title: "الصق العنوان هنا، ودوس Save", detail: "الخانة اسمها Register a new redirect URL. العنوان بيتنسخ لوحده.", page: .login, copy: .connected, end: .done("حفظته")),
+        Screen(id: "link", title: "دوس Copy، من نفس الصفحة", detail: "اللي قدام Login URL. دي آخر حاجة هتنسخها.", end: .link),
       ]
     case .replies:
       return [
-        Screen(id: "webhook", title: "الصق العنوان في أول خانة", detail: "افتح Configure webhooks. العنوان بيتنسخ لوحده.", page: .login, copy: .webhook, end: .done("لصقته")),
+        Screen(id: "webhook", title: "الصق العنوان في أول خانة", detail: "افتح Configure webhooks من تحت. العنوان بيتنسخ لوحده.", page: .login, copy: .webhook, end: .done("لصقته")),
         Screen(id: "word", title: "الصق كلمة التأكيد في اللي تحتها", detail: "وبعدها دوس Verify and save.", copy: .word, end: .done("حفظتهم")),
-        Screen(id: "fields", title: "افتح التلاتة دول", detail: "من نفس الصفحة، زرار الاشتراك قدام كل واحد.", end: .done("فتحتهم"), names: ["comments", "messages", "messaging_postbacks"]),
+        Screen(id: "fields", title: "افتح الزرار قدام التلاتة دول", detail: "من الجدول اللي تحت، لحد ما يتكتب Subscribed.", end: .done("فتحتهم"), names: ["comments", "messages", "messaging_postbacks"]),
         publish,
       ]
     case .shared:
       return [
-        Screen(id: "add", title: "ضيف الاتنين دول لتطبيقك", detail: "دوس Add use cases، واختارهم، واحفظ.", page: .useCases, end: .done("ضفتهم"),
-          names: ["Manage everything on your Page", "Engage with customers on Messenger from Meta"]),
-      ] + permissions + [back, publish]
+        Screen(id: "add", title: "دوس Add use cases", detail: "عشان نضيف فيسبوك لنفس تطبيقك.", page: .useCases, end: .done("فتحتها")),
+        Screen(id: "boxes", title: "علّم على الاتنين دول، ودوس Save", detail: places, end: .done("ضفتهم"), names: boxes),
+      ] + page
     case .facebook:
-      return [
-        Screen(id: "createpage", title: "اختار المربعين دول", detail: "وبعدهم الزرار الأزرق اللي تحت.", page: .creation, names: ["Manage everything on your Page", "Engage with customers on Messenger from Meta"]),
-        name, address, secret,
-      ] + permissions + [back, publish]
+      return [name, Screen(id: "boxes", title: "علّم على الاتنين دول، ودوس Next", detail: places, names: boxes)] + app + page
     }
   }
 }
