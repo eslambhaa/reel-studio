@@ -38,6 +38,7 @@ struct Rail: View {
       item(.stats)
       item(.accounts)
       Spacer()
+      RefreshButton(model: model)
       item(.settings)
     }
     // One card that moves. A card per button would fade out and in on the way.

@@ -125,6 +125,8 @@ extension ReplyTexts.Problem {
 }
 
 extension Failure {
+  static let badAutoReplies = "ردود باقي الكومنتات: اكتب من رد لـ \(ReplyTexts.mostPublicReplies) ردود، ومفيش سطر فاضي أو أطول من 300 حرف."
+
   /// Setting up the service and connecting Instagram.
   static func setup(_ error: any Error) -> String {
     switch error {

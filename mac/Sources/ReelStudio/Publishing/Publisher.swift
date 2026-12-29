@@ -9,6 +9,8 @@ final class Publisher {
   enum Step: Equatable {
     case uploading(Double)
     case toYouTube(Double)
+    /// Another one is going up.
+    case waiting
   }
   /// Why a reel is not handed over yet.
   enum Problem: Hashable, CaseIterable {
@@ -33,7 +35,7 @@ final class Publisher {
     case otherAccount(Platform)
   }
 
-  /// They do not wait for each other: a long upload to one must not hold a reel that is due on the other.
+  /// Only their uploads wait for each other, piece by piece, so a long one does not hold a reel that is due sooner.
   enum Lane: CaseIterable { case service, youTube }
 
   /// By reel.
@@ -63,6 +65,10 @@ final class Publisher {
   @ObservationIgnored private var work: [Lane: Task<Void, Never>] = [:]
   /// The reel being handed over now.
   @ObservationIgnored private var current: [Lane: UUID] = [:]
+  /// When what each lane is sending is due.
+  @ObservationIgnored private var sending: [Lane: Date] = [:]
+  /// A piece is on the line.
+  @ObservationIgnored private var isLineBusy = false
   /// Being taken back: nothing of these is sent.
   @ObservationIgnored private var recalling: Set<UUID> = []
 
@@ -88,6 +94,21 @@ final class Publisher {
       return task
     }
     for task in running { await task.value }
+  }
+
+  /// Two uploads at once would fill the customer's line. Before every piece: the one that is due sooner goes on, and the
+  /// other waits. Whoever calls it sets `isLineBusy` back after the piece.
+  private func takeLine(_ lane: Lane, for reel: UUID) async throws {
+    func isNext() -> Bool {
+      let other: Lane = lane == .service ? .youTube : .service
+      guard !isLineBusy, let mine = sending[lane] else { return false }
+      return sending[other].map { mine < $0 || (mine == $0 && lane == .service) } ?? true
+    }
+    while !isNext() {
+      if lane == .service { steps[reel] = .waiting } else { youTubeSteps[reel] = .waiting }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    isLineBusy = true
   }
 
   /// Nothing of this reel is on its way when this returns.
@@ -211,9 +232,13 @@ final class Publisher {
       try await store.save(upload, of: reel.id)
     }
     if upload.isWhole { return upload }
+    sending[.service] = due
+    defer { sending[.service] = nil }
 
     if reel.isCarousel {
       for (index, (name, path)) in zip(upload.images, upload.imagePaths).enumerated().dropFirst(upload.done) {
+        try await takeLine(.service, for: reel.id)
+        defer { isLineBusy = false }
         try Task.checkCancellation()
         steps[reel.id] = .uploading(Double(index) / Double(upload.images.count))
         guard let picture = media.url(path) else { throw MediaError.failed }
@@ -232,12 +257,17 @@ final class Publisher {
       try await store.save(upload, of: reel.id)
     }
     if let name = upload.cover, let path = reel.coverPath, let cover = media.url(path) {
+      try await takeLine(.service, for: reel.id)
+      defer { isLineBusy = false }
+      steps[reel.id] = .uploading(upload.progress)
       try await put(try Data(contentsOf: cover), as: name, until: upload.until, to: service)
     }
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
     try handle.seek(toOffset: UInt64(upload.done * Upload.piece))
     while upload.done < upload.pieces {
+      try await takeLine(.service, for: reel.id)
+      defer { isLineBusy = false }
       try Task.checkCancellation()
       steps[reel.id] = .uploading(upload.progress)
       guard let piece = try handle.read(upToCount: Upload.piece) else { throw MediaError.failed }
@@ -532,6 +562,8 @@ final class Publisher {
     let activity = ProcessInfo.processInfo.beginActivity(
       options: [.idleSystemSleepDisabled, .suddenTerminationDisabled], reason: "Uploading to YouTube")
     defer { ProcessInfo.processInfo.endActivity(activity) }
+    sending[.youTube] = post.scheduledAt ?? clock()
+    defer { sending[.youTube] = nil }
 
     do {
       // Always asked first: the last answer may have been lost, with the video already there.
@@ -539,6 +571,8 @@ final class Publisher {
       let handle = try FileHandle(forReadingFrom: file)
       defer { try? handle.close() }
       while case .arrived(let offset) = progress {
+        try await takeLine(.youTube, for: reel.id)
+        defer { isLineBusy = false }
         try Task.checkCancellation()
         guard !recalling.contains(reel.id) else { throw CancellationError() }
         // YouTube makes a video whose time has passed public at once, so the rest of a late one stays here.

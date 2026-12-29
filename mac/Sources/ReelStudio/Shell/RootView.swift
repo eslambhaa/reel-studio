@@ -16,6 +16,7 @@ struct RootView: View {
       ZStack { page.transition(Motion.page(reduced: reduced)) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .selectionMotion(model.screen)
+        .overlay(alignment: .bottomLeading) { NewsNote(model: model).padding(.bottom, 84) }  // above the bar of a step
         .padding(.top, insets.content)
     }
     .padding(EdgeInsets(top: 0, leading: 16, bottom: 12, trailing: 16))

@@ -77,6 +77,18 @@ public actor ReelStore {
   }
 
   /// All platforms or none, and only if the stored reel is still the one that was on screen.
+  /// Changes nothing but the title, and only of what was on screen.
+  public func rename(_ seen: ReelEntry, to title: String) throws -> ReelEntry {
+    try database.transaction {
+      guard try entry(seen.id) == seen else { throw StoreError.changed }
+      guard !seen.posts.contains(where: { $0.isLockedForGood || $0.status == .scheduled }) else { throw StoreError.notEditable }
+      var reel = seen.reel
+      reel.title = title
+      try write(reel)
+      return try saved(seen.id)
+    }
+  }
+
   public func approve(_ seen: ReelEntry, at now: Date) throws -> ReelEntry {
     try database.transaction {
       guard try entry(seen.id) == seen else { throw StoreError.changed }

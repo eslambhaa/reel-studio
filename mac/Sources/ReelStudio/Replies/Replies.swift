@@ -72,6 +72,8 @@ final class Replies {
   var signalsKey: String { "\(forMeta?.connected ?? "") \(instagramApp ?? "")" }
   /// This app came with a newer service than the one installed.
   private(set) var hasNewerService = false
+  /// Something saved here has not reached it.
+  private(set) var isBehind = false
   /// It knows only words, and would say nothing about a rule for any comment.
   private(set) var knowsOnlyWords = false
   enum YouTubeState: Equatable {
@@ -90,6 +92,8 @@ final class Replies {
   var typed: ReplyTexts?
   /// The same for the link of one reel.
   var typedLink: (text: String, rule: UUID)?
+  /// The answers to other comments, a line each.
+  var typedAuto: String?
   var form: RuleForm?
   /// The Cloudflare key is in the Keychain, because the user asked for it. Written apart, so that asking does not open the
   /// Keychain.
@@ -175,8 +179,10 @@ final class Replies {
     do { try await read(store) } catch { return state == .loading ? .stopped(.notUpdated) : state }
     let wanted = RulesPayload(texts: texts, auto: auto, rules: rules, asksToFollow: asksToFollow)
     var sent = try? await store.setting(.sentRules, as: SentRules.self)
+    isBehind = wanted != sent?.rules
     do {
       guard let service = try await service(store) else {
+        isBehind = false  // there is nowhere to send it
         youTube = Extra.youTube.isOn(defaults) ? .needsService : .off
         facebook = Extra.facebook.isOn(defaults) ? .needsService : .off
         return .notInstalled
@@ -192,9 +198,9 @@ final class Replies {
         do {
           let new = SentRules(rules: wanted, refused: try await service.push(wanted))
           try await store.set(new, for: .sentRules)
-          sent = new
+          (sent, isBehind) = (new, false)
         } catch let error as ServiceError where error != .offline {
-          sent = nil  // said below, after the log
+          (sent, isBehind) = (nil, true)  // said below, after the log
         }
       }
       let known = Set(wanted.reels.map(\.id)).subtracting(sent?.refused ?? [])
@@ -336,6 +342,36 @@ final class Replies {
     rule.link = link
     try await save(rule, in: store)
     if let now = self.typedLink, now == typedLink { self.typedLink = nil }  // else more was typed while it was saved
+  }
+
+  var hasTyped: Bool { typed != nil || typedLink != nil || typedAuto != nil }
+
+  var writtenAuto: AutoReplies {
+    var auto = auto
+    if let typedAuto { auto.commentReplies = typedAuto.components(separatedBy: "\n") }
+    return auto
+  }
+
+  /// Why what is typed cannot be saved as it is.
+  var typedProblem: String? {
+    if let problem = typed?.problems.first { return problem.text }
+    if let typedLink, ReplyLink.parse(typedLink.text) == nil { return Failure.badLink }
+    return typedAuto != nil && !writtenAuto.isGood ? Failure.badAutoReplies : nil
+  }
+
+  /// All of it, or nothing when a part is wrong.
+  func saveTyped(in store: ReelStore) async throws {
+    guard typedProblem == nil else { throw StoreError.changed }
+    if let typed { try await save(typed, in: store) }
+    if typedLink != nil { try await saveLink(in: store) }
+    if typedAuto != nil { try await saveTypedAuto(in: store) }
+  }
+
+  func saveTypedAuto(in store: ReelStore) async throws {
+    let sent = typedAuto
+    try await read(store)  // the whole of it is written, and a switch may have just been turned
+    try await save(writtenAuto, in: store)
+    if typedAuto == sent { typedAuto = nil }  // else more was typed while it was saved
   }
 
   func save(_ auto: AutoReplies, in store: ReelStore) async throws {

@@ -6,7 +6,7 @@ import os
 @testable import ReelStudio
 
 /// YouTube, as far as an upload can tell. Only its own channel sees a private video, as with the real one.
-private final class FakeYouTube: Sendable {
+final class FakeYouTube: Sendable {
   struct State {
     var arrived = 0
     var channel = "A"

@@ -30,6 +30,18 @@ private func withStore(_ body: (ReelStore) async throws -> Void) async throws {
     }
   }
 
+  @Test func onlyWhatWasOnScreenIsRenamed() async throws {
+    try await withStore { store in
+      let seen = try await store.save(draft(), at: now)
+      let renamed = try await store.rename(seen, to: "عنوان للناس")
+      #expect(renamed.reel.title == "عنوان للناس" && renamed.posts == seen.posts)
+      await #expect(throws: StoreError.changed) { try await store.rename(seen, to: "غيره") }
+      let approved = try await store.approve(renamed, at: now)
+      await #expect(throws: StoreError.notEditable) { try await store.rename(approved, to: "غيره") }
+      #expect(try await store.reels().map(\.title) == ["عنوان للناس"])
+    }
+  }
+
   @Test func approvingADeletedReelIsRefused() async throws {
     try await withStore { store in
       let seen = try await store.save(draft(), at: now)

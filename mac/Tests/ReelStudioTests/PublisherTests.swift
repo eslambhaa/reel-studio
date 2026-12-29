@@ -8,7 +8,7 @@ import os
 private let piece = Upload.piece
 
 /// Remembers orders and files, as the customer's service does.
-private final class FakeService: Sendable {
+final class FakeService: Sendable {
   struct State {
     var orders: [String: String] = [:]  // id: JSON line
     var files: [String: Int] = [:]

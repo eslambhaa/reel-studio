@@ -195,11 +195,12 @@ final class AppModel {
   }
 
   /// Copies what the service has written down since the last time.
-  func pullNumbers() async {
-    guard let store = library?.store else { return }
+  /// false: they did not come.
+  @discardableResult func pullNumbers() async -> Bool {
+    guard let store = library?.store else { return false }
     await publisher.pullYouTubeNumbers(to: store)
     await loadNumbers()
-    guard let service = try? await replies.service(store) else { return }
+    guard let service = try? await replies.service(store) else { return true }
     do {
       var since = try await store.lastNumberDay()
       for _ in 0..<20 {
@@ -218,9 +219,53 @@ final class AppModel {
       }
     } catch {
       if error as? ServiceError == .missing { numbersProblem = .oldService }
-      return  // again in half an hour
+      return false  // again in half an hour
     }
     await loadNumbers()
+    return true
+  }
+
+  // MARK: The button that brings everything up to date
+
+  private(set) var isRefreshing = false
+  /// What came of it, until it is read.
+  var news: News?
+  /// Typed, or saved here and not at the service yet.
+  var hasUnsent: Bool { replies.hasTyped || replies.isBehind }
+  /// Replies up to here were already counted for the user. Set when the app opens.
+  @ObservationIgnored private var countedUpTo: Int?
+  /// Something saved was opened again, and only its own button saves it.
+  private var hasOpenForm: Bool {
+    (screen == .newReel && newReel.isOpened) || (screen == .carousel && carousel.isOpened) || (screen == .replies && replies.form != nil)
+  }
+
+  /// Saves what is typed on the page, sends it, and brings what is new. An upload goes on after it.
+  func refresh() async {
+    guard !isRefreshing, let library else { return }
+    (isRefreshing, news) = (true, nil)
+    defer { isRefreshing = false }
+    let (hadUnsent, isMessage) = (hasUnsent, replies.typed != nil || replies.typedLink != nil)
+    do { try await replies.saveTyped(in: library.store) } catch {
+      return news = .notSaved(replies.typedProblem ?? "الحفظ مانفعش. جرّب تاني.")
+    }
+    if let leave, await !leave() { return news = .notSaved("راجع المكتوب في الصفحة، وبعدها دوس «حدّث» تاني.") }
+    if openEditor?.linkIsBad == true { return news = .notSaved(Failure.badLink) }
+    await replies.refresh(in: library.store)
+    await noteSetup()
+    handOver()
+    var hasNumbers = true
+    if case .unknown = replies.state {} else {  // without a line they would only wait
+      await publisher.look(in: library.store)
+      hasNumbers = await pullNumbers()
+    }
+    Task { await readFeed() }
+    await load()
+    let log = (try? await library.store.replyLog(limit: 5000)) ?? []
+    let came = log.filter { $0.id > countedUpTo ?? .max && $0.result != .failed }
+    countedUpTo = log.first?.id ?? countedUpTo
+    news = isStale ? .stale : .of(
+      replies, sent: hadUnsent ? (isMessage ? .message : .other) : nil, came: ReplyVisit.group(came).count,
+      missing: [hasNumbers ? nil : "الأرقام ماوصلتش، وهنجيبها لوحدنا.", hasOpenForm ? "اللي مفتوح للتعديل ليه زرار حفظ لوحده." : nil].compactMap(\.self), now: now)
   }
 
   /// Every minute for as long as the app is open, and right after the Mac wakes: this clock keeps counting during sleep.
@@ -321,6 +366,7 @@ final class AppModel {
       let library = try await opened()
       let read = try await library.store.library(at: now)
       entries = ReelEntry.group(read.reels, read.posts)
+      if countedUpTo == nil { countedUpTo = try? await library.store.lastReplyNumber() }
       unreadable = read.unreadable
       ideas = (try? await library.store.ideas()) ?? ideas
       if let done = try? await library.store.setting(.storiesDone, as: Set<UUID>.self) { storiesDone = done }
@@ -460,10 +506,17 @@ final class AppModel {
   }
 
   /// Exactly the ones that were shown. Returns those that could not be approved, and why.
-  func approveAll(_ seen: [ReelEntry]) async -> [String] {
+  func approveAll(_ seen: [ReelEntry], titles: [UUID: String] = [:]) async -> [String] {
     guard let library else { return [] }
     var left: [String] = []
-    for entry in seen {
+    for var entry in seen {
+      // First, so a reel that is refused below keeps the title that was typed.
+      if let title = titles[entry.id], title != entry.reel.title {
+        do { entry = try await library.store.rename(entry, to: title) } catch {
+          left.append("«\(entry.reel.title)»: \(Failure.text(error))")
+          continue
+        }
+      }
       var info: VideoInfo?
       if let file = library.media.url(entry.reel.videoPath), !entry.reel.isCarousel { info = try? await MediaStore.info(of: file) }
       if !([entry.reel.coverPath].compactMap(\.self) + entry.reel.slides).allSatisfy(library.media.isThere) {

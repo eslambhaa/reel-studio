@@ -90,10 +90,7 @@ extension ReelDraft {
     } else {
       found.insert(.noVideo)
     }
-    let title = reel.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    if platforms.contains(.youtube), title.isEmpty || title.count > 100 || title.contains(where: "<>".contains) {
-      found.insert(.badYouTubeTitle)
-    }
+    if platforms.contains(.youtube), YouTubeTitle.problem(reel.title) != nil { found.insert(.badYouTubeTitle) }
     let captions = platforms.isEmpty ? [reel.caption] : platforms.map(reel.caption(for:))
     if platforms.contains(.youtube), reel.caption(for: .youtube).contains(where: "<>".contains) { found.insert(.badYouTubeCaption) }
     if captions.contains(where: { $0.utf16.count > Self.captionLimit }) { found.insert(.captionTooLong) }
@@ -138,5 +135,16 @@ public enum ReplyLink {
       (url.port ?? 443) <= 65535, let ending = host.split(separator: ".").last, !(ending.first?.isNumber ?? true)
     else { return nil }
     return url
+  }
+}
+
+/// What people see on YouTube is the title of the reel.
+public enum YouTubeTitle {
+  public enum Problem: CaseIterable, Sendable { case empty, tooLong, marks }
+  public static let longest = 100
+
+  public static func problem(_ title: String) -> Problem? {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return title.isEmpty ? .empty : title.count > longest ? .tooLong : title.contains(where: "<>".contains) ? .marks : nil
   }
 }
