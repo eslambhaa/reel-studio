@@ -312,7 +312,7 @@ struct Choices<Value: Hashable>: View {
 }
 
 /// "↗ 18%". Up is good news; down is only said, not painted red.
-private struct TrendChip: View {
+struct TrendChip: View {
   let percent: Int
 
   var body: some View {
@@ -351,12 +351,13 @@ private struct LineSample: View {
 }
 
 /// This period as a line over a shade, and the one before it in dots. The day under the pointer says both numbers.
-private struct TrendChart: View {
+struct TrendChart: View {
   static let solid = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
   static let dots = StrokeStyle(lineWidth: 2, lineCap: .round, dash: [0.1, 5])
   static let faint = 0.7
   let series: Stats.Series
   let name: String
+  var height: CGFloat = 280
   @State private var hovered: Date?
   @Environment(\.colorScheme) private var scheme
   @Environment(\.appTheme) private var theme
@@ -409,7 +410,7 @@ private struct TrendChart: View {
         }
       }
     }
-    .frame(height: 280)
+    .frame(height: height)
     .environment(\.layoutDirection, .leftToRight)  // time goes left to right, as in every chart people know
     .accessibilityLabel("رسم \(name)")
   }

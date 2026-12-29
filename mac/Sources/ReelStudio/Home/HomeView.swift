@@ -6,41 +6,135 @@ struct HomeView: View {
 
   var body: some View {
     let now = model.now
-    HStack {
+    HStack(spacing: 12) {
       PageHeader(Screen.home.title, ArabicDate.day(now))
       Spacer()
+      if model.replies.state.isConnected {
+        Button("رد جديد") {
+          if model.replies.form == nil { model.replies.form = RuleForm() }
+          Task { await model.show(.replies) }
+        }
+        .buttonStyle(QuietButton())
+      }
       if !model.entries.isEmpty { NewReelButton(model: model) }
     }
+    .task { await model.loadNumbers() }
     UpdateRow(model: model)
     SetupCard(model: model)
+    HomeAlerts(model: model)
+    if !model.replies.rules.isEmpty { TodayRow(model: model) }
+    HomeResults(model: model)
     if model.entries.isEmpty {
       EmptyHomeView(model: model)
     } else {
       let summary = HomeSummary(reels: model.reels, posts: model.posts, now: now)
-      Columns {
-        Card("اللي جاي", .calendar) { PostRows(model: model, items: summary.upcoming, empty: "مفيش ريلز مجدولة.") }
-        Card("محتاجك", .bell) {
-          StoryRows(model: model)
-          if model.storiesToShare.isEmpty || !summary.needsYou.isEmpty {
-            PostRows(model: model, items: summary.needsYou, empty: "مفيش حاجة مستنياك.")
-          }
-          if let waiting = summary.needsYou.first(where: { $0.status == .awaitingApproval }) {
-            Button("راجع ووافق") { Task { await model.show(.reel(waiting.reel.id)) } }.buttonStyle(QuietButton())
-          }
+      let week = summary.week(now: now)
+      let results = ReelResult.all(model.numbers, entries: model.entries)
+      if results.isEmpty { NextCard(model: model, summary: summary) } else {
+        Columns(ratio: 1) {
+          ReelResultCard(model: model, results: results)
+          NextCard(model: model, summary: summary)
         }
       }
-      ForEach(Array(Set(model.publisher.problems.values).union(model.publisher.youTubeProblems.values)).sorted { $0.text < $1.text }, id: \.self) { problem in
-        WarningRow(text: problem.text)
-      }
-      // Silent stops are how a customer loses people, so it is on the first page.
-      if !model.replies.rules.isEmpty { RepliesStatus(model: model) }
-      Card("الـ 7 أيام الجاية", .calendar) { Week(model: model, days: summary.week(now: now)) }
+      let hasIdea = model.ideas.contains { idea in !idea.isDone && week.contains { Idea.name(of: $0.date) == idea.day } }
+      if hasIdea || week.contains(where: { !$0.reels.isEmpty }) { Card("الـ 7 أيام الجاية", .calendar) { Week(model: model, days: week) } }
     }
   }
 }
 
+/// What stops reels or replies, each with its way out. Silent stops are how a customer loses people.
+private struct HomeAlerts: View {
+  let model: AppModel
+
+  var body: some View {
+    let problems = Set(model.publisher.problems.values).union(model.publisher.youTubeProblems.values).sorted { $0.text < $1.text }
+    ForEach(problems, id: \.self) { problem in
+      HStack(spacing: 12) {
+        WarningRow(text: problem.text)
+        if problem.isInAccounts { Button("افتح الحسابات") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton()) }
+      }
+    }
+    let replies = model.replies
+    if !replies.rules.isEmpty, replies.state.words(now: model.now).fix != nil || replies.hasNewerService { RepliesStatus(model: model) }
+  }
+}
+
+/// Since midnight.
+private struct TodayRow: View {
+  let model: AppModel
+
+  var body: some View {
+    let today = Today(model.recentReplies, model.numbers, now: model.now)
+    let words = model.replies.state.words(now: model.now)
+    HStack(spacing: 26) {
+      Text("النهارده").font(.plex(15, .semibold)).accessibilityAddTraits(.isHeader)
+      if let comments = today.comments { number(comments, "كومنت جديد") }
+      number(today.replies, "رد اتبعت")
+      number(today.files, "ملف وصل")
+      Spacer(minLength: 0)
+      if words.fix == nil {
+        Button { Task { await model.show(.replies) } } label: { words.badge }.buttonStyle(.bare(999)).help(words.detail).accessibilityLabel("\(words.title). افتح الردود")
+      }
+    }
+    .foregroundStyle(.token(.fg)).padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).card()
+  }
+
+  private func number(_ count: Int, _ what: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
+      Text(count.shown).font(.plex(18, .semibold))
+      Text(what).font(.plex(15)).foregroundStyle(.token(.muted))
+    }
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// What is waiting and what is coming. When there is nothing, what would be good to do.
+private struct NextCard: View {
+  let model: AppModel
+  let summary: HomeSummary
+
+  var body: some View {
+    let stories = !model.storiesToShare.isEmpty
+    if summary.upcoming.isEmpty && summary.needsYou.isEmpty && !stories {
+      Card("خطوتك الجاية", .calendar) {
+        step("مفيش ريل مجدول", model.bestTime.verdict == .clear ? model.bestTime.when.map { "ريلزك بتجيب أكتر \($0)" } : nil) {
+          Button("جدول ريل") { Task { await model.show(.newReel) } }
+        }
+        let drafts = model.entries.filter { $0.status == .draft }
+        if let draft = drafts.first {
+          Rectangle().fill(.token(.border)).frame(height: 1)
+          step(drafts.count == 1 ? "عندك مسودة ما خلصتش" : "عندك \(drafts.count) مسودات ما خلصوش", draft.reel.title) {
+            Button("كمّل") { Task { await model.show(.reel(draft.id)) } }.accessibilityLabel("كمّل \(draft.reel.title)")
+          }
+        }
+      }
+    } else {
+      Card("اللي جاي", .calendar) {
+        StoryRows(model: model)
+        // What waits for the user first: nothing else moves it.
+        PostRows(model: model, items: summary.needsYou + summary.upcoming, empty: "مفيش ريلز مجدولة.")
+        if let waiting = summary.needsYou.first(where: { $0.status == .awaitingApproval }) {
+          Button("راجع ووافق") { Task { await model.show(.reel(waiting.reel.id)) } }.buttonStyle(QuietButton())
+        }
+      }
+    }
+  }
+
+  private func step(_ title: String, _ detail: String?, @ViewBuilder button: () -> some View) -> some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 0) {
+        Text(title).font(.plex(15))
+        if let detail { Text(detail).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(2) }
+      }
+      Spacer(minLength: 0)
+      button().buttonStyle(QuietButton())
+    }
+    .frame(minHeight: 60)
+  }
+}
+
 private struct PostRows: View {
-  static let limit = 5
+  static let limit = 4
   let model: AppModel
   let items: [HomeSummary.Item]
   let empty: String
