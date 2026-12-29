@@ -20,12 +20,18 @@ extension BestTime {
     ArabicDate.weekday(Date(timeIntervalSince1970: 1_798_977_600 + Double(weekday - 1) * 86400), calendar: NumberDay.calendar)
   }
 
+  /// "يوم الخميس بالليل"
+  var when: String? {
+    let parts = [bestDay.map { "يوم \(Self.dayName($0))" }, bestPart?.title].compactMap(\.self)
+    return parts.isEmpty ? nil : parts.joined(separator: " ")
+  }
+
   var text: String {
     switch verdict {
     case .few: "لسه بدري. عندنا \(reels) من 12 ريل عدّى عليهم 3 أيام. بعدها نقدر نفرّق بين ميعاد كويس وصدفة."
     case .same: "مفيش ميعاد كسبان بوضوح عندك، فانزل في الوقت اللي يناسبك. أول ثانيتين في الفيديو بيفرقوا أكتر من الساعة."
     case .clear:
-      "ريلزك بتجيب أكتر لما تنزل \([bestDay.map { "يوم \(Self.dayName($0))" }, bestPart?.title].compactMap(\.self).joined(separator: " ")). \(bestPart == nil ? "" : "هتلاقي الميعاد ده جاهز وانت بتجدول.")"
+      "ريلزك بتجيب أكتر لما تنزل \(when ?? ""). \(bestPart == nil ? "" : "هتلاقي الميعاد ده جاهز وانت بتجدول.")"
     }
   }
 }

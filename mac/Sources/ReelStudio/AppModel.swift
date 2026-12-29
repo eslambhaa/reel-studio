@@ -155,6 +155,7 @@ final class AppModel {
   private(set) var filesSent: [Date] = []
   /// When reels do best here. Worked out when the numbers change, not on every drawing.
   private(set) var bestTime = BestTime(AccountNumbers(), now: .now)
+  private(set) var home: HomeNumbers?
   /// The talk about the numbers. Kept until the app closes, and nowhere else.
   var talk: [CaptionWriter.Line] = []
   /// Kept here, so opening another form does not lose it.
@@ -181,8 +182,15 @@ final class AppModel {
     guard let store = library?.store, let read = try? await store.numbers(at: .now) else { return }
     numbers = read
     bestTime = BestTime(read, now: .now)
-    recentReplies = (try? await store.replyLog(since: .now.addingTimeInterval(-91 * 86400))) ?? []
+    await loadReplies()
     filesSent = (try? await store.filesSent(since: Date(timeIntervalSince1970: 0))) ?? []
+    let (files, entries, log) = (filesSent, entries, recentReplies)
+    home = await Task.detached { HomeNumbers(read, files: files, entries: entries, log: log, now: .now) }.value
+  }
+
+  private func loadReplies() async {
+    guard let log = try? await library?.store.replyLog(since: .now.addingTimeInterval(-91 * 86400)), log != recentReplies else { return }
+    recentReplies = log
   }
 
   /// Copies what the service has written down since the last time.
@@ -233,6 +241,7 @@ final class AppModel {
     every(.seconds(60)) { model in
       while model.library == nil { try? await Task.sleep(for: .seconds(1)) }
       if let store = model.library?.store { await model.replies.refresh(in: store) }
+      await model.loadReplies()
       await model.noteSetup()
     }
     every(.seconds(1800)) { model in
