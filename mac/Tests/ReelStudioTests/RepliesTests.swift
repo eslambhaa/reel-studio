@@ -505,4 +505,53 @@ extension FakeHTTP {
       #expect(!replies.rules[0].isOn && replies.rules[0].link.absoluteString == "https://example.com/new")
     }
   }
+
+  /// The button, Meta's page, and back.
+  @Test func theButtonOpensMetaAndWaitsForTheYes() async throws {
+    let fake = service { call, count in
+      switch call.name {
+      case "PUT /login": .json(#"{"ok": true, "url": "https://www.facebook.com/dialog/oauth?state=x"}"#)
+      case "GET /login": .json(#"{"ok": true, "state": "\#(count < 3 ? "waiting" : "done")", "name": "creator", "error": null, "choices": []}"#)
+      default: nil
+      }
+    }
+    try await withReplies(fake) { replies, store, secrets in
+      let model = AppModel(replies: replies, publisher: Publisher(replies: replies, secrets: secrets, http: fake.http)) { throw CancellationError() }
+      var opened: [URL] = [], isDone = false
+      let login = MetaLogin(open: { opened.append($0) }, pause: {})
+      login.secrets[.instagram] = "s"
+      login.start(.instagram, app: MetaApp(appId: "11", appSecret: "s", configId: "22"), model, store) { isDone = true }
+      #expect(login.waiting == .instagram)
+      await login.settle()
+      #expect(opened.map { $0.host() } == ["www.facebook.com"] && isDone && login.waiting == nil && login.failure == nil)
+      #expect(login.secrets[.instagram] == nil, "the service has it now")
+    }
+  }
+
+  @Test func theUserChoosesOnePageOrHearsWhyNot() async throws {
+    let isNo = OSAllocatedUnfairLock(initialState: false)
+    let fake = service { call, _ in
+      switch call.name {
+      case "PUT /login": .json(#"{"ok": true, "url": "https://www.facebook.com/x"}"#)
+      case "GET /login" where isNo.withLock { $0 }: .json(#"{"ok": true, "state": "failed", "name": null, "error": "cancelled", "choices": []}"#)
+      case "GET /login": .json(#"{"ok": true, "state": "choose", "name": null, "error": null, "choices": [{"id": "900", "name": "أ"}, {"id": "901", "name": "ب"}]}"#)
+      default: nil
+      }
+    }
+    try await withReplies(fake) { replies, store, secrets in
+      let model = AppModel(replies: replies, publisher: Publisher(replies: replies, secrets: secrets, http: fake.http)) { throw CancellationError() }
+      let login = MetaLogin(open: { _ in }, pause: {})
+      login.start(.facebook, app: nil, model, store)
+      await login.settle()
+      #expect(login.waiting == .facebook && login.choices.map(\.id) == ["900", "901"])
+      login.choose(login.choices[1], model, store)
+      await login.settle()
+      #expect(await fake.calls.last { $0.name == "PUT /login-choice" }?.body == #"{"id":"901"}"#)
+      #expect(login.waiting == nil && login.choices.isEmpty)
+      isNo.withLock { $0 = true }
+      login.start(.facebook, app: nil, model, store)
+      await login.settle()
+      #expect(login.failure?.place == .facebook && login.waiting == nil)
+    }
+  }
 }

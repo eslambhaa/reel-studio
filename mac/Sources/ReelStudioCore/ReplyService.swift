@@ -51,8 +51,13 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   }
   /// How many words it answers.
   public let reels: Int
+  /// The customer's apps at Meta that need only the button to connect again.
+  public let apps: [Platform: String]
+  /// The one Instagram is on, however it was connected.
+  public let instagramApp: String?
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page, youtube, pageReplies, pageSigned }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page, youtube, pageReplies, pageSigned, logins, app }
+  private struct Logins: Decodable { let instagram, facebook: String? }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -77,34 +82,10 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     isPageSigned = try values.decodeIfPresent(Bool.self, forKey: .pageSigned) ?? isConnected
     pageReplies = try values.decodeIfPresent(PageReplies.self, forKey: .pageReplies)
     reels = try values.decode(Int.self, forKey: .reels)
+    let logins = try values.decodeIfPresent(Logins.self, forKey: .logins)
+    apps = [.instagram: logins?.instagram, .facebook: logins?.facebook].compactMapValues(\.self)
+    instagramApp = try values.decodeIfPresent(String.self, forKey: .app)
   }
-}
-
-/// What the user copies from Meta.
-public struct InstagramKeys: Sendable {
-  public var token, appSecret, appID, userID: String
-
-  public init(token: String = "", appSecret: String = "", appID: String = "", userID: String = "") {
-    (self.token, self.appSecret, self.appID, self.userID) = (token, appSecret, appID, userID)
-  }
-
-  /// Meta has two kinds of keys, each with its own address. This kind needs the two numbers too, and it is the only one
-  /// an app made since late 2026 can get.
-  public var isFacebook: Bool { !trimmed(token).hasPrefix("IG") }
-
-  public var isComplete: Bool {
-    let needed = [token, appSecret] + (isFacebook ? [appID, userID] : [])
-    return needed.allSatisfy { !trimmed($0).isEmpty }
-  }
-
-  fileprivate var body: [String: String] {
-    [
-      "host": isFacebook ? "graph.facebook.com" : "graph.instagram.com", "token": trimmed(token),
-      "appSecret": trimmed(appSecret), "appId": trimmed(appID), "userId": trimmed(userID),
-    ]
-  }
-
-  private func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
 /// A post that is already on the account.
@@ -172,13 +153,6 @@ public struct ReplyService: Sendable {
     let _: Fine = try await call("DELETE", "person", query: [URLQueryItem(name: "username", value: username)])
   }
 
-  /// Returns the name of the account.
-  public func connect(_ keys: InstagramKeys) async throws(ServiceError) -> String {
-    struct Connected: Decodable { let username: String }
-    let connected: Connected = try await call("PUT", "connection", keys.body)
-    return connected.username
-  }
-
   public func disconnect() async throws(ServiceError) { let _: Fine = try await call("DELETE", "connection") }
 
   /// The newest 50.
@@ -221,16 +195,6 @@ public struct ReplyService: Sendable {
   }
 
   // MARK: Publishing
-
-  /// Returns the name of the page.
-  /// `appSecret`: only for a page on another app of Meta's than Instagram.
-  public func connectFacebook(token: String, page: String, appSecret: String = "") async throws(ServiceError) -> String {
-    struct Connected: Decodable { let name: String }
-    let trim = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    let connected: Connected = try await call(
-      "PUT", "facebook", ["token": trim(token), "pageId": trim(page)].merging(trim(appSecret).isEmpty ? [:] : ["appSecret": trim(appSecret)]) { $1 })
-    return connected.name
-  }
 
   public func disconnectFacebook() async throws(ServiceError) { let _: Fine = try await call("DELETE", "facebook") }
 
@@ -281,7 +245,7 @@ public struct ReplyService: Sendable {
   private struct Fine: Decodable { let ok: Bool }
   private struct Refusal: Decodable { let error: String }
 
-  private func call<Result: Decodable>(
+  func call<Result: Decodable>(
     _ method: String, _ path: String, _ json: (any Encodable)? = nil, query: [URLQueryItem] = [],
     data body: Data? = nil, until: Date? = nil
   ) async throws(ServiceError) -> Result {

@@ -161,23 +161,13 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
     #expect(await fake.calls.map(\.path) == ["/log?after=7"])
   }
 
-  @Test func connectsWithTheRightAddressForTheKey() async throws {
-    let (service, fake) = service { _, _ in .json(#"{"ok": true, "username": "creator", "live": false}"#) }
-    #expect(try await service.connect(InstagramKeys(token: " IGabc ", appSecret: "s", appID: "", userID: "")) == "creator")
-    _ = try await service.connect(InstagramKeys(token: "EAAabc", appSecret: "s", appID: "5", userID: "100"))
-    let bodies = await fake.calls.map(\.body)
-    #expect(bodies[0].contains("graph.instagram.com") && bodies[0].contains(#""IGabc""#))
-    #expect(bodies[1].contains("graph.facebook.com") && bodies[1].contains(#""100""#))
-  }
-
   @Test func saysWhatWentWrongWithoutTheKeys() async throws {
     for (answer, error): (FakeHTTP.Answer, ServiceError) in [
       (.offline, .offline), (.json("", 403), .wrongKey), (.json("<html>", 502), .broken),
       (.json(#"{"ok": false, "error": "expired"}"#, 400), .refused("expired")), (.json("[]"), .notOurs),
     ] {
       let (service, _) = service { _, _ in answer }
-      let keys = InstagramKeys(token: "IGsecret", appSecret: "hidden", appID: "", userID: "")
-      await #expect(throws: error) { try await service.connect(keys) }
+      await #expect(throws: error) { try await service.beginLogin(.instagram, app: MetaApp(appId: "11", appSecret: "hidden")) }
     }
   }
 }

@@ -67,7 +67,7 @@ private struct OneField: View {
 }
 
 /// Every field of the real pages, three letters each.
-@MainActor @Test(arguments: ["new", "reel", "carousel", "ideas", "replies", "facebook", "youtube", "setup"])
+@MainActor @Test(arguments: ["new", "reel", "carousel", "ideas", "replies", "instagram", "facebook", "youtube", "setup"])
 func everyFieldKeepsTheKeyboard(page: String) async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -96,15 +96,23 @@ func everyFieldKeepsTheKeyboard(page: String) async throws {
     await model.noteSetup()
     await model.confirmAccount()
     await model.show(.setup)
-  default:
-    model.wantedForm = .facebook
-    await model.show(.accounts)
+  default: await model.show(.accounts)
   }
+  // The first screen with something to type.
+  let ways = [Guide.instagram, .facebook]
+  for way in ways { model.metaLogin.goBack(to: .address, way) }
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 1280, height: 2400), styleMask: [], backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false
   defer { window.close() }
-  let root = NSHostingView(rootView: page == "youtube" ? AnyView(YouTubeForm(model: model, store: store)) : AnyView(RootView(model: model)))
+  let form: AnyView? =
+    switch page {
+    case "youtube": AnyView(YouTubeForm(model: model, store: store))
+    case "instagram": AnyView(ConnectGuide(model: model, store: store, place: .instagram))
+    case "facebook": AnyView(ConnectGuide(model: model, store: store, place: .facebook))
+    default: nil
+    }
+  let root = NSHostingView(rootView: form ?? AnyView(RootView(model: model)))
   window.contentView = root
   func fields() -> [NSView] {
     func all(_ view: NSView) -> [NSView] {

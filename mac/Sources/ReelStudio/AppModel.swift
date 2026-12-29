@@ -160,6 +160,7 @@ final class AppModel {
   var talk: [CaptionWriter.Line] = []
   /// Kept here, so opening another form does not lose it.
   let youTubeSignIn = YouTubeSignIn()
+  let metaLogin = MetaLogin()
   private(set) var ideas: [Idea] = []
   /// What the replies did in the longest period, for the way from a comment to the file.
   private(set) var recentReplies: [ReplyLogEntry] = []
@@ -252,12 +253,19 @@ final class AppModel {
     every(.seconds(6 * 3600)) { await $0.readFeed() }
   }
 
+  /// Instagram is connected, and nothing has been heard from it yet: its signals are set up at Meta after that.
+  var needsSignals: Bool {
+    guard case .unconfirmed(let isSubscribed) = replies.state else { return false }
+    return !isSubscribed || metaLogin.repliesAsked != replies.signalsKey
+  }
+
   /// To where something is put right: the guide until Instagram was connected once, and then the accounts page.
   func open(_ fix: Replies.State.Fix) async {
+    if fix == .signals { metaLogin.restartReplies() }  // nothing has come since, so they are gone through again
     // Only while the guide stands at that very step: it never goes back to one that is over.
     let isInGuide =
       switch (fix, setup.current) {
-      case (.install, .account?), (.install, .service?), (.connect, .account?), (.connect, .service?), (.connect, .instagram?): true
+      case (.install, .account?), (.install, .service?), (.connect, .account?), (.connect, .service?), (.connect, .instagram?), (.signals, .test?): true
       default: false
       }
     if hasReadSetup && isInGuide { return await show(.setup) }

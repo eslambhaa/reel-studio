@@ -64,7 +64,12 @@ final class Replies {
   /// Rules the service does not have: it would not take the word or the link.
   private(set) var refused: Set<UUID> = []
   /// What the user gives Meta: two addresses and a word. nil before installing.
-  private(set) var forMeta: (webhook: String, privacy: String, word: String)?
+  private(set) var forMeta: (webhook: String, privacy: String, connected: String, word: String)?
+  /// The customer's apps at Meta, as the service knows them.
+  private(set) var apps: [Platform: String] = [:]
+  private(set) var instagramApp: String?
+  /// The signals are set up once for the service on an app: another of either has to be done again.
+  var signalsKey: String { "\(forMeta?.connected ?? "") \(instagramApp ?? "")" }
   /// This app came with a newer service than the one installed.
   private(set) var hasNewerService = false
   /// It knows only words, and would say nothing about a rule for any comment.
@@ -92,7 +97,6 @@ final class Replies {
   private static let keepsKey = "keepsCloudflareKey"
   /// Pasted and not used yet. In memory only, and here for the same reason: the page they are on changes by itself.
   var typedCloudflareKey = ""
-  var typedKeys = InstagramKeys()
 
   static let logOnScreen = 100
   /// The service looks every five minutes.
@@ -157,7 +161,7 @@ final class Replies {
     guard let url = try await store.setting(.serviceAddress, as: URL.self) else { return nil }
     guard let keys = try keys() else { throw SecretError(status: errSecItemNotFound) }
     let address = url.absoluteString
-    forMeta = ("\(address)/webhook", "\(address)/privacy", keys.verify)
+    forMeta = ("\(address)/webhook", "\(address)/privacy", "\(address)/connected", keys.verify)
     return ReplyService(url: url, syncKey: keys.sync, http: http)
   }
 
@@ -180,6 +184,7 @@ final class Replies {
       let status = try await service.status()
       hasNewerService = status.version < bundledVersion ?? 0
       knowsOnlyWords = status.version < 8
+      (apps, instagramApp) = (status.apps, status.instagramApp)
       if let now = try? await youTube(status, service) { youTube = now }  // else as it was, and again in a minute
       if let now = try? await facebook(status, service) { facebook = now }
       try await store.know(status.accounts)
@@ -429,6 +434,7 @@ final class Replies {
       try await service.disconnectYouTube()
       try await service.disconnectFacebook()
       try await service.disconnect()
+      try await service.forgetLogins()
     } catch ServiceError.missing {
       try await store.loseService(at: .now)  // deleted: nothing more goes out from there
     } catch {
@@ -438,11 +444,6 @@ final class Replies {
     try await store.approveAgain(taken, at: .now)
     try await store.forgetUploads()
     try await store.set(String?.none, for: .serviceStore)
-  }
-
-  func connect(_ keys: InstagramKeys, in store: ReelStore) async throws {
-    try await inTurn { _ = try await self.service(store)?.connect(keys) }
-    await refresh(in: store)
   }
 
   func disconnect(in store: ReelStore) async throws {

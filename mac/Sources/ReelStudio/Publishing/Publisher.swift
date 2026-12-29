@@ -112,10 +112,8 @@ final class Publisher {
       let (name, orders) = try await service.orders()
       try await store.absorb(orders, from: name, at: now)
       let status = try await service.status()
-      connected = status.accounts
+      note(status)
       try await store.know(connected)
-      facebookName = status.facebook
-      facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
       let listed = Set(orders.map(\.id))
       for entry in waiting {
         // As it is after what was just heard.
@@ -651,13 +649,16 @@ final class Publisher {
     return id
   }
 
-  func facebookPages(token: String) async throws -> [FacebookPage] { try await FacebookPage.all(for: token, http: http) }
+  /// What is connected now, without waiting for the next minute.
+  func look(in store: ReelStore) async {
+    guard let status = try? await replies.service(store)?.status() else { return }
+    note(status)
+    try? await store.know(connected)
+  }
 
-  func connectFacebook(token: String, page: String, appSecret: String = "", in store: ReelStore) async throws {
-    guard let service = try await replies.service(store) else { throw ServiceError.notOurs }
-    facebookName = try await service.connectFacebook(token: token, page: page, appSecret: appSecret)
-    facebook = .on
-    await replies.refresh(in: store)
+  private func note(_ status: ReplyStatus) {
+    (connected, facebookName) = (status.accounts, status.facebook)
+    facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
   }
 
   func disconnectFacebook(in store: ReelStore) async throws {

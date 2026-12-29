@@ -17,7 +17,6 @@ enum SetupLinks {
   }()
   static let cloudflareAccount = URL(string: "https://dash.cloudflare.com/sign-up")!
   static let meta = URL(string: "https://developers.facebook.com/apps/")!
-  static let explorer = URL(string: "https://developers.facebook.com/tools/explorer/")!
 }
 
 /// Puts the service on the user's Cloudflare account.
@@ -74,68 +73,6 @@ struct ServiceForm: View {
       (failure, isWorking) = (nil, true)
       do {
         try await job()
-        await model.noteSetup()
-        onDone()
-      } catch { failure = Failure.setup(error) }
-      isWorking = false
-    }
-  }
-}
-
-/// Connects the user's Instagram through an app of their own at Meta.
-struct InstagramForm: View {
-  let model: AppModel
-  let store: ReelStore
-  var onCancel: (() -> Void)?
-  var onDone: () -> Void = {}
-  @State private var failure: String?
-  @State private var isWorking = false
-
-  private var keys: InstagramKeys { model.replies.typedKeys }
-
-  var body: some View {
-    let typed = Bindable(model.replies).typedKeys
-    VStack(alignment: .leading, spacing: 12) {
-      if let forMeta = model.replies.forMeta {
-        Note("التلات حاجات دول هتلصقهم في صفحة تطبيقك عند Meta:")
-        CopyRow(title: "عنوان الإشعارات", value: forMeta.webhook)
-        CopyRow(title: "كلمة التأكيد", value: forMeta.word, isSecret: true)
-        CopyRow(title: "عنوان سياسة الخصوصية", value: forMeta.privacy)
-        Note("وهات منها دول:")
-      }
-      SecretField(title: "مفتاح إنستجرام", text: typed.token)
-      SecretField(title: "المفتاح السري للتطبيق", text: typed.appSecret)
-      if keys.isFacebook {
-        LabeledField(title: "رقم التطبيق", text: typed.appID, isLatin: true)
-        LabeledField(title: "رقم حساب إنستجرام", text: typed.userID, isLatin: true)
-      }
-      Note("المفاتيح بتتقفل بتشفير على حسابك انت. مش بتوصل لحد تاني.")
-      if let missing = Self.missing(keys) { Note(missing) }
-      if let failure { WarningRow(text: failure, isBad: true) }
-      HStack(spacing: 12) {
-        Button("اربط إنستجرام") { connect() }.buttonStyle(PrimaryButton()).disabled(!keys.isComplete)
-        Button("افتح صفحة Meta") { NSWorkspace.shared.open(SetupLinks.meta) }.buttonStyle(QuietButton())
-        if let onCancel { Button("إلغاء", action: onCancel).buttonStyle(QuietButton()) }
-      }
-      if isWorking { Working() }
-    }
-    .disabled(isWorking)
-  }
-
-  /// Why the button is off, once something is typed. nil: nothing to say.
-  static func missing(_ keys: InstagramKeys) -> String? {
-    let numbers = keys.isFacebook ? [(keys.appID, "رقم التطبيق"), (keys.userID, "رقم حساب إنستجرام")] : []
-    let fields = [(keys.token, "مفتاح إنستجرام"), (keys.appSecret, "المفتاح السري")] + numbers
-    let empty = fields.filter { $0.0.allSatisfy(\.isWhitespace) }.map(\.1)
-    return empty.isEmpty || empty.count == fields.count ? nil : "لسه مش مربوط. فاضل: \(empty.joined(separator: "، "))."
-  }
-
-  private func connect() {
-    Task {
-      (failure, isWorking) = (nil, true)
-      do {
-        try await model.replies.connect(keys, in: store)
-        model.replies.typedKeys = InstagramKeys()
         await model.noteSetup()
         onDone()
       } catch { failure = Failure.setup(error) }
