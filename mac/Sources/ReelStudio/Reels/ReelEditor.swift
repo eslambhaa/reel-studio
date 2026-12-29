@@ -204,14 +204,15 @@ final class ReelEditor {
   }
 
   /// The files go to the Trash after the reel is gone from the database.
-  func delete(discardFiles: ((UUID) throws -> Void)? = nil) async -> Bool {
+  /// `isOut`: the user knows that it is out, and that what is on the platforms stays there.
+  func delete(isOut: Bool = false, discardFiles: ((UUID) throws -> Void)? = nil) async -> Bool {
     await work {
       _ = await saving?.value
       isFrozen = true
       defer { isFrozen = false }
       // Also one that was only opened again: its video may still be at the service.
-      if !entry.isOut, entry.posts.contains(where: { [.scheduled, .awaitingApproval].contains($0.status) }) { try await recall(entry, false) }
-      if entry.isOut { try await library.store.forget(entry.id) } else { try await library.store.delete(entry.id) }
+      if !isOut, entry.posts.contains(where: { [.scheduled, .awaitingApproval].contains($0.status) }) { try await recall(entry, false) }
+      if isOut { try await library.store.forget(entry.id) } else { try await library.store.delete(entry.id) }
       isDeleted = true
       try? (discardFiles ?? library.media.remove)(entry.id)
     }

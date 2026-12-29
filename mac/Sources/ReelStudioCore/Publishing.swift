@@ -271,9 +271,16 @@ extension ReelStore {
 
   /// It is no longer on the platform.
   public func markRemoved(_ id: UUID) throws {
-    try change(id) { post in
-      guard post.status == .published else { throw StoreError.changed }
+    try database.transaction {
+      guard var post = try storedPost(id), post.status == .published else { throw StoreError.changed }
+      // Or home would show it as a reel from outside the app. What the account had each day stays.
+      if let media = post.delivery.externalID {
+        try database.run("DELETE FROM media_numbers WHERE media = ?", [.text(media)])
+        try database.run("DELETE FROM account_media WHERE id = ?", [.text(media)])
+      }
+      try database.run("DELETE FROM youtube_uploads WHERE post_id = ?", [.text(id.uuidString)])
       (post.delivery.failure, post.delivery.externalID, post.delivery.url) = (Post.removed, nil, nil)
+      try write(post)
     }
   }
 
@@ -282,7 +289,7 @@ extension ReelStore {
     try database.transaction {
       let posts = try posts().filter { $0.reelID == id }
       guard !posts.isEmpty, !posts.contains(where: { [.publishing, .unknown].contains($0.status) }) else { throw StoreError.notEditable }
-      guard !posts.contains(where: { $0.status == .scheduled }) else { throw StoreError.handedOver }
+      guard !posts.contains(where: { $0.status == .scheduled && $0.platform.isAutomatic }) else { throw StoreError.handedOver }
       try database.run("DELETE FROM reels WHERE id = ?", [.text(id.uuidString)])
     }
   }

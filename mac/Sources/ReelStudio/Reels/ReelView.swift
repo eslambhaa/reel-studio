@@ -138,7 +138,7 @@ struct ReelView: View {
     .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
     .sheet(isPresented: $isRemoving) {
-      DeleteSheet(model: model, entry: editor.entry, library: editor.library, forget: { await editor.delete() }) { isRemoving = false }
+      DeleteSheet(model: model, entry: editor.entry, library: editor.library, forget: { await editor.delete(isOut: true) }) { isRemoving = false }
     }
     .sheet(item: $checking) { going in
       TitleSheet(picture: editor.library.media.picture(of: editor.entry.reel), now: going == .now ? editor.draft.platforms.filter(\.isAutomatic).names : nil, title: editor.draft.reel.title) { title in

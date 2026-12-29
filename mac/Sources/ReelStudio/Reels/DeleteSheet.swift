@@ -25,7 +25,8 @@ struct DeleteSheet: View {
   }
   private var going: [Post] { out.filter { $0.canBeRemoved && chosen.contains($0.platform) } }
   /// Something of it is still on its way.
-  private var mustStay: Bool { entry.posts.contains { [.scheduled, .publishing, .unknown].contains($0.status) } }
+  private var mustStay: Bool { entry.posts.contains { [.publishing, .unknown].contains($0.status) || ($0.status == .scheduled && $0.platform.isAutomatic) } }
+  private var staysOut: Bool { out.count > going.count }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -46,7 +47,9 @@ struct DeleteSheet: View {
         if mustStay {
           Note("مش هينفع يتشال من التطبيق دلوقتي: فيه منصة لسه ما خلصتش.").frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
         } else {
-          SwitchRow(title: "شيله من التطبيق كمان", detail: "الرد التلقائي عليه هيقف، والفيديو هيروح لسلة المهملات.", isOn: $leavesApp)
+          SwitchRow(
+            title: going.isEmpty ? "شيله من التطبيق" : "شيله من التطبيق كمان",
+            detail: "الرد التلقائي عليه هيقف، والفيديو هيروح لسلة المهملات.\(staysOut ? " اللي ما اتمسحش من المنصات هيفضل ظاهر للناس." : "")", isOn: $leavesApp)
         }
       }
       .disabled(isWorking)

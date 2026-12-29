@@ -289,6 +289,11 @@ test("a reel of ours is deleted from the page, with the page's own key", async (
   answer = (c) => (c.name === "DELETE 888" ? Response.json({ success: true }) : null);
   assert.deepEqual(await remove(), { ok: true });
   assert.deepEqual(deletes(), [["888", "Bearer PAGE900"]]);
+  // The service no longer answers on it.
+  await send("PUT", "/rules", { texts, reels: [{ ...reel(), id: "r".repeat(36), pageIds: [] }] });
+  env.DB.sqlite.exec(`UPDATE posts SET reel = '${REEL}'`);
+  await on([reel({ pageIds: [] })]);
+  assert.deepEqual(JSON.parse(env.DB.sqlite.prepare("SELECT value FROM settings WHERE key = 'rules'").get().value).reels[0].pageIds, []);
 });
 
 test("nothing is deleted that this service did not publish on this page", async () => {
@@ -307,6 +312,15 @@ test("a reel that is already gone is gone, and one that is still there is not ca
   assert.deepEqual(await remove(), { ok: true });
   answer = (c) => (c.name === "GET 900/video_reels" ? refusal(1) : null);
   assert.deepEqual(await remove(), { ok: false, error: "refused" });  // nobody can say
+  // Meta's bad minute, and a page with more reels than are listed.
+  answer = (c) => (c.name === "DELETE 888" ? refusal(2, 500) : c.name === "GET 900/video_reels" ? Response.json({ data: [] }) : null);
+  assert.deepEqual(await remove(), { ok: false, error: "unreachable" });
+  answer = (c) => (c.name === "GET 900/video_reels" ? Response.json({ data: Array.from({ length: 100 }, (_, n) => ({ id: String(n) })), paging: { next: "x", cursors: { after: "a" } } }) : null);
+  assert.deepEqual(await remove(), { ok: false, error: "refused" });
+  // Whose it is was not written down, so another page's list proves nothing.
+  env.DB.sqlite.exec("UPDATE posts SET account = NULL");
+  answer = (c) => (c.name === "GET 900/video_reels" ? Response.json({ data: [] }) : null);
+  assert.deepEqual(await remove(), { ok: false, error: "refused" });
 });
 
 test("says why a reel was not deleted", async () => {

@@ -26,7 +26,10 @@ import Testing
       let post = entry.posts[0]
       let before = try await store.replyRules()
       #expect(post.status == .published && before[0].pageIDs == ["888"])
+      try await store.absorb(AccountNumbers(media: [.init(id: "888", platform: .facebook, at: "2026-12-26T00:00:00.000Z")], numbers: [.init(day: "2026-12-27", media: "888", views: 5)]))
       try await store.markRemoved(post.id)
+      let left = try await store.numbers(at: now)
+      #expect(left.media.isEmpty && left.numbers.isEmpty)
       // The service still says it is out, and now with its address.
       try await store.absorb([remote(post, url: "https://www.facebook.com/reel/888")], at: now)
       let after = try await store.saved(entry.id).posts[0]
@@ -42,8 +45,13 @@ import Testing
       try await store.forget(entry.id)
       #expect(try await store.reels().isEmpty)
     }
+    // TikTok waits for the user, and never goes out by itself.
     try await withPublished([.facebook, .tiktok]) { store, entry in
       #expect(entry.posts.contains { $0.status == .scheduled })
+      try await store.forget(entry.id)
+      #expect(try await store.reels().isEmpty)
+    }
+    try await withPublished([.facebook, .instagram]) { store, entry in
       await #expect(throws: StoreError.handedOver) { try await store.forget(entry.id) }
     }
   }

@@ -189,16 +189,22 @@ struct PublishRows: View {
 }
 
 extension Failure {
-  /// It is still there for people to see.
   static func removing(_ error: any Error, from platform: Platform) -> String {
-    let why = switch error {
-    case ServiceError.offline, YouTubeError.offline, ServiceError.refused("unreachable"): "مفيش اتصال دلوقتي. جرّب تاني."
-    case ServiceError.missing: "خدمتك محتاجة تحديث الأول، من صفحة الحسابات."
-    case ServiceError.refused("expired"), ServiceError.refused("not connected"), YouTubeError.expired: "الربط انتهى. اربطه تاني من صفحة الحسابات وجرّب."
-    case ServiceError.refused("other account"), YouTubeError.otherChannel: "هو على حساب تاني غير المربوط دلوقتي. امسحه من هناك."
-    default: "المنصة رفضت المسح. امسحه من \(platform == .youtube ? "YouTube Studio" : platform.title)."
+    let name = platform.title
+    // The answer can be lost after the platform did it, and trying again is safe.
+    let maybe = "\(name): مش متأكدين الريل اتمسح ولا لأ. "
+    let still = "\(name): الريل ما اتمسحش. "
+    return switch error {
+    case ServiceError.offline, YouTubeError.offline, ServiceError.refused("unreachable"): maybe + "جرّب تاني لما الاتصال يرجع."
+    case ServiceError.missing: still + "شغّل خدمتك أو حدّثها من صفحة الحسابات، وجرّب تاني."
+    case ServiceError.refused("expired"), ServiceError.refused("not connected"), YouTubeError.expired: still + "الربط انتهى. اربطه تاني من صفحة الحسابات وجرّب."
+    case ServiceError.refused("other account"), YouTubeError.otherChannel: still + "هو على حساب تاني غير المربوط دلوقتي. امسحه من هناك."
+    case ServiceError.refused("not ours"): still + "خدمتك مش لاقياه عندها. امسحه من \(name)."
+    case YouTubeError.usedUp: still + "حد يوتيوب اليومي خلص. جرّب بكرة."
+    case ServiceError.refused, YouTubeError.refused: still + "المنصة رفضت. امسحه من \(platform == .youtube ? "YouTube Studio" : name)."
+    case is ServiceError, is SecretError: still + "خدمتك ما ردتش صح. جرّب تاني."
+    default: maybe + "جرّب تاني."
     }
-    return "\(platform.title): الريل ما اتمسحش. \(why)"
   }
 
   static func publishing(_ error: any Error) -> String {
