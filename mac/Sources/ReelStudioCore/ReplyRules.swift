@@ -144,8 +144,9 @@ public struct RulesPayload: Codable, Equatable, Sendable {
   /// The most the service takes.
   public static let most = 1000
 
+  /// `asksToFollow`: false sends the file to everyone, whatever was chosen for each reel.
   /// Leaves out what the service would refuse, and past the most it takes, the ones turned off and then the oldest.
-  public init(texts: ReplyTexts, auto: AutoReplies = AutoReplies(), rules: [ReplyRule]) {
+  public init(texts: ReplyTexts, auto: AutoReplies = AutoReplies(), rules: [ReplyRule], asksToFollow: Bool = true) {
     (self.texts, self.auto) = (texts, auto)
     let first = rules.enumerated().sorted { ($0.element.isOn ? 0 : 1, $0.offset) < ($1.element.isOn ? 0 : 1, $1.offset) }
     reels = first.map(\.element).compactMap { rule in
@@ -154,7 +155,7 @@ public struct RulesPayload: Codable, Equatable, Sendable {
       }
       return Line(
         id: rule.id, on: rule.isOn, keyword: rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
-        any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly, since: StoredDate.text(rule.since),
+        any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly && asksToFollow, since: StoredDate.text(rule.since),
         mediaIds: rule.mediaIDs, videoIds: rule.videoIDs.isEmpty ? nil : rule.videoIDs,
         pageIds: rule.pageIDs.isEmpty ? nil : rule.pageIDs)
     }.prefix(Self.most).map(\.self)
@@ -194,6 +195,8 @@ public struct ReplyLogEntry: Identifiable, Equatable, Sendable {
 
 public enum SettingKey: String, Sendable {
   case replyTexts, autoReplies
+  /// Whether anyone is asked to follow before the file. None saved: yes.
+  case asksToFollow
   /// Where the customer's service answers.
   case serviceAddress
   /// The rules the service last said it took.

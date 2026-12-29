@@ -69,6 +69,12 @@ private func rule(
     #expect(RulesPayload(texts: ReplyTexts(), rules: bad + [good]).reels.map(\.id) == [good.id])
   }
 
+  @Test func nobodyIsAskedToFollowWhenThatIsOff() {
+    let rules = [rule()]
+    #expect(RulesPayload(texts: ReplyTexts(), rules: rules).reels.map(\.followersOnly) == [true])
+    #expect(RulesPayload(texts: ReplyTexts(), rules: rules, asksToFollow: false).reels.map(\.followersOnly) == [false])
+  }
+
   /// The upload ends long before the reel is public, and this Mac can be off by then.
   @Test func aVideoOnYouTubeIsInTheRulesOnceItIsUploaded() async throws {
     try await withTemporaryDirectory { directory in
