@@ -32,6 +32,9 @@ import Testing
         ("accounts-working", .paper, CGSize(width: 1280, height: 1000)),
         ("licence", .paper, CGSize(width: 1280, height: 820)),
         ("youtube", .paper, CGSize(width: 1100, height: 760)),
+        ("replies-news", .paper, CGSize(width: 1280, height: 820)),
+        ("title", .paper, CGSize(width: 520, height: 300)),
+        ("approve", .paper, CGSize(width: 620, height: 560)),
       ]
 
     private static let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.screens")
@@ -92,6 +95,10 @@ import Testing
         try await model.replies.install(key: "k", in: store)
         await model.show(name == "replies-working" ? .replies : .accounts)
       case "replies", "replies-whole": await model.show(.replies)
+      case "replies-news":
+        await model.show(.replies)
+        model.replies.typedAuto = "نورت"
+        model.news = News(isBad: false, title: "تعديلك شغال من دلوقتي", detail: "أي رسالة جديدة هتطلع بيه. \(News.replies(2))")
       case "carousel": await model.show(.carousel)
       case "ideas", "profile":
         let store = try #require(model.library?.store)
@@ -135,6 +142,10 @@ import Testing
       let root =
         if name == "youtube", let store = model.library?.store {
           AnyView(Card("الحسابات", .folder) { YouTubeForm(model: model, store: store) }.padding(16).background(.token(.ground)).environment(\.layoutDirection, .rightToLeft))
+        } else if name == "title" {
+          AnyView(TitleSheet(picture: nil, isNow: true, title: "IMG_4821_final") { _ in })
+        } else if name == "approve" {
+          AnyView(ApproveSheet(model: model, entries: Array(model.entries.prefix(3))) { _ in })
         } else { AnyView(RootView(model: model)) }
       let view = NSHostingView(rootView: root.defaultAppStorage(defaults))
       let window = NSWindow(

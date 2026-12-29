@@ -22,6 +22,7 @@ struct ReelStudioApp: App {
         Button("ريل جديد") { delegate.go(to: .newReel) }.keyboardShortcut("n")
       }
       CommandGroup(after: .sidebar) {
+        Button("حدّث") { Task { await model.refresh() } }.keyboardShortcut("r").disabled(model.isRefreshing || model.library == nil)
         Button(Screen.home.title) { delegate.go(to: .home) }.keyboardShortcut("1")
         Button(Screen.reels.title) { delegate.go(to: .reels) }.keyboardShortcut("2")
         Button(Screen.replies.title) { delegate.go(to: .replies) }.keyboardShortcut("3")

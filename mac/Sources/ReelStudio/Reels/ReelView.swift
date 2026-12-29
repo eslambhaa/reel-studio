@@ -12,6 +12,12 @@ struct ReelView: View {
   @State private var isDeleting = false
   @State private var isPublishing = false
   @State private var isChoosingCover = false
+  private enum Going: Identifiable {
+    case planned, now
+    var id: Self { self }
+  }
+  /// Its title is being looked at, because it goes to YouTube.
+  @State private var checking: Going?
 
   init(model: AppModel, entry: ReelEntry, library: Library) {
     self.model = model
@@ -113,9 +119,9 @@ struct ReelView: View {
           TimePicker(
             date: $editor.draft.scheduledAt, choice: $time, isPicking: $isPickingTime, best: model.bestTime.next(after: model.now))
         }
-        Button("انشر دلوقتي") { isPublishing = true }.buttonStyle(QuietButton())
+        Button("انشر دلوقتي") { if editor.draft.platforms.contains(.youtube) { checking = .now } else { isPublishing = true } }.buttonStyle(QuietButton())
           .disabled(!editor.canPublishNow(at: model.now) || !editor.draft.platforms.contains(where: \.isAutomatic))
-        Button("وافق وجدول") { act { await editor.approve(at: .now) } }
+        Button("وافق وجدول") { if editor.draft.platforms.contains(.youtube) { checking = .planned } else { act { await editor.approve(at: .now) } } }
           .buttonStyle(PrimaryButton())
           .disabled(!editor.canApprove(at: model.now))
       }
@@ -130,6 +136,14 @@ struct ReelView: View {
     }
     .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
+    .sheet(item: $checking) { going in
+      TitleSheet(picture: editor.library.media.picture(of: editor.entry.reel), isNow: going == .now, title: editor.draft.reel.title) { title in
+        checking = nil
+        guard let title else { return }
+        editor.draft.reel.title = title
+        act { await editor.approve(at: .now, immediately: going == .now) }
+      }
+    }
     .confirmationDialog("تنشر «\(editor.entry.reel.title)» دلوقتي؟", isPresented: $isPublishing) {
       Button("انشر على \(editor.draft.platforms.filter(\.isAutomatic).names)") { act { await editor.approve(at: .now, immediately: true) } }
       Button("إلغاء", role: .cancel) {}

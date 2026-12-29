@@ -86,4 +86,11 @@ private func sharedCases() throws -> [Case] {
       #expect(ReplyLink.parse(bad) == nil, "\(bad)")
     }
   }
+
+  @Test func aYouTubeTitleIsSaidToBeWrongForOneReason() {
+    #expect(YouTubeTitle.problem("  ") == .empty)
+    #expect(YouTubeTitle.problem(String(repeating: "ا", count: 101)) == .tooLong)
+    #expect(YouTubeTitle.problem("<b>") == .marks)
+    #expect(YouTubeTitle.problem(" \(String(repeating: "ا", count: 100)) ") == nil)
+  }
 }

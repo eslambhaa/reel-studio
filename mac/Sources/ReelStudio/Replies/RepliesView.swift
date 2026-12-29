@@ -44,9 +44,9 @@ struct RepliesView: View {
       }
       .alert("نصوص الرسايل لسه ما اتحفظتش", isPresented: $isStuck) {
         Button("كمّل تعديل", role: .cancel) {}
-        Button("سيب التعديل", role: .destructive) { (replies.typed, replies.typedLink) = (nil, nil) }
+        Button("سيب التعديل", role: .destructive) { (replies.typed, replies.typedLink, replies.typedAuto) = (nil, nil, nil) }
       } message: {
-        Text(replies.typed?.problems.first?.text ?? (replies.typedLink == nil ? "الحفظ مانفعش. جرّب تاني." : Failure.badLink))
+        Text(replies.typedProblem ?? "الحفظ مانفعش. جرّب تاني.")
       }
       .confirmationDialog(
         "تمسح بيانات @\(forgetting ?? "")؟", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
@@ -206,8 +206,7 @@ struct RepliesView: View {
   /// false: something is missing, and the page says what.
   private func saveTexts() async -> Bool {
     do {
-      if let typed = replies.typed { try await replies.save(typed, in: store) }
-      if replies.typedLink != nil { try await replies.saveLink(in: store) }
+      try await replies.saveTyped(in: store)
       return true
     } catch { return false }
   }

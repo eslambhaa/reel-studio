@@ -58,10 +58,10 @@ struct ReelsView: View {
       }
       .foregroundStyle(.token(.fg)).padding(.horizontal, 20).padding(.vertical, 14).card()
       .sheet(isPresented: Binding(get: { approving != nil }, set: { if !$0 { approving = nil } })) {
-        ApproveSheet(model: model, entries: approving ?? []) { isYes in
+        ApproveSheet(model: model, entries: approving ?? []) { titles in
           let entries = approving ?? []
           approving = nil
-          if isYes { Task { notApproved = await model.approveAll(entries) } }
+          if let titles { Task { notApproved = await model.approveAll(entries, titles: titles) } }
         }
       }
     }
@@ -103,10 +103,18 @@ struct ReelsView: View {
 }
 
 /// Everything that will go out, before the one button that lets it.
-private struct ApproveSheet: View {
+struct ApproveSheet: View {
   let model: AppModel
   let entries: [ReelEntry]
-  let answer: (Bool) -> Void
+  /// The titles for YouTube, as corrected here. nil: not approved.
+  let answer: ([UUID: String]?) -> Void
+  @State private var titles: [UUID: String]
+
+  init(model: AppModel, entries: [ReelEntry], answer: @escaping ([UUID: String]?) -> Void) {
+    (self.model, self.entries, self.answer) = (model, entries, answer)
+    let toYouTube = entries.filter { $0.draft.platforms.contains(.youtube) }
+    _titles = State(initialValue: Dictionary(uniqueKeysWithValues: toYouTube.map { ($0.id, $0.reel.title) }))
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -120,8 +128,9 @@ private struct ApproveSheet: View {
         }
       }
       HStack(spacing: 12) {
-        Button("وافق وجدولهم") { answer(true) }.buttonStyle(PrimaryButton())
-        Button("إلغاء") { answer(false) }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
+        Button("وافق وجدولهم") { answer(titles.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }) }.buttonStyle(PrimaryButton())
+          .disabled(titles.values.contains { YouTubeTitle.problem($0) != nil })
+        Button("إلغاء") { answer(nil) }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
       }
     }
     .foregroundStyle(.token(.fg)).padding(24).frame(width: 620, height: 560).background(.token(.card))
@@ -134,7 +143,11 @@ private struct ApproveSheet: View {
     return HStack(alignment: .top, spacing: 14) {
       CoverTile(picture: model.library?.media.picture(of: reel)).frame(width: 54, height: 76)
       VStack(alignment: .leading, spacing: 3) {
-        Text(reel.title).font(.plex(15, .semibold))
+        if let title = titles[entry.id] {
+          YouTubeTitleField(title: Binding(get: { title }, set: { titles[entry.id] = $0 }))
+        } else {
+          Text(reel.title).font(.plex(15, .semibold))
+        }
         Text("\(platforms.names)، \(entry.draft.scheduledAt.map { ArabicDate.text($0, now: model.now) } ?? "")").font(.plex(13))
         Text(reel.caption.isEmpty ? "من غير كابشن" : reel.caption).font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(3)
         ForEach(Platform.allCases.filter { platforms.contains($0) && reel.caption(for: $0) != reel.caption }, id: \.self) { platform in
@@ -147,6 +160,6 @@ private struct ApproveSheet: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(.vertical, 12).accessibilityElement(children: .combine)
+    .padding(.vertical, 12).accessibilityElement(children: titles[entry.id] == nil ? .combine : .contain)
   }
 }
