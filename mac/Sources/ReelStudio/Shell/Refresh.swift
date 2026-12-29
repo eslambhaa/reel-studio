@@ -12,37 +12,46 @@ struct News: Equatable {
   static func notSaved(_ why: String) -> News { News(isBad: true, title: "التعديل لسه ما اتبعتش", detail: why) }
   static var stale: News { News(isBad: true, title: "مش قادرين نقرا بياناتك دلوقتي", detail: "هنحاول تاني لوحدنا كل دقيقة.") }
 
-  /// "Working" is said only when the service has the change.
-  @MainActor static func of(_ replies: Replies, hadUnsent: Bool, came: Int, now: Date) -> News {
+  /// What was changed: a message people get, or something else.
+  enum Sent { case message, other }
+
+  /// "Working" is said only of a message, and only when the service has it, knows it and is answering.
+  @MainActor static func of(_ replies: Replies, sent: Sent?, came: Int, missing: [String] = [], now: Date) -> News {
+    func good(_ title: String, _ detail: String) -> News {
+      News(isBad: false, title: title, detail: ([detail] + missing).joined(separator: " "))
+    }
     switch replies.state {
-    case .unknown(let isBehind):
+    case .unknown:
       return News(
         isBad: true, title: "مفيش اتصال دلوقتي",
-        detail: isBehind ? "تعديلك محفوظ على الجهاز، وهيتبعت لوحده أول ما النت يرجع والتطبيق مفتوح." : "هنحاول تاني لوحدنا كل دقيقة.")
+        detail: replies.isBehind ? "تعديلك محفوظ على الجهاز، وهيتبعت لوحده أول ما النت يرجع والتطبيق مفتوح." : "هنحاول تاني لوحدنا كل دقيقة.")
     case .stopped:
       let words = replies.state.words(now: now)
-      return News(isBad: true, title: words.title, detail: words.detail)
+      return News(isBad: true, title: words.title, detail: (replies.isBehind ? "تعديلك محفوظ على الجهاز. " : "") + words.detail)
     case .loading, .notInstalled, .notConnected:
-      return hadUnsent
-        ? News(isBad: false, title: "تعديلك اتحفظ", detail: "هيشتغل أول ما الردود تتربط من صفحة الحسابات.")
-        : News(isBad: false, title: "اتحدّث", detail: "الردود لسه مش مربوطة. اربطها من صفحة الحسابات.")
+      return sent != nil
+        ? good("تعديلك اتحفظ", "هيشتغل أول ما الردود تتربط من صفحة الحسابات.")
+        : good("اتحدّث", "الردود لسه مش مربوطة. اربطها من صفحة الحسابات.")
     case .working, .unconfirmed:
-      if hadUnsent && !replies.refused.isEmpty {
+      if !replies.refused.isEmpty {
         return News(isBad: true, title: "فيه رد مش شغال", detail: "الخدمة مش قابلة الكلمة أو الرابط بتاعه. هتلاقيه متعلّم في صفحة الردود.")
       }
-      return hadUnsent
-        ? News(isBad: false, title: "تعديلك شغال من دلوقتي", detail: "أي رسالة جديدة هتطلع بيه. \(self.replies(came))")
-        : News(isBad: false, title: "كل حاجة متحدّثة", detail: self.replies(came))
+      guard let sent else { return good(missing.isEmpty ? "كل حاجة متحدّثة" : "اتحدّث", self.replies(came)) }
+      if case .working = replies.state, sent == .message, !replies.hasNewerService {
+        return good("تعديلك شغال من دلوقتي", "أي رسالة جديدة هتطلع بيه. \(self.replies(came))")
+      }
+      return good("تعديلك وصل لخدمتك", self.replies(came))
     }
   }
 
+  /// People the service answered.
   static func replies(_ count: Int) -> String {
     switch count {
     case 0: "مفيش ردود جديدة."
-    case 1: "وصلك رد جديد."
-    case 2: "وصلك ردين جداد."
-    case 3...10: "وصلك \(count) ردود جديدة."
-    default: "وصلك \(count) رد جديد."
+    case 1: "خدمتك ردت على شخص جديد."
+    case 2: "خدمتك ردت على شخصين جداد."
+    case 3...10: "خدمتك ردت على \(count) أشخاص جداد."
+    default: "خدمتك ردت على \(count) شخص جديد."
     }
   }
 }

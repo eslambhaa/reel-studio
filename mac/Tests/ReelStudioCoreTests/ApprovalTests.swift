@@ -30,16 +30,15 @@ private func withStore(_ body: (ReelStore) async throws -> Void) async throws {
     }
   }
 
-  /// The title is seen and corrected at the moment of approval: both, or neither.
-  @Test func aNewTitleGoesInWithTheApproval() async throws {
+  @Test func onlyWhatWasOnScreenIsRenamed() async throws {
     try await withStore { store in
       let seen = try await store.save(draft(), at: now)
-      let approved = try await store.approve(seen, title: "عنوان للناس", at: now)
-      #expect(approved.reel.title == "عنوان للناس" && approved.posts.allSatisfy { $0.status == .scheduled })
+      let renamed = try await store.rename(seen, to: "عنوان للناس")
+      #expect(renamed.reel.title == "عنوان للناس" && renamed.posts == seen.posts)
+      await #expect(throws: StoreError.changed) { try await store.rename(seen, to: "غيره") }
+      let approved = try await store.approve(renamed, at: now)
+      await #expect(throws: StoreError.notEditable) { try await store.rename(approved, to: "غيره") }
       #expect(try await store.reels().map(\.title) == ["عنوان للناس"])
-      let late = try await store.save(draft(sampleReel(), due: now), at: now)
-      await #expect(throws: StoreError.timePassed) { try await store.approve(late, title: "غيره", at: now) }
-      #expect(try await !store.reels().contains { $0.title == "غيره" })
     }
   }
 

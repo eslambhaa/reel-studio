@@ -143,7 +143,7 @@ import Testing
         if name == "youtube", let store = model.library?.store {
           AnyView(Card("الحسابات", .folder) { YouTubeForm(model: model, store: store) }.padding(16).background(.token(.ground)).environment(\.layoutDirection, .rightToLeft))
         } else if name == "title" {
-          AnyView(TitleSheet(picture: nil, isNow: true, title: "IMG_4821_final") { _ in })
+          AnyView(TitleSheet(picture: nil, now: [Platform.instagram, .facebook, .youtube].names, title: "IMG_4821_final") { _ in })
         } else if name == "approve" {
           AnyView(ApproveSheet(model: model, entries: Array(model.entries.prefix(3))) { _ in })
         } else { AnyView(RootView(model: model)) }

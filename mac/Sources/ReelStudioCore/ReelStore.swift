@@ -77,17 +77,22 @@ public actor ReelStore {
   }
 
   /// All platforms or none, and only if the stored reel is still the one that was on screen.
-  /// `title`: corrected while approving. It is changed only together with the approval.
-  public func approve(_ seen: ReelEntry, title: String? = nil, at now: Date) throws -> ReelEntry {
+  /// Changes nothing but the title, and only of what was on screen.
+  public func rename(_ seen: ReelEntry, to title: String) throws -> ReelEntry {
+    try database.transaction {
+      guard try entry(seen.id) == seen else { throw StoreError.changed }
+      guard !seen.posts.contains(where: { $0.isLockedForGood || $0.status == .scheduled }) else { throw StoreError.notEditable }
+      var reel = seen.reel
+      reel.title = title
+      try write(reel)
+      return try saved(seen.id)
+    }
+  }
+
+  public func approve(_ seen: ReelEntry, at now: Date) throws -> ReelEntry {
     try database.transaction {
       guard try entry(seen.id) == seen else { throw StoreError.changed }
       guard !seen.posts.isEmpty else { throw StoreError.noPlatform }
-      if let title, title != seen.reel.title {
-        guard !seen.posts.contains(where: { $0.isLockedForGood || $0.status == .scheduled }) else { throw StoreError.notEditable }
-        var reel = seen.reel
-        reel.title = title
-        try write(reel)
-      }
       for var post in seen.posts where post.status != .scheduled {
         if post.status == .draft { try post.apply(.submit, at: now) }
         if post.status == .awaitingApproval, let due = post.scheduledAt, due <= now { throw StoreError.timePassed }

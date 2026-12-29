@@ -18,7 +18,11 @@ struct ReelsView: View {
   }
   @Bindable var model: AppModel
   /// Those that were waiting when the button was pressed: what is listed is what gets approved.
-  @State private var approving: [ReelEntry]?
+  @State private var approving: Approving?
+  private struct Approving: Identifiable {
+    let id = UUID()
+    let entries: [ReelEntry]
+  }
   @State private var notApproved: [String] = []
   @State private var filter = ReelFilter.all
 
@@ -27,6 +31,13 @@ struct ReelsView: View {
       PageHeader(Screen.reels.title)
       Spacer()
       NewReelButton(model: model)
+    }
+    // Here, because what asks for it goes away when a reel's time passes, and would take the typed titles with it.
+    .sheet(item: $approving) { asked in
+      ApproveSheet(model: model, entries: asked.entries) { titles in
+        approving = nil
+        if let titles { Task { notApproved = await model.approveAll(asked.entries, titles: titles) } }
+      }
     }
     HStack {
       Choices(options: Way.allCases, choice: $model.reelsWay, title: \.title)
@@ -54,16 +65,9 @@ struct ReelsView: View {
         IconView(.eye)
         Text("\(ready.count) ريلز مستنية موافقتك.").font(.plex(15, .semibold))
         Spacer()
-        Button("وافق عليهم مرة واحدة") { approving = ready }.buttonStyle(PrimaryButton())
+        Button("وافق عليهم مرة واحدة") { approving = Approving(entries: ready) }.buttonStyle(PrimaryButton())
       }
       .foregroundStyle(.token(.fg)).padding(.horizontal, 20).padding(.vertical, 14).card()
-      .sheet(isPresented: Binding(get: { approving != nil }, set: { if !$0 { approving = nil } })) {
-        ApproveSheet(model: model, entries: approving ?? []) { titles in
-          let entries = approving ?? []
-          approving = nil
-          if let titles { Task { notApproved = await model.approveAll(entries, titles: titles) } }
-        }
-      }
     }
     ForEach(notApproved, id: \.self) { WarningRow(text: $0) }
   }
@@ -129,15 +133,27 @@ struct ApproveSheet: View {
       }
       HStack(spacing: 12) {
         Button("وافق وجدولهم") { answer(titles.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }) }.buttonStyle(PrimaryButton())
-          .disabled(titles.values.contains { YouTubeTitle.problem($0) != nil })
+          .disabled(hasBadTitle)
         Button("إلغاء") { answer(nil) }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
+        if hasBadTitle { Text("فيه عنوان محتاج يتعدّل.").font(.plex(13)).foregroundStyle(.token(.warnInk)) }
       }
     }
     .foregroundStyle(.token(.fg)).padding(24).frame(width: 620, height: 560).background(.token(.card))
     .environment(\.layoutDirection, .rightToLeft)
   }
 
-  private func row(_ entry: ReelEntry) -> some View {
+  private var hasBadTitle: Bool { titles.values.contains { YouTubeTitle.problem($0) != nil } }
+
+  @ViewBuilder private func row(_ entry: ReelEntry) -> some View {
+    if titles[entry.id] == nil {
+      details(entry).accessibilityElement(children: .combine)
+    } else {
+      // Every field has the same name, so the row says which reel it is.
+      details(entry).accessibilityElement(children: .contain).accessibilityLabel(entry.reel.title)
+    }
+  }
+
+  private func details(_ entry: ReelEntry) -> some View {
     let reel = entry.reel
     let platforms = entry.draft.platforms
     return HStack(alignment: .top, spacing: 14) {
@@ -160,6 +176,6 @@ struct ApproveSheet: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(.vertical, 12).accessibilityElement(children: titles[entry.id] == nil ? .combine : .contain)
+    .padding(.vertical, 12)
   }
 }

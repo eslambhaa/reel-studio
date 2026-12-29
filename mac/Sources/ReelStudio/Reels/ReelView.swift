@@ -137,7 +137,7 @@ struct ReelView: View {
     .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
     .sheet(item: $checking) { going in
-      TitleSheet(picture: editor.library.media.picture(of: editor.entry.reel), isNow: going == .now, title: editor.draft.reel.title) { title in
+      TitleSheet(picture: editor.library.media.picture(of: editor.entry.reel), now: going == .now ? editor.draft.platforms.filter(\.isAutomatic).names : nil, title: editor.draft.reel.title) { title in
         checking = nil
         guard let title else { return }
         editor.draft.reel.title = title

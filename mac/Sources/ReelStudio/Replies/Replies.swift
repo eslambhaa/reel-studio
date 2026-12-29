@@ -72,6 +72,8 @@ final class Replies {
   var signalsKey: String { "\(forMeta?.connected ?? "") \(instagramApp ?? "")" }
   /// This app came with a newer service than the one installed.
   private(set) var hasNewerService = false
+  /// Something saved here has not reached it.
+  private(set) var isBehind = false
   /// It knows only words, and would say nothing about a rule for any comment.
   private(set) var knowsOnlyWords = false
   enum YouTubeState: Equatable {
@@ -177,8 +179,10 @@ final class Replies {
     do { try await read(store) } catch { return state == .loading ? .stopped(.notUpdated) : state }
     let wanted = RulesPayload(texts: texts, auto: auto, rules: rules, asksToFollow: asksToFollow)
     var sent = try? await store.setting(.sentRules, as: SentRules.self)
+    isBehind = wanted != sent?.rules
     do {
       guard let service = try await service(store) else {
+        isBehind = false  // there is nowhere to send it
         youTube = Extra.youTube.isOn(defaults) ? .needsService : .off
         facebook = Extra.facebook.isOn(defaults) ? .needsService : .off
         return .notInstalled
@@ -194,9 +198,9 @@ final class Replies {
         do {
           let new = SentRules(rules: wanted, refused: try await service.push(wanted))
           try await store.set(new, for: .sentRules)
-          sent = new
+          (sent, isBehind) = (new, false)
         } catch let error as ServiceError where error != .offline {
-          sent = nil  // said below, after the log
+          (sent, isBehind) = (nil, true)  // said below, after the log
         }
       }
       let known = Set(wanted.reels.map(\.id)).subtracting(sent?.refused ?? [])
@@ -365,6 +369,7 @@ final class Replies {
 
   func saveTypedAuto(in store: ReelStore) async throws {
     let sent = typedAuto
+    try await read(store)  // the whole of it is written, and a switch may have just been turned
     try await save(writtenAuto, in: store)
     if typedAuto == sent { typedAuto = nil }  // else more was typed while it was saved
   }

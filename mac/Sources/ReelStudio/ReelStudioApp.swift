@@ -22,7 +22,7 @@ struct ReelStudioApp: App {
         Button("ريل جديد") { delegate.go(to: .newReel) }.keyboardShortcut("n")
       }
       CommandGroup(after: .sidebar) {
-        Button("حدّث") { Task { await model.refresh() } }.keyboardShortcut("r").disabled(model.isRefreshing || model.library == nil)
+        Button("حدّث") { delegate.refresh() }.keyboardShortcut("r").disabled(model.isRefreshing || model.library == nil)
         Button(Screen.home.title) { delegate.go(to: .home) }.keyboardShortcut("1")
         Button(Screen.reels.title) { delegate.go(to: .reels) }.keyboardShortcut("2")
         Button(Screen.replies.title) { delegate.go(to: .replies) }.keyboardShortcut("3")
@@ -65,6 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func go(to screen: Screen) {
     openWindow?()
     Task { await model.show(screen) }
+  }
+
+  func refresh() {
+    openWindow?()  // where it says what came of it
+    Task { await model.refresh() }
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

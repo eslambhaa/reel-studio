@@ -9,6 +9,7 @@ import os
 @MainActor @Suite struct RefreshTests {
   private final class Line: Sendable {
     let isOff = OSAllocatedUnfairLock(initialState: false)
+    let isBroken = OSAllocatedUnfairLock(initialState: false)
     let people = OSAllocatedUnfairLock(initialState: 0)
   }
 
@@ -22,7 +23,9 @@ import os
     let (line, rule) = (Line(), UUID())
     let fake = FakeHTTP { call, _ in
       if line.isOff.withLock({ $0 }) { return .offline }
+      if line.isBroken.withLock({ $0 }) { return .json("", 500) }
       switch call.name {
+      case let name where name.hasPrefix("GET /numbers"): return .json(#"{"ok": true, "account": "17", "days": [], "pageDays": [], "past": [], "numbers": [], "media": [], "more": false}"#)
       case "GET /status":
         let now = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
         return .json(#"{"ok": true, "version": 1, "connected": true, "username": "creator", "lastCheck": "\#(now)", "lastEvent": "\#(now)", "badSignature": null, "lastReply": null, "problem": null, "reels": 1, "account": "17"}"#)
@@ -64,7 +67,7 @@ import os
       #expect(saved2?.commentReplies == ["نورت", "تسلم"])
       #expect(await fake.calls.last { $0.name == "PUT /rules" }?.body.contains("حمّل الدليل") == true)
       #expect(model.news?.isBad == false && model.news?.title == "تعديلك شغال من دلوقتي")
-      #expect(model.news?.detail.contains("وصلك ردين جداد") == true)
+      #expect(model.news?.detail.contains("على شخصين جداد") == true)
       await model.refresh()
       #expect(model.news?.title == "كل حاجة متحدّثة" && model.news?.detail == "مفيش ردود جديدة.")
     }
@@ -104,7 +107,50 @@ import os
       #expect(saved4?.finalButton == "حمّل الدليل")
       line.isOff.withLock { $0 = false }
       await model.refresh()
-      #expect(!model.hasUnsent && model.news?.title == "تعديلك شغال من دلوقتي")
+      #expect(!model.hasUnsent && model.news?.title == "تعديلك وصل لخدمتك")
+    }
+  }
+
+  /// The switch may be off, so nobody gets it yet.
+  @Test func onlyAMessageIsCalledWorking() async throws {
+    try await withModel { model, _, _, _ in
+      model.replies.typedAuto = "نورت"
+      await model.refresh()
+      #expect(model.news?.isBad == false && model.news?.title == "تعديلك وصل لخدمتك")
+    }
+  }
+
+  @Test func whatTheMinuteBroughtIsStillCounted() async throws {
+    try await withModel { model, store, _, line in
+      line.people.withLock { $0 = 2 }
+      await model.replies.refresh(in: store)
+      await model.refresh()
+      #expect(model.news?.detail.contains("على شخصين جداد") == true)
+    }
+  }
+
+  @Test func anErrorAtTheServiceKeepsTheMark() async throws {
+    try await withModel { model, _, _, line in
+      line.isBroken.withLock { $0 = true }
+      var texts = model.replies.texts
+      texts.finalButton = "حمّل الدليل"
+      model.replies.typed = texts
+      await model.refresh()
+      #expect(model.hasUnsent && model.news?.isBad == true && model.news?.detail.hasPrefix("تعديلك محفوظ على الجهاز.") == true)
+    }
+  }
+
+  @Test func aBadLinkOnAReelIsNotCalledDone() async throws {
+    try await withModel { model, store, _, _ in
+      let reel = Reel(title: "ريل", videoPath: "none.mp4")
+      let entry = try await store.save(ReelDraft(reel: reel, platforms: [.instagram], scheduledAt: nil), at: .now)
+      await model.load()
+      await model.show(.reel(reel.id))
+      let editor = model.editor(for: entry, in: try #require(model.library))
+      model.leave = { await editor.finish() }
+      editor.linkText = "مش لينك"
+      await model.refresh()
+      #expect(model.news?.isBad == true && model.news?.detail == Failure.badLink)
     }
   }
 
@@ -126,7 +172,7 @@ import os
     }
   }
 
-  @Test(arguments: [(0, "مفيش ردود جديدة."), (1, "وصلك رد جديد."), (2, "وصلك ردين جداد."), (7, "وصلك 7 ردود جديدة."), (12, "وصلك 12 رد جديد.")])
+  @Test(arguments: [(0, "مفيش ردود جديدة."), (1, "خدمتك ردت على شخص جديد."), (2, "خدمتك ردت على شخصين جداد."), (7, "خدمتك ردت على 7 أشخاص جداد."), (12, "خدمتك ردت على 12 شخص جديد.")])
   func countsInArabic(count: Int, words: String) { #expect(News.replies(count) == words) }
 }
 
@@ -139,10 +185,10 @@ import os
     let reel = Reel(title: "IMG_1", videoPath: "none.mp4")
     let seen = try await library.store.save(ReelDraft(reel: reel, platforms: [.youtube], scheduledAt: .now.addingTimeInterval(3600)), at: .now)
     await model.load()
-    // There is no video, so it is not approved: what it is called in the reason shows that the title was taken first.
+    // There is no video, so it is not approved. The title that was typed is kept, and the reason names the reel by it.
     let left = await model.approveAll([seen], titles: [reel.id: "3 أخطاء"])
     #expect(left.count == 1 && left[0].contains("«3 أخطاء»"))
-    #expect(model.reels.map(\.title) == ["IMG_1"])  // and nothing is changed without the approval
+    #expect(model.reels.map(\.title) == ["3 أخطاء"] && model.entries[0].status != .scheduled)
   }
 
   @Test func eachWrongTitleHasItsReason() {

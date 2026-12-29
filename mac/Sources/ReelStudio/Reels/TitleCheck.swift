@@ -28,7 +28,8 @@ struct YouTubeTitleField: View {
 /// The last look before a reel goes to YouTube.
 struct TitleSheet: View {
   let picture: URL?
-  let isNow: Bool
+  /// Where it goes at once. nil: at its time.
+  let now: String?
   @State var title: String
   /// nil: not now.
   let answer: (String?) -> Void
@@ -37,7 +38,7 @@ struct TitleSheet: View {
     VStack(alignment: .leading, spacing: 18) {
       VStack(alignment: .leading, spacing: 2) {
         Text("العنوان ده مظبوط؟").font(.plex(22, .semibold)).accessibilityAddTraits(.isHeader)
-        Text("الناس هتشوفه على يوتيوب. عدّله من هنا لو محتاج.\(isNow ? " الريل هينزل خلال كام دقيقة، ومش هينفع يترجع من هنا." : "")")
+        Text("الناس هتشوفه على يوتيوب. عدّله من هنا لو محتاج.\(now.map { " الريل هينزل على \($0) خلال كام دقيقة، ومش هينفع يترجع من هنا." } ?? "")")
           .font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
       }
       HStack(alignment: .top, spacing: 14) {
@@ -45,7 +46,7 @@ struct TitleSheet: View {
         YouTubeTitleField(title: $title)
       }
       HStack(spacing: 12) {
-        Button(isNow ? "العنوان مظبوط، انشر" : "العنوان مظبوط، جدول") { answer(title.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        Button(now != nil ? "العنوان مظبوط، انشر" : "العنوان مظبوط، جدول") { answer(title.trimmingCharacters(in: .whitespacesAndNewlines)) }
           .buttonStyle(PrimaryButton()).disabled(YouTubeTitle.problem(title) != nil)
         Button("ارجع") { answer(nil) }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
       }
