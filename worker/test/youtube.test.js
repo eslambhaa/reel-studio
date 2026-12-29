@@ -163,7 +163,7 @@ test("whoever is forgotten is forgotten on YouTube too, and a video's number is 
   said = [{ id: "c1" }];
   await answerYouTube(env, at(2));
   await send("DELETE", `/person?username=${encodeURIComponent("@P1")}`);
-  assert.ok(!env.DB.dump().includes("P1"));
+  assert.doesNotMatch(env.DB.dump(), /(?<![A-Za-z0-9+/])P1(?![A-Za-z0-9+/])/);  // the two letters alone: a sealed value can have them by chance
   const answer = await (await send("PUT", "/rules", { texts, reels: [reel({ videoIds: ["../x"] })] })).json();
   assert.deepEqual(answer.bad, [REEL]);
 });

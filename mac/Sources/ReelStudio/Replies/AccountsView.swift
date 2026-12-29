@@ -157,7 +157,7 @@ struct AccountsView: View {
       }
       let isOpen = open == .service && serviceFor == platform
       (open, serviceFor) = isOpen ? (nil, nil) : (.service, platform)
-    } else if replies.apps[platform] != nil, model.metaLogin.failure?.place != platform {  // after a no, the steps say what to look at
+    } else if model.metaLogin.isKnown(model.metaLogin.guide(platform, apps: replies.apps, instagrams: replies.instagramApp), apps: replies.apps, instagrams: replies.instagramApp), model.metaLogin.failure?.place != platform {  // after a no, the steps say what to look at
       model.metaLogin.start(platform, app: nil, model, store)
     } else {
       toggle(platform == .instagram ? .instagram : .facebook)

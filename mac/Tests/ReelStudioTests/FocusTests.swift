@@ -100,7 +100,7 @@ func everyFieldKeepsTheKeyboard(page: String) async throws {
   }
   // The first screen with something to type.
   let ways = [Guide.instagram, .facebook]
-  for way in ways { model.metaLogin.shown[way] = way.screens.firstIndex { $0.end == .address } }
+  for way in ways { model.metaLogin.goBack(to: .address, way) }
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 1280, height: 2400), styleMask: [], backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false

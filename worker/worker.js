@@ -1300,13 +1300,14 @@ const routes = {
       const { privacy_policy_url: has } = await graph(app, "GET", appId, { query: { fields: "privacy_policy_url" } });
       const privacy = !!has || await graph(app, "POST", appId, { query: { privacy_policy_url: `${url.origin}/privacy` } }).then((r) => r.success === true, () => false);
       return json({ ok: true, privacy });
-    } catch (error) { return refuse(whyNot(error) === "unreachable" ? "unreachable" : "secret"); }
+    } catch (error) { return refuse(!error.code || error.temporary ? "unreachable" : "secret"); }
   },
   /// The signals can be set up at Meta after the account is connected.
   async "PUT /listen"(env) {
     const account = await unseal(env, (await settings(env, "connection"))[0]);
     if (!account) return refuse("not connected");
     const live = await listen(account);
+    if (live === null) return refuse("unreachable");
     await setSetting(env, "heard", { ...(await settings(env, "heard"))[0], live });
     return json({ ok: true, live });
   },
@@ -1420,8 +1421,9 @@ async function connectPage(env, { token: given, pageId, appSecret: secret }) {
 const isNumber = (n) => typeof n === "string" && /^\d{1,40}$/.test(n);
 const whyNot = (error) => (error.expired ? "expired" : error.code ? "refused" : "unreachable");
 
+/// null: nobody answered, which is not a no.
 const listen = (account) => graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
-  .then((r) => r.success === true, () => false);
+  .then((r) => r.success === true, (error) => (!error.code || error.temporary ? null : false));
 
 async function connectInstagram(env, { host, userId, token, appSecret, appId }) {
   const at = new Date().toISOString(), own = host === HOSTS[0];
@@ -1434,7 +1436,7 @@ async function connectInstagram(env, { host, userId, token, appSecret, appId }) 
   } catch (error) { return { error: whyNot(error) }; }
   // Without this nothing tells us who pressed the button. It can be put right at Meta later, so it does not stop the
   // connection, and the status says so.
-  const live = await listen(account);
+  const live = await listen(account) === true;
   const before = await unseal(env, (await settings(env, "connection"))[0]);
   await saveSealed(env, "connection", account);
   if (before && before.userId !== account.userId) {

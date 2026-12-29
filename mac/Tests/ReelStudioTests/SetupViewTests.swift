@@ -106,6 +106,77 @@ import Testing
     #expect(now() == "secret" && now(known: true) == "secret")
   }
 
+  private func withLogin(_ body: @MainActor (MetaLogin, @MainActor (MetaLogin) -> String?) async throws -> Void) async rethrows {
+    let suite = "guide-\(UUID())"
+    defer { UserDefaults.discard(suite) }
+    try await body(MetaLogin(defaults: UserDefaults(suiteName: suite)!)) { login in
+      let (screens, at) = (Guide.instagram.screens, login.at(.instagram, "s", known: login.isKnown(.instagram, apps: [.instagram: "11"], instagrams: "11")))
+      return at < screens.count ? screens[at].id : nil
+    }
+  }
+
+  /// Meta's form starts over when it is opened again, so the screens after it are walked through again too.
+  @Test func goingBackWalksForwardOneByOne() async {
+    await withLogin { login, now in
+      #expect(now(login) == nil, "known")
+      func at(_ id: String) -> Int { Guide.instagram.screens.firstIndex { $0.id == id }! }
+      login.walk(from: at("configuration"), .instagram, "s")
+      for id in ["configuration", "token", "assets", "permissions", "redirect", "link"] {
+        #expect(now(login) == id)
+        login.finish(at(id), of: .instagram, "s")
+      }
+      #expect(now(login) == nil)
+      login.goBack(to: .secret, .instagram)
+      login.finish(at("secret"), of: .instagram, "s")
+      #expect(now(login) == nil, "only the secret was asked for")
+    }
+  }
+
+  @Test func anotherAppStartsFromItsOwnScreens() async {
+    await withLogin { login, now in
+      func at(_ id: String) -> Int { Guide.instagram.screens.firstIndex { $0.id == id }! }
+      login.finish(at("link"), of: .instagram, "s")
+      login.walk(from: at("address"), .instagram, "s")
+      #expect(await login.paste("https://developers.facebook.com/apps/12/", for: .address, .instagram, known: "11", nil) == nil)
+      login.finish(at("address"), of: .instagram, "s")
+      #expect(now(login) == "secret")
+      login.secrets[.instagram] = "x"
+      login.finish(at("secret"), of: .instagram, "s")
+      #expect(now(login) == "invite" && login.app(.instagram, known: "11") == nil)
+    }
+  }
+
+  @Test func aNewLoginLinkOfTheKnownAppIsUsed() async {
+    await withLogin { login, _ in
+      #expect(login.app(.instagram, known: "11") == nil)
+      #expect(await login.paste("https://www.facebook.com/dialog/oauth?client_id=11&config_id=33", for: .link, .instagram, known: "11", nil) == nil)
+      #expect(login.app(.instagram, known: "11") == MetaApp(appId: "11", configId: "33"), "the service has the secret")
+    }
+  }
+
+  @Test func thePageMovesToItsOwnAppAndTheChoiceIsKept() {
+    let suite = "guide-\(UUID())"
+    defer { UserDefaults.discard(suite) }
+    let login = MetaLogin(defaults: UserDefaults(suiteName: suite)!)
+    let apps: [Platform: String] = [.instagram: "11", .facebook: "11"]
+    #expect(login.guide(.facebook, apps: apps, instagrams: "11") == .shared && login.isKnown(.shared, apps: apps, instagrams: "11"))
+    login.hasOwnApp = true
+    let again = MetaLogin(defaults: UserDefaults(suiteName: suite)!)
+    #expect(again.guide(.facebook, apps: apps, instagrams: "11") == .facebook && !again.isKnown(.facebook, apps: apps, instagrams: "11"))
+    #expect(login.guide(.facebook, apps: [.facebook: "12"], instagrams: nil) == .facebook && login.isKnown(.facebook, apps: [.facebook: "12"], instagrams: nil))
+  }
+
+  @Test func theSignalsCanBeSetUpAgain() {
+    let suite = "guide-\(UUID())"
+    defer { UserDefaults.discard(suite) }
+    let login = MetaLogin(defaults: UserDefaults(suiteName: suite)!)
+    for index in Guide.replies.screens.indices { login.finish(index, of: .replies, "s 11") }
+    login.repliesAsked = "s 11"
+    #expect(login.at(.replies, "s 11", known: false) == 4 && login.at(.replies, "s 12", known: false) == 0, "another app has its own")
+    login.restartReplies()
+    #expect(login.at(.replies, "s 11", known: false) == 0 && login.repliesAsked == nil)
+  }
+
   /// Google's own names, in the order its pages come. Seen on a real account on 2026-12-28: an ordinary app cannot be
   /// published any more without a website, and stops every 7 days until it is.
   @Test func youTubeStepsAreForAnAppOfOnesOwn() {

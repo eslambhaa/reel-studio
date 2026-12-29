@@ -68,6 +68,8 @@ final class Replies {
   /// The customer's apps at Meta, as the service knows them.
   private(set) var apps: [Platform: String] = [:]
   private(set) var instagramApp: String?
+  /// The signals are set up once for the service on an app: another of either has to be done again.
+  var signalsKey: String { "\(forMeta?.connected ?? "") \(instagramApp ?? "")" }
   /// This app came with a newer service than the one installed.
   private(set) var hasNewerService = false
   /// It knows only words, and would say nothing about a rule for any comment.

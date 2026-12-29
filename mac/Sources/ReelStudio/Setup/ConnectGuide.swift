@@ -15,16 +15,18 @@ struct ConnectGuide: View {
   @State private var text = ""
   @State private var failure: String?
   @State private var isWorking = false
+  @State private var isOldService = false
 
   private var login: MetaLogin { model.metaLogin }
-  private var connected: String { model.replies.forMeta?.connected ?? "" }
+  private var connected: String { isReplies ? model.replies.signalsKey : model.replies.forMeta?.connected ?? "" }
   private var instagrams: String? { model.replies.instagramApp }
-  private var isShared: Bool { place == .facebook && instagrams != nil && !(login.hasOwnApp ?? (model.replies.apps[.facebook].map { $0 != instagrams } ?? false)) }
-  private var guide: Guide { isReplies ? .replies : place == .instagram ? .instagram : isShared ? .shared : .facebook }
-  /// The service has it from the last time.
-  private var known: String? { isReplies || isShared ? instagrams : model.replies.apps[place] }
+  private var guide: Guide { isReplies ? .replies : login.guide(place, apps: model.replies.apps, instagrams: instagrams) }
+  private var isShared: Bool { guide == .shared }
+  private var isKnown: Bool { login.isKnown(guide, apps: model.replies.apps, instagrams: instagrams) }
+  /// What the service has from the last time. Not Instagram's, for a page that moves to an app of its own.
+  private var known: String? { guide == .facebook && login.hasOwnApp == true && model.replies.apps[.facebook] == instagrams ? nil : model.replies.apps[place] }
   private var number: String? { isReplies || isShared ? instagrams : login.numbers["\(place.rawValue) app"] ?? known }
-  private var at: Int { login.at(guide, connected, known: !isReplies && model.replies.apps[place] != nil && (place == .instagram || model.replies.apps[place] == number)) }
+  private var at: Int { login.at(guide, connected, known: isKnown) }
 
   var body: some View {
     let (screens, at) = (guide.screens, at)
@@ -42,7 +44,12 @@ struct ConnectGuide: View {
       .id("\(guide.rawValue) \(at)").transition(.opacity)
       if !isReplies { ConnectStatus(model: model, store: store, place: place, onDone: finish) }
       if let onCancel, !isFloating {
-        Button("إلغاء") { login.cancel(model, store); GuideWindow.shared.close(); onCancel() }.buttonStyle(QuietButton())
+        Button("إلغاء") {
+          if !isReplies, login.waiting == place { login.cancel(model, store) }
+          GuideWindow.shared.close()
+          onCancel()
+        }
+        .buttonStyle(QuietButton())
       }
     }
     .selectionMotion(at)
@@ -68,7 +75,7 @@ struct ConnectGuide: View {
   }
 
   @ViewBuilder private func screen(_ screen: Guide.Screen, _ index: Int) -> some View {
-    let isOpened = screen.page == nil || login.opened == screen.id
+    let isOpened = screen.page == nil && screen.copy == nil || login.opened == screen.id
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 2) {
         Text(screen.title).font(.plex(isFloating ? 18 : 22, .semibold)).accessibilityAddTraits(.isHeader)
@@ -76,7 +83,7 @@ struct ConnectGuide: View {
       }
       .fixedSize(horizontal: false, vertical: true)
       GuidePicture(id: screen.id, names: screen.names)
-      if screen.id == "publish", let number, login.withoutPrivacy.contains(number), let privacy = model.replies.forMeta?.privacy {
+      if screen.id == "publish", let number, !login.withPrivacy.contains(number), let privacy = model.replies.forMeta?.privacy {
         CopyRow(title: "لو طلب سياسة الخصوصية", value: privacy)
       }
       if isOpened, let title = title(of: screen.end) { field(title, screen, index) }
@@ -86,13 +93,17 @@ struct ConnectGuide: View {
           let label = screen.copy == nil ? "افتح الصفحة" : "انسخ وافتح الصفحة"
           if isOpened { Button(label) { open(screen, page) }.buttonStyle(QuietButton()) } else { Button(label) { open(screen, page) }.buttonStyle(PrimaryButton()) }
         } else if screen.copy != nil {
-          Button("انسخ") { copy(screen) }.buttonStyle(QuietButton())
+          if isOpened { Button("انسخ تاني") { copy(screen) }.buttonStyle(QuietButton()) } else { Button("انسخها") { copy(screen); login.opened = screen.id }.buttonStyle(PrimaryButton()) }
         }
         if isOpened, case .done(let title) = screen.end {
           Button(title) { login.finish(index, of: guide, connected) }.buttonStyle(PrimaryButton())
         }
+        // Gone through again: what was pasted is still good.
+        if login.shown[guide]?.walks == true, screen.end == .address || screen.end == .link || screen.end == .secret, isKnown || login.has(screen.end, place) {
+          Button("سيبه زي ما هو") { login.finish(index, of: guide, connected) }.buttonStyle(QuietButton())
+        }
         Spacer(minLength: 0)
-        if index > 0 { Button("ارجع") { login.shown[guide] = index - 1 }.buttonStyle(QuietButton()) }
+        if index > 0 { Button("ارجع") { login.walk(from: index - 1, guide, connected) }.buttonStyle(QuietButton()) }
       }
     }
     .disabled(isWorking)
@@ -164,7 +175,11 @@ struct ConnectGuide: View {
       if let failure { WarningRow(text: failure, isBad: true) }
       HStack(spacing: 12) {
         if isReplies {
-          Button("شغّل الردود") { listen() }.buttonStyle(PrimaryButton()).disabled(isWorking)
+          if isOldService {
+            Button("حدّث الخدمة") { Task { await model.open(.install) } }.buttonStyle(PrimaryButton())
+          } else {
+            Button("شغّل الردود") { listen() }.buttonStyle(PrimaryButton()).disabled(isWorking)
+          }
         } else if login.waiting != place {
           Button("اربط \(place.title)") {
             login.start(place, app: isShared ? instagrams.map { MetaApp(appId: $0) } : login.app(place, known: known), model, store, onDone: finish)
@@ -172,7 +187,7 @@ struct ConnectGuide: View {
           .buttonStyle(PrimaryButton())
         }
         Spacer(minLength: 0)
-        Button("ارجع") { login.shown[guide] = guide.screens.count - 1 }.buttonStyle(QuietButton())
+        Button("ارجع") { login.walk(from: guide.screens.count - 1, guide, connected) }.buttonStyle(QuietButton())
       }
     }
   }
@@ -185,7 +200,7 @@ struct ConnectGuide: View {
         failure = try await service.listen() ? nil : "رفض إنستجرام يبعت الإشعارات. راجع الشاشات من الأول، وجرّب تاني."
         await model.replies.refresh(in: store)
         if failure == nil { login.repliesAsked = connected; finish() }
-      } catch { failure = Failure.login(error, .instagram) }
+      } catch { (failure, isOldService) = (Failure.login(error, .instagram), error as? ServiceError == .missing) }
       isWorking = false
     }
   }
@@ -242,7 +257,7 @@ struct GuidePicture: View {
   func show(_ guide: ConnectGuide) {
     let panel = panel ?? make()
     self.panel = panel
-    panel.contentView = NSHostingView(rootView: Floating(guide: guide))
+    panel.contentView = Host(rootView: Floating(guide: guide))
     panel.orderFrontRegardless()
   }
 
@@ -262,6 +277,11 @@ struct GuidePicture: View {
     panel.contentMinSize = NSSize(width: 360, height: 420)
     if let screen = NSScreen.main?.visibleFrame { panel.setFrameOrigin(NSPoint(x: screen.maxX - 440, y: screen.maxY - 680)) }
     return panel
+  }
+
+  /// The browser is the one in front, and the first click must not be lost.
+  private final class Host: NSHostingView<Floating> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   }
 
   private struct Floating: View {

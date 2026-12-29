@@ -202,8 +202,10 @@ test("the app's secret is tried when it is pasted, and an empty privacy page is 
   [policy, takes] = ["", false];
   assert.deepEqual(await paste({ appId: "11", appSecret: SECRET }), { ok: true, privacy: false }, "it is copied by hand then");
   for (const bad of [{}, { appId: "a", appSecret: SECRET }, { appId: "11" }]) assert.equal((await paste(bad)).error, "incomplete");
-  answer = () => { throw new TypeError("offline"); };
-  assert.equal((await paste({ appId: "11", appSecret: SECRET })).error, "unreachable");
+  for (const bad of [() => { throw new TypeError("offline"); }, () => refusal(2, 500), () => refusal(4)]) {
+    answer = bad;
+    assert.equal((await paste({ appId: "11", appSecret: SECRET })).error, "unreachable", "Meta's bad minute is not a wrong secret");
+  }
   assert.equal((await send("PUT", "/login-app", { appId: "11", appSecret: SECRET }, "bad")).status, 403);
   assert.deepEqual((await read("/status")).logins, { instagram: null, facebook: null }, "nothing is kept");
 });
@@ -217,4 +219,7 @@ test("the signals are asked for again once they are set up at Meta", async () =>
   answer = () => null;
   assert.deepEqual(await (await send("PUT", "/listen")).json(), { ok: true, live: true });
   assert.equal((await read("/status")).live, true);
+  answer = (c) => (c.path === "100/subscribed_apps" ? refusal(2, 500) : null);
+  assert.equal((await (await send("PUT", "/listen")).json()).error, "unreachable");
+  assert.equal((await read("/status")).live, true, "nobody said no");
 });

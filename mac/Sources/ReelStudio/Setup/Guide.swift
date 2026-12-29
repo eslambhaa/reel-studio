@@ -95,6 +95,19 @@ enum Guide: String, CaseIterable {
 
 /// Where the user stands, and what they pasted.
 extension MetaLogin {
+  func guide(_ place: Platform, apps: [Platform: String], instagrams: String?) -> Guide {
+    if place == .instagram { return .instagram }
+    return instagrams != nil && !(hasOwnApp ?? (apps[.facebook].map { $0 != instagrams } ?? false)) ? .shared : .facebook
+  }
+
+  /// The service has this very app from the last time, so only the button is needed.
+  func isKnown(_ guide: Guide, apps: [Platform: String], instagrams: String?) -> Bool {
+    guard guide != .replies, let known = apps[guide.place] else { return false }
+    if guide == .shared { return known == instagrams }
+    if guide == .facebook && hasOwnApp == true && known == instagrams { return false }  // it moves to another
+    return numbers["\(guide.place.rawValue) app"] ?? known == known
+  }
+
   /// `connected`: the service's own address.
   func key(_ guide: Guide, _ connected: String) -> String { "\(guide.rawValue) \(connected)" }
 
@@ -102,13 +115,13 @@ extension MetaLogin {
   /// `known`: the service has the app from the last time, so nothing is.
   func at(_ guide: Guide, _ connected: String, known: Bool) -> Int {
     let screens = guide.screens
-    if let shown = shown[guide] { return min(max(shown, 0), screens.count) }
+    if let shown = shown[guide]?.index { return min(max(shown, 0), screens.count) }
     if known { return screens.count }
     let done = min(done[key(guide, connected)] ?? 0, screens.count)
     return screens[..<done].firstIndex { !has($0.end, guide.place) } ?? done
   }
 
-  private func has(_ end: Guide.End, _ place: Platform) -> Bool {
+  func has(_ end: Guide.End, _ place: Platform) -> Bool {
     switch end {
     case .done: true
     case .address: numbers["\(place.rawValue) app"] != nil
@@ -119,18 +132,42 @@ extension MetaLogin {
 
   func finish(_ index: Int, of guide: Guide, _ connected: String) {
     done[key(guide, connected)] = max(done[key(guide, connected)] ?? 0, index + 1)
-    shown[guide] = nil
+    shown[guide] = shown[guide].flatMap { $0.walks && index + 1 < guide.screens.count ? (index + 1, true) : nil }
+  }
+
+  /// Back to `index`, and from there one by one. After a restart too.
+  func walk(from index: Int, _ guide: Guide, _ connected: String) {
+    shown[guide] = (index, true)
+    done[key(guide, connected)] = min(done[key(guide, connected)] ?? 0, index)
+  }
+
+  /// All of Meta's screens for the signals, from the first.
+  func restartReplies() {
+    repliesAsked = nil
+    shown[.replies] = nil
+    done = done.filter { !$0.key.hasPrefix(Guide.replies.rawValue) }
+  }
+
+  /// The screens after the address were done for another app.
+  private func forget(_ place: Platform) {
+    (secrets[place], numbers["\(place.rawValue) config"]) = (nil, nil)
+    for guide in [Guide.instagram, .facebook] where guide.place == place {
+      let address = guide.screens.firstIndex { $0.end == .address } ?? 0
+      for (key, count) in done where key.hasPrefix(guide.rawValue) { done[key] = min(count, address) }
+      shown[guide] = nil
+    }
   }
 
   /// nil: what the service has. It has the configuration of an app it knows, too.
   func app(_ place: Platform, known: String?) -> MetaApp? {
-    guard let id = numbers["\(place.rawValue) app"], let secret = secrets[place], !secret.isEmpty else { return nil }
+    guard let id = numbers["\(place.rawValue) app"] else { return nil }
     let config = place == .instagram ? numbers["\(place.rawValue) config"] : nil
+    guard let secret = secrets[place], !secret.isEmpty else { return config != nil && id == known ? MetaApp(appId: id, configId: config) : nil }
     return place == .instagram && config == nil && id != known ? nil : MetaApp(appId: id, appSecret: secret, configId: config)
   }
 
   /// To where a refusal is put right.
-  func goBack(to end: Guide.End, _ guide: Guide) { shown[guide] = guide.screens.firstIndex { $0.end == end } }
+  func goBack(to end: Guide.End, _ guide: Guide) { shown[guide] = guide.screens.firstIndex { $0.end == end }.map { ($0, false) } }
 
   /// Checked at once. nil: taken. `known`: the app the service has, when only the secret is typed again.
   func paste(_ text: String, for end: Guide.End, _ place: Platform, known: String?, _ service: ReplyService?) async -> String? {
@@ -139,7 +176,7 @@ extension MetaLogin {
     case .done: break
     case .address:
       guard let id = MetaApp.number(inAddress: text) else { return "ده مش عنوان تطبيقك. افتح التطبيق عند Meta، وانسخ العنوان كله من فوق." }
-      if numbers["\(place.rawValue) app"] != id { (secrets[place], numbers["\(place.rawValue) config"]) = (nil, nil) }
+      if numbers["\(place.rawValue) app"] ?? known != id { forget(place) }
       numbers["\(place.rawValue) app"] = id
     case .link:
       guard let link = MetaApp(loginLink: text) else { return "ده مش الرابط. انسخه من زرار النسخ اللي جنب Login URL." }
@@ -149,8 +186,8 @@ extension MetaLogin {
       guard !text.isEmpty, text.count <= 200, !text.contains(where: \.isWhitespace), !text.contains("/") else { return "ده مش المفتاح السري. دوس Show، وانسخ اللي هيظهر بس." }
       guard let id = numbers["\(place.rawValue) app"] ?? known else { return "ارجع خطوة، والصق عنوان تطبيقك الأول." }
       do {
-        let hasPrivacy = try await service?.tryApp(MetaApp(appId: id, appSecret: text)) ?? true
-        withoutPrivacy = withoutPrivacy.filter { $0 != id } + (hasPrivacy ? [] : [id])
+        let hasPrivacy = try await service?.tryApp(MetaApp(appId: id, appSecret: text)) ?? false
+        withPrivacy = withPrivacy.filter { $0 != id } + (hasPrivacy ? [id] : [])
       } catch ServiceError.missing {  // a service from before this. The button says it has to be updated
       } catch { return Failure.login(error, place) }
       (numbers["\(place.rawValue) app"], secrets[place]) = (id, text)
