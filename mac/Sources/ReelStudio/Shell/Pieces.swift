@@ -199,6 +199,8 @@ struct Card<Content: View>: View {
 
 /// One per page, for the step that matters.
 struct PrimaryButton: ButtonStyle {
+  /// What it does cannot be undone.
+  var isDanger = false
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.isFocused) private var isFocused
 
@@ -206,7 +208,7 @@ struct PrimaryButton: ButtonStyle {
     configuration.label
       .font(.plex(15)).foregroundStyle(.token(isEnabled ? .card : .muted))
       .padding(.horizontal, 20).frame(minHeight: 44)
-      .background(.token(isEnabled ? .fg : .fill), in: .capsule)
+      .background(.token(!isEnabled ? .fill : isDanger ? .badInk : .fg), in: .capsule)
       .contentShape(.capsule)
       .opacity(configuration.isPressed ? 0.7 : 1)
       .focusMark(isFocused, radius: 999)

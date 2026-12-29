@@ -210,8 +210,8 @@ final class ReelEditor {
       isFrozen = true
       defer { isFrozen = false }
       // Also one that was only opened again: its video may still be at the service.
-      if entry.posts.contains(where: { [.scheduled, .awaitingApproval].contains($0.status) }) { try await recall(entry, false) }
-      try await library.store.delete(entry.id)
+      if !entry.isOut, entry.posts.contains(where: { [.scheduled, .awaitingApproval].contains($0.status) }) { try await recall(entry, false) }
+      if entry.isOut { try await library.store.forget(entry.id) } else { try await library.store.delete(entry.id) }
       isDeleted = true
       try? (discardFiles ?? library.media.remove)(entry.id)
     }

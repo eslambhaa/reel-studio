@@ -35,6 +35,7 @@ import Testing
         ("replies-news", .paper, CGSize(width: 1280, height: 820)),
         ("title", .paper, CGSize(width: 520, height: 300)),
         ("approve", .paper, CGSize(width: 620, height: 560)),
+        ("delete", .paper, CGSize(width: 540, height: 460)),
       ]
 
     private static let secrets = SecretStore(service: "com.eslambahaa.reelstudio.tests.screens")
@@ -144,6 +145,8 @@ import Testing
           AnyView(Card("الحسابات", .folder) { YouTubeForm(model: model, store: store) }.padding(16).background(.token(.ground)).environment(\.layoutDirection, .rightToLeft))
         } else if name == "title" {
           AnyView(TitleSheet(picture: nil, now: [Platform.instagram, .facebook, .youtube].names, title: "IMG_4821_final") { _ in })
+        } else if name == "delete", let library = model.library, let out = model.entries.first(where: \.isOut) {
+          AnyView(DeleteSheet(model: model, entry: out, library: library, forget: { true }, close: {}))
         } else if name == "approve" {
           AnyView(ApproveSheet(model: model, entries: Array(model.entries.prefix(3))) { _ in })
         } else { AnyView(RootView(model: model)) }

@@ -279,3 +279,42 @@ test("the file's message has the customer's other buttons under it, and nobody e
   await event(tap(button().payload));
   assert.deepEqual(messages().at(-1).body.message.attachment.payload.buttons.map((b) => [b.title, b.url]), [["افتح الملف", LINK], ["موقعي", extra[0].link], ["قناتي", extra[1].link]]);
 });
+
+const ours = (sql = "") => env.DB.sqlite.exec(`INSERT INTO posts (id, reel, platform, attempt, due, state, touched, external_id, account) VALUES ('p', 'r', 'facebook', 1, 0, 'published', '2026-12-26T00:00:00.000Z', '888', '900')${sql}`);
+const remove = async (id = "888") => (await send("DELETE", `/page-media/${id}`)).json();
+const deletes = () => calls.filter((c) => c.name.startsWith("DELETE")).map((c) => [c.path, c.token]);
+
+test("a reel of ours is deleted from the page, with the page's own key", async () => {
+  ours();
+  answer = (c) => (c.name === "DELETE 888" ? Response.json({ success: true }) : null);
+  assert.deepEqual(await remove(), { ok: true });
+  assert.deepEqual(deletes(), [["888", "Bearer PAGE900"]]);
+});
+
+test("nothing is deleted that this service did not publish on this page", async () => {
+  assert.deepEqual(await remove(), { ok: false, error: "not ours" });
+  ours();
+  assert.equal((await send("DELETE", "/page-media/../900")).status === 200, false);
+  await send("PUT", "/facebook", { token: "U", pageId: "901" });
+  assert.deepEqual(await remove(), { ok: false, error: "other account" });
+  assert.deepEqual(deletes(), []);
+});
+
+test("a reel that is already gone is gone, and one that is still there is not called deleted", async () => {
+  ours();
+  assert.deepEqual(await remove(), { ok: false, error: "refused" });  // still in the page's list
+  answer = (c) => (c.name === "GET 900/video_reels" ? Response.json({ data: [] }) : null);
+  assert.deepEqual(await remove(), { ok: true });
+  answer = (c) => (c.name === "GET 900/video_reels" ? refusal(1) : null);
+  assert.deepEqual(await remove(), { ok: false, error: "refused" });  // nobody can say
+});
+
+test("says why a reel was not deleted", async () => {
+  ours();
+  for (const [code, why] of [[190, "expired"], [200, "permission"]]) {
+    answer = (c) => (c.name === "DELETE 888" ? refusal(code, 403) : null);
+    assert.deepEqual(await remove(), { ok: false, error: why });
+  }
+  answer = (c) => { if (c.name === "DELETE 888") throw new TypeError("net"); return null; };
+  assert.deepEqual(await remove(), { ok: false, error: "unreachable" });
+});

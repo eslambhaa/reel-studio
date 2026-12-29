@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 16;
+const VERSION = 17;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -1134,6 +1134,23 @@ const named = [
     const pieces = Math.trunc(Number(new URL(req.url).searchParams.get("pieces"))) || 0;
     await dropFile(env, id, Math.min(Math.max(pieces, 0), 200));
     return json({ ok: true });
+  }],
+  /// For good. Only a reel that this service put on the page that is connected now.
+  [/^DELETE \/page-media\/(\d{1,40})$/, async (env, _req, [id]) => {
+    const ours = await (await database(env)).prepare("SELECT account FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id = ?").bind(id).first();
+    if (!ours) return refuse("not ours");
+    const account = await unseal(env, (await settings(env, "facebook"))[0]);
+    if (!account) return refuse("not connected");
+    if (ours.account && ours.account !== account.pageId) return refuse("other account");
+    try {
+      const { success } = await graph(page(account), "DELETE", id);
+      return success ? json({ ok: true }) : refuse("refused");
+    } catch (error) {
+      if (error.expired || error.forbidden || !error.code) return refuse(error.expired ? "expired" : error.forbidden ? "permission" : "unreachable");
+      // It may have been deleted there, or by a try whose answer was lost. The page's own list says so.
+      const left = await everyone(page(account), `${account.pageId}/video_reels`, "id").catch(() => null);
+      return left && !left.some((v) => String(v.id) === id) ? json({ ok: true }) : refuse("refused");
+    }
   }],
   [/^PUT \/posts\/([0-9A-Fa-f-]{36})$/, async (env, req, [id]) => {
     const p = await req.json().catch(() => null);

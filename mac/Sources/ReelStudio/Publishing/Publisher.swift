@@ -695,6 +695,21 @@ final class Publisher {
     facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
   }
 
+  /// Off the platform, for good.
+  func remove(_ post: Post, in library: Library) async throws {
+    guard post.canBeRemoved, let id = post.delivery.externalID else { throw StoreError.changed }
+    if post.platform == .youtube {
+      guard let keys = try youTubeKeys() else { throw YouTubeError.expired }
+      // Another channel cannot see it, and would call it gone.
+      guard post.account == keys.channelID else { throw YouTubeError.otherChannel("") }
+      try await YouTube(keys, http: http).delete(id)
+    } else {
+      guard let service = try await replies.service(library.store) else { throw ServiceError.missing }
+      try await service.removeFromPage(id)
+    }
+    try await library.store.markRemoved(post.id)
+  }
+
   func disconnectFacebook(in store: ReelStore) async throws {
     try await replies.service(store)?.disconnectFacebook()
     connected[.facebook] = nil

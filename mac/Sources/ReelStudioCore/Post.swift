@@ -111,6 +111,10 @@ public struct Post: Identifiable, Equatable, Sendable {
   /// The service may publish it at any moment, so nothing here changes it before the service lets go of it.
   public var isHandedOver: Bool { status == .scheduled && delivery.sentAt != nil }
 
+  /// It was out, and was deleted from the platform. Written as the failure: an older app shows it as published.
+  static let removed = "removed"
+  public var isRemoved: Bool { status == .published && delivery.failure == Self.removed }
+
   /// Once it starts going out, the reel must stay as it was approved.
   var isLockedForGood: Bool { [.publishing, .published, .unknown].contains(status) }
 
