@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 12;
+const VERSION = 13;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -112,7 +112,8 @@ class GraphError extends Error {
   /// The app lacks a permission, or Meta has not approved it yet. The user can put that right.
   /// Meta's own bad minutes. They pass.
   get temporary() { return [-1, 1, 2].includes(this.code) || (this.notSent && !this.expired); }
-  get forbidden() { return [3, 10].includes(this.code) || (this.code >= 200 && this.code < 300); }
+  /// 10904: the page itself has its messages turned off.
+  get forbidden() { return [3, 10, 10904].includes(this.code) || (this.code >= 200 && this.code < 300); }
 }
 
 async function graph(account, method, path, { query = {}, body, versioned = true, auth = true } = {}) {

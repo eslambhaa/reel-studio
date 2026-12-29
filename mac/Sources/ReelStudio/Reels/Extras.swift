@@ -116,7 +116,7 @@ extension Replies.FacebookState {
     case .needsInstagram: "ردود فيسبوك محتاجة المفتاح السري لتطبيق الصفحة. اربط إنستجرام على نفس التطبيق، أو اربط الصفحة تاني واكتبه."
     case .needsPage: "ردود فيسبوك محتاجة صفحتك تكون مربوطة. اربطها من صفحة الحسابات."
     case .needsPermission: "ردود فيسبوك ناقصها صلاحيات عند Meta. اعمل الخطوات دي:"
-    case .needsMessages: "فيسبوك رافض يبعت رسايل للي بيكتبوا. راجع صلاحية pages_messaging:"
+    case .needsMessages: "فيسبوك رافض يبعت رسايل للي بيكتبوا. من إعدادات صفحتك افتح How people find and contact you، وشغّل Allow people to message your Page. ولو شغالة، راجع صلاحية pages_messaging:"
     case .expired: "ربط الصفحة انتهى. اربطها تاني من صفحة الحسابات."
     case .offline: "خدمتك مش قادرة توصل لفيسبوك. بتجرّب تاني لوحدها."
     case .unheard: "فيسبوك لسه ما بلّغش خدمتك بأي كومنت، فالزراير مش هتشتغل ومش هنرد على حد. راجع الخطوات دي:"

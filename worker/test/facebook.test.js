@@ -255,3 +255,15 @@ test("why Meta turned a message down is kept, as numbers only", async () => {
   await sweep(env, at(91 * 24 * 60));
   assert.equal(await why(), null, "the privacy page promises 90 days");
 });
+
+test("a page with its messages turned off is said, and its comment is answered after they are turned on", async () => {
+  await on();
+  answer = ({ name }) => name === "POST 900/messages" && refusal(10904);
+  comments["888"] = [written("555_1", 1)];
+  await sweepPage(env, at(6));
+  assert.equal((await read("/status")).pageReplies.problem, "messages");
+  assert.deepEqual(await log(), []);
+  answer = () => null;
+  await sweepPage(env, at(70));
+  assert.deepEqual([await log(), (await read("/status")).pageReplies.problem], [[["منى", "sent"]], null]);
+});
