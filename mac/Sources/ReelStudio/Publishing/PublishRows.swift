@@ -189,6 +189,24 @@ struct PublishRows: View {
 }
 
 extension Failure {
+  static func removing(_ error: any Error, from platform: Platform) -> String {
+    let name = platform.title
+    // The answer can be lost after the platform did it, and trying again is safe.
+    let maybe = "\(name): مش متأكدين الريل اتمسح ولا لأ. "
+    let still = "\(name): الريل ما اتمسحش. "
+    return switch error {
+    case ServiceError.offline, YouTubeError.offline, ServiceError.refused("unreachable"): maybe + "جرّب تاني لما الاتصال يرجع."
+    case ServiceError.missing: still + "شغّل خدمتك أو حدّثها من صفحة الحسابات، وجرّب تاني."
+    case ServiceError.refused("expired"), ServiceError.refused("not connected"), YouTubeError.expired: still + "الربط انتهى. اربطه تاني من صفحة الحسابات وجرّب."
+    case ServiceError.refused("other account"), YouTubeError.otherChannel: still + "هو على حساب تاني غير المربوط دلوقتي. امسحه من هناك."
+    case ServiceError.refused("not ours"): still + "خدمتك مش لاقياه عندها. امسحه من \(name)."
+    case YouTubeError.usedUp: still + "حد يوتيوب اليومي خلص. جرّب بكرة."
+    case ServiceError.refused, YouTubeError.refused: still + "المنصة رفضت. امسحه من \(platform == .youtube ? "YouTube Studio" : name)."
+    case is ServiceError, is SecretError: still + "خدمتك ما ردتش صح. جرّب تاني."
+    default: maybe + "جرّب تاني."
+    }
+  }
+
   static func publishing(_ error: any Error) -> String {
     switch error {
     case ServiceError.offline: "مفيش نت، والريل متسلّم للخدمة. مش هينفع يتغير غير لما نوصلها، عشان ما تنزلش النسخة القديمة."

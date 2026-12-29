@@ -12,6 +12,7 @@ struct ReelView: View {
   @State private var isDeleting = false
   @State private var isPublishing = false
   @State private var isChoosingCover = false
+  @State private var isRemoving = false
   private enum Going: Identifiable {
     case planned, now
     var id: Self { self }
@@ -136,6 +137,9 @@ struct ReelView: View {
     }
     .onChange(of: editor.isLocked) { titleHasFocus = false }
     .onChange(of: model.now) { Task { await editor.refresh() } }
+    .sheet(isPresented: $isRemoving) {
+      DeleteSheet(model: model, entry: editor.entry, library: editor.library, forget: { await editor.delete(isOut: true) }) { isRemoving = false }
+    }
     .sheet(item: $checking) { going in
       TitleSheet(picture: editor.library.media.picture(of: editor.entry.reel), now: going == .now ? editor.draft.platforms.filter(\.isAutomatic).names : nil, title: editor.draft.reel.title) { title in
         checking = nil
@@ -192,6 +196,17 @@ struct ReelView: View {
         }
         .buttonStyle(QuietButton()).disabled(editor.isWorking)
         .help(editor.entry.reel.isCarousel ? "غيّر الصور أو ترتيبها أو الكلام" : "غيّر الفيديو أو الكلام")
+      }
+      if editor.entry.isOut {
+        Button {
+          isRemoving = true
+        } label: {
+          HStack(spacing: 8) {
+            IconView(.trash, size: 20)
+            Text("امسح الريل")
+          }
+        }
+        .buttonStyle(QuietButton()).disabled(editor.isWorking)
       }
       if !editor.isLocked || editor.canUnlock {
         Button {

@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 16;
+const VERSION = 17;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -941,7 +941,7 @@ export async function measure(env, now = new Date()) {
         }
       }
       if (facebook) {
-        const { results } = await db.prepare("SELECT external_id AS id, caption, published_at AS at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL AND (account IS NULL OR account = ?) ORDER BY published_at DESC LIMIT 20").bind(facebook.pageId).all();
+        const { results } = await db.prepare("SELECT external_id AS id, caption, published_at AS at FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id IS NOT NULL AND error IS NOT 'removed' AND (account IS NULL OR account = ?) ORDER BY published_at DESC LIMIT 20").bind(facebook.pageId).all();
         // A refusal here is only missing numbers, and must not cost Instagram its own.
         const [who, listed] = await Promise.all([
           graph(page(facebook), "GET", facebook.pageId, { query: { fields: "followers_count" } }).catch(() => ({})),
@@ -1135,6 +1135,31 @@ const named = [
     await dropFile(env, id, Math.min(Math.max(pieces, 0), 200));
     return json({ ok: true });
   }],
+  /// For good. Only a reel that this service put on the page that is connected now.
+  [/^DELETE \/page-media\/(\d{1,40})$/, async (env, _req, [id]) => {
+    const db = await database(env);
+    const ours = await db.prepare("SELECT account FROM posts WHERE platform = 'facebook' AND state = 'published' AND external_id = ?").bind(id).first();
+    if (!ours) return refuse("not ours");
+    const account = await unseal(env, (await settings(env, "facebook"))[0]);
+    if (!account) return refuse("not connected");
+    if (ours.account && ours.account !== account.pageId) return refuse("other account");
+    try {
+      const { success } = await graph(page(account), "DELETE", id);
+      if (!success) return refuse("refused");
+    } catch (error) {
+      if (error.expired || error.forbidden) return refuse(error.expired ? "expired" : "permission");
+      if (!error.code || error.temporary) return refuse("unreachable");
+      // It may have been deleted there, or by a try whose answer was lost. Only the whole list of the page it was put on says so.
+      const left = error.code === 100 && ours.account ? await everyone(page(account), `${account.pageId}/video_reels`, "id").catch(() => null) : null;
+      if (!left || left.length >= 300 || left.some((v) => String(v.id) === id)) return refuse("refused");
+    }
+    // Its number stays, for a try after a lost answer. Nothing counts it or answers on it any more.
+    await db.batch([
+      db.prepare("UPDATE posts SET error = 'removed' WHERE platform = 'facebook' AND external_id = ?").bind(id),
+      db.prepare("DELETE FROM media WHERE id = ?").bind(id), db.prepare("DELETE FROM numbers WHERE media = ?").bind(id),
+    ]);
+    return json({ ok: true });
+  }],
   [/^PUT \/posts\/([0-9A-Fa-f-]{36})$/, async (env, req, [id]) => {
     const p = await req.json().catch(() => null);
     if (!goodPost(p)) return refuse("post");
@@ -1270,7 +1295,7 @@ const routes = {
     const [reels, bad] = [body.reels.filter(goodReel), body.reels.filter((r) => !goodReel(r))];
     // The app may not have heard yet that a reel is out, and its first comments would find no word.
     const page = idOf(await unseal(env, (await settings(env, "facebook"))[0]));
-    const out = (await (await database(env)).prepare("SELECT reel, platform, external_id FROM posts WHERE (platform = 'instagram' OR (platform = 'facebook' AND (account IS NULL OR account = ?))) AND state = 'published' AND external_id IS NOT NULL").bind(page).all()).results;
+    const out = (await (await database(env)).prepare("SELECT reel, platform, external_id FROM posts WHERE (platform = 'instagram' OR (platform = 'facebook' AND (account IS NULL OR account = ?))) AND state = 'published' AND external_id IS NOT NULL AND error IS NOT 'removed'").bind(page).all()).results;
     for (const { reel, platform, external_id: id } of out) {
       const rule = reels.find((r) => r.id === reel), where = platform === "instagram" ? "mediaIds" : "pageIds";
       if (rule && !rule[where]?.includes(id)) rule[where] = [...(rule[where] || []), id];

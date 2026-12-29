@@ -142,6 +142,28 @@ final class FakeYouTube: Sendable {
     }
   }
 
+  @Test func aPublicVideoIsDeletedOnlyFromItsOwnChannel() async throws {
+    try await withStage { stage in
+      await stage.step()
+      stage.say { $0.videos["V1"] = "public" }
+      await stage.step(at: .now.addingTimeInterval(7300))
+      let out = try await stage.post()
+      #expect(out.canBeRemoved)
+      try stage.connect("B")
+      await #expect(throws: YouTubeError.otherChannel("")) { try await stage.publisher.remove(out, in: stage.library) }
+      try stage.connect("A")
+      stage.say { $0.isOffline = true }
+      await #expect(throws: YouTubeError.offline) { try await stage.publisher.remove(out, in: stage.library) }
+      let still = try await stage.post()
+      #expect(!still.isRemoved && stage.state.videos == ["V1": "public"])
+      stage.say { $0.isOffline = false }
+      try await stage.publisher.remove(out, in: stage.library)
+      let gone = try await stage.post()
+      #expect(gone.isRemoved && gone.badge.text == "اتمسح" && !gone.canBeRemoved && stage.state.videos.isEmpty)
+      await #expect(throws: StoreError.changed) { try await stage.publisher.remove(gone, in: stage.library) }
+    }
+  }
+
   /// All of it arrived, and the answer did not.
   @Test func aLostAnswerIsNotASecondVideo() async throws {
     try await withStage { stage in

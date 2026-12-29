@@ -12,8 +12,15 @@ extension Post {
       return Badge(text: "جاهز تنزّله", icon: .clock, ground: .info, ink: .infoInk)
     }
     if isBeingMadeReady(at: now) { return Badge(text: "بيتجهّز", icon: .upload, ground: .info, ink: .infoInk) }
+    if isRemoved { return Badge(text: "اتمسح", icon: .trash, ground: .fill, ink: .muted) }
     return status.badge
   }
+
+  /// From here. Instagram asks for one more permission for it, and TikTok does not let the app.
+  var canBeRemoved: Bool { status == .published && !isRemoved && [.youtube, .facebook].contains(platform) && delivery.externalID != nil }
+
+  /// Where the user deletes it.
+  var place: URL? { delivery.url ?? (platform == .tiktok ? URL(string: "https://www.tiktok.com/tiktokstudio/content") : nil) }
 
   /// Its time came and the service has it. The platform still takes some minutes with the video, and nothing is stuck.
   /// After those minutes home asks about it, and this does not say otherwise.
@@ -44,7 +51,8 @@ extension Collection<Post> {
   /// One for the whole reel: the post that needs attention first, then one still waiting to be handed over.
   var badge: Badge {
     let leading = PostStatus.leading(map(\.status))
-    let same = filter { $0.status == leading }
+    let all = filter { $0.status == leading }
+    let same = all.contains { !$0.isRemoved } ? all.filter { !$0.isRemoved } : all
     let waiting = same.first { $0.platform.isAutomatic && $0.delivery.deliveredAt == nil }
     return (waiting ?? same.first { $0.platform.isAutomatic } ?? same.first)?.badge ?? leading.badge
   }
@@ -114,7 +122,7 @@ extension [ReelEntry] {
   /// Whether to ask the user to look at this post as a stranger would: the first one on Facebook. What an unpublished
   /// app of Meta's posts is hidden from everyone else, and Facebook does not let us check.
   func asksWhoSees(_ post: Post) -> Bool {
-    let isOut = { (post: Post) in post.platform == .facebook && post.status == .published }
+    let isOut = { (post: Post) in post.platform == .facebook && post.status == .published && !post.isRemoved }
     return isOut(post) && !flatMap(\.posts).contains { $0.id != post.id && isOut($0) }
   }
 }

@@ -133,7 +133,7 @@ extension Post {
 
   /// Takes what the service says, by the allowed moves only. false: it is about an older approval, or nothing is new.
   mutating func absorb(_ remote: RemotePost, at now: Date) -> Bool {
-    guard delivery.sentAt != nil, remote.attempt == attempt else { return false }
+    guard delivery.sentAt != nil, remote.attempt == attempt, !isRemoved else { return false }
     if status == .scheduled && remote.state == .cancelled {
       // It was taken back, and the answer to that was lost: here it is still approved. It needs a new order.
       renewApproval(at: now)
@@ -266,6 +266,31 @@ extension ReelStore {
       guard let post = try storedPost(id), !post.isLockedForGood else { throw StoreError.notEditable }
       guard !post.isHandedOver else { throw StoreError.handedOver }
       try database.run("DELETE FROM posts WHERE id = ?", [.text(id.uuidString)])
+    }
+  }
+
+  /// It is no longer on the platform.
+  public func markRemoved(_ id: UUID) throws {
+    try database.transaction {
+      guard var post = try storedPost(id), post.status == .published else { throw StoreError.changed }
+      // Or home would show it as a reel from outside the app. What the account had each day stays.
+      if let media = post.delivery.externalID {
+        try database.run("DELETE FROM media_numbers WHERE media = ?", [.text(media)])
+        try database.run("DELETE FROM account_media WHERE id = ?", [.text(media)])
+      }
+      try database.run("DELETE FROM youtube_uploads WHERE post_id = ?", [.text(id.uuidString)])
+      (post.delivery.failure, post.delivery.externalID, post.delivery.url) = (Post.removed, nil, nil)
+      try write(post)
+    }
+  }
+
+  /// Takes a reel that is out off the list. What is on the platforms stays there.
+  public func forget(_ id: UUID) throws {
+    try database.transaction {
+      let posts = try posts().filter { $0.reelID == id }
+      guard !posts.isEmpty, !posts.contains(where: { [.publishing, .unknown].contains($0.status) }) else { throw StoreError.notEditable }
+      guard !posts.contains(where: { $0.status == .scheduled && $0.platform.isAutomatic }) else { throw StoreError.handedOver }
+      try database.run("DELETE FROM reels WHERE id = ?", [.text(id.uuidString)])
     }
   }
 

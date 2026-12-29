@@ -169,6 +169,9 @@ public struct ReplyService: Sendable {
     return page.media
   }
 
+  /// For good.
+  public func removeFromPage(_ media: String) async throws(ServiceError) { let _: Fine = try await call("DELETE", "page-media/\(media)") }
+
   public func answerOnPage() async throws(ServiceError) { let _: Fine = try await call("PUT", "page-replies", [String: String]()) }
   public func stopOnPage() async throws(ServiceError) { let _: Fine = try await call("DELETE", "page-replies") }
 
