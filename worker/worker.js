@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 14;
+const VERSION = 15;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -17,6 +17,7 @@ const LATEST = 120 * MINUTE;  // later than this a post is missed: the user deci
 const MEASURE_EVERY = 6 * HOUR;
 const MEASURED = 20;  // posts measured in one run, one or two requests each: it may share the run with posts going out
 const LOST = 5 * MINUTE;  // after this, a run that went quiet is not coming back
+const LOGIN = 15 * MINUTE;  // to say yes on Meta's page and come back
 const SLOW = 10 * MINUTE;  // for Facebook to fetch a video, before it is asked from the beginning
 
 // ---- Storage
@@ -1213,20 +1214,8 @@ const routes = {
   },
   async "PUT /facebook"(env, body) {
     if (!text(body?.token, 2000) || !/^\d{1,40}$/.test(body.pageId) || !(body.appSecret == null || text(body.appSecret, 200))) return refuse("incomplete");
-    try {
-      // The page's own key, made from the user's. It is the only one kept.
-      const { name = "", access_token: token } = await graph({ host: HOSTS[1], token: body.token }, "GET", body.pageId, { query: { fields: "name,access_token" } });
-      if (!token) return refuse("refused");
-      // A key made from one that lasts an hour ends with it, days before the first reel is due.
-      const { data } = await graph({ host: HOSTS[1], token: body.token }, "GET", "debug_token", { query: { input_token: token } }).catch(() => ({}));
-      if (data?.expires_at > 0 && data.expires_at * 1000 < Date.now() + 7 * DAY) return refuse("short");
-      // Not typed again for the same page: it is still on the same app.
-      const old = await unseal(env, (await settings(env, "facebook"))[0]);
-      const appSecret = body.appSecret ?? (old?.pageId === body.pageId ? old.appSecret : undefined);
-      await saveSealed(env, "facebook", { token, pageId: body.pageId, name, ...(appSecret ? { appSecret } : {}) });
-      await setSetting(env, "facebookExpired", false);
-      return json({ ok: true, name });
-    } catch (error) { return refuse(error.expired ? "expired" : error.code ? "refused" : "unreachable"); }
+    const { name, error } = await connectPage(env, body);
+    return error ? refuse(error) : json({ ok: true, name });
   },
   async "DELETE /facebook"(env) {
     await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('facebook', 'facebookExpired')").run();
@@ -1292,42 +1281,66 @@ const routes = {
     const { host, userId, token, appSecret, appId = "" } = body || {};
     const own = host === HOSTS[0];  // an Instagram token knows its own account
     if (!HOSTS.includes(host) || !(own || /^\d{1,40}$/.test(userId)) || !text(token, 2000) || !text(appSecret, 200) || !/^\d{0,40}$/.test(appId)) return refuse("incomplete");
-    const at = new Date().toISOString();
-    const account = { host, userId, token, appSecret, appId, connectedAt: at, renewedAt: at };
-    try {
-      const found = await graph(account, "GET", own ? "me" : userId, { query: { fields: own ? "user_id,username" : "username" } });
-      if (own) account.userId = String(found.user_id || "");
-      account.username = found.username || "";
-      if (!/^\d{1,40}$/.test(account.userId)) return refuse("refused");
-    } catch (error) { return refuse(error.expired ? "expired" : error.code ? "refused" : "unreachable"); }
-    // Without this nothing tells us who pressed the button. It can be put right at Meta later, so it does not stop the
-    // connection, and the status says so.
-    const live = await graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
-      .then((r) => r.success === true, () => false);
-    const before = await unseal(env, (await settings(env, "connection"))[0]);
-    await saveSealed(env, "connection", account);
-    if (before && before.userId !== account.userId) {
-      // They were approved for the other account.
-      await (await database(env)).prepare("UPDATE posts SET state = 'failed', error = 'other account', touched = ? WHERE platform = 'instagram' AND state IN ('waiting', 'preparing', 'ready')").bind(at).run();
-    }
-    await setSetting(env, "heard", { live, lastEvent: null, badSignature: null });
-    const db = await database(env);
-    await db.batch([db.prepare("DELETE FROM settings WHERE key = 'check'"), db.prepare("UPDATE claims SET at = '' WHERE state = 'refused'")]);
-    return json({ ok: true, username: account.username, live });
+    const { error, ...done } = await connectInstagram(env, { host, userId, token, appSecret, appId });
+    return error ? refuse(error) : json({ ok: true, ...done });
   },
   async "DELETE /connection"(env) {
     await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('connection', 'check', 'heard')").run();
+    return json({ ok: true });
+  },
+  /// Where to send the user: Meta's own page, for the customer's own app, with everything chosen. What was given once is
+  /// kept sealed, so the next time only `place` is needed.
+  async "PUT /login"(env, body, url) {
+    const place = body?.place;
+    if (!["instagram", "facebook"].includes(place)) return refuse("place");
+    const [mine, other] = place === "instagram" ? ["loginInstagram", "loginFacebook"] : ["loginFacebook", "loginInstagram"];
+    const [known, another, connection] = await Promise.all((await settings(env, mine, other, "connection")).map((s) => unseal(env, s)));
+    let app = known;
+    if (body.appId != null) {
+      const appSecret = body.appSecret ?? [known, another, connection].find((a) => a?.appId === body.appId)?.appSecret;
+      app = { appId: body.appId, appSecret, ...(place === "instagram" ? { configId: body.configId ?? known?.configId } : {}) };
+    }
+    const isNumber = (n) => typeof n === "string" && /^\d{1,40}$/.test(n);
+    if (!isNumber(app?.appId) || !text(app.appSecret, 200) || (place === "instagram" && !isNumber(app.configId))) return refuse("incomplete");
+    if (app !== known) await saveSealed(env, mine, app);
+    const state = crypto.randomUUID().replaceAll("-", "");
+    await (await database(env)).prepare("DELETE FROM settings WHERE key = 'loginKey'").run();
+    await setSetting(env, "login", { place, state, until: Date.now() + LOGIN });
+    const query = { client_id: app.appId, redirect_uri: `${url.origin}/connected`, response_type: "code", state };
+    // Without the last one, Meta goes on as the Facebook user it knows, and lists only the accounts of their businesses.
+    return json({ ok: true, url: place === "instagram"
+      ? `https://www.facebook.com/dialog/oauth?${new URLSearchParams({ ...query, config_id: app.configId, prompt: "login" })}`
+      : `https://www.facebook.com/${GRAPH}/dialog/oauth?${new URLSearchParams({ ...query, scope: PAGE_SCOPES })}` });
+  },
+  async "GET /login"(env) {
+    const [login] = await settings(env, "login");
+    const isOver = !login || Date.now() > login.until;
+    if (isOver) await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('login', 'loginKey')").run();
+    const { place = null, name = null, error = null, choices = [] } = isOver ? {} : login;
+    return json({ ok: true, place, state: isOver ? "none" : login.state ? "waiting" : error ? "failed" : choices.length ? "choose" : name === null ? "waiting" : "done", name, error, choices });
+  },
+  async "PUT /login-choice"(env, body) {
+    const [login, sealed] = await settings(env, "login", "loginKey"), key = await unseal(env, sealed);
+    if (!key || !login?.choices?.some((c) => c.id === body?.id) || Date.now() > login.until) return refuse("choice");
+    const { error, ...done } = await finishLogin(env, login.place, key, body.id);
+    return error ? refuse(error) : json({ ok: true, ...done });
+  },
+  /// The keys of the app itself. Taking an account away leaves them, so that it can come back with the button.
+  async "DELETE /login"(env) {
+    await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('login', 'loginKey', 'loginInstagram', 'loginFacebook')").run();
     return json({ ok: true });
   },
   async "GET /status"(env) {
     const [sealed, rules, check, heard, sealedPage, facebookExpired, youtube] = await settings(env, "connection", "rules", "check", "heard", "facebook", "facebookExpired", "youtubeState");
     const [pageReplies, pageCheck, pageHeard, pageBlocked] = await settings(env, "pageReplies", "pageCheck", "pageHeard", "pageBlocked");
     const [account, facebook] = await Promise.all([unseal(env, sealed), unseal(env, sealedPage)]);
+    const logins = await Promise.all((await settings(env, "loginInstagram", "loginFacebook")).map((s) => unseal(env, s)));
     const last = await (await database(env)).prepare("SELECT at FROM log WHERE result = 'file_sent' ORDER BY id DESC LIMIT 1").first("at");
     return json({
       ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, account: idOf(account), page: idOf(facebook), facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
       pageSigned: !!(account || facebook?.appSecret),
+      logins: { instagram: logins[0]?.appId ?? null, facebook: logins[1]?.appId ?? null },
       pageReplies: facebook && pageReplies?.page === facebook.pageId ? { heard: pageHeard, problem: pageBlocked ? "messages" : pageCheck?.page === facebook.pageId ? pageCheck.problem : null } : null,
       youtube: youtube && { key: youtube.key, state: youtube.state },
     });
@@ -1357,6 +1370,103 @@ const routes = {
     } catch (error) { return refuse(error.expired ? "expired" : "unreachable"); }
   },
 };
+
+async function connectPage(env, { token: given, pageId, appSecret: secret }) {
+  try {
+    // The page's own key, made from the user's. It is the only one kept.
+    const { name = "", access_token: token } = await graph({ host: HOSTS[1], token: given }, "GET", pageId, { query: { fields: "name,access_token" } });
+    if (!token) return { error: "refused" };
+    // A key made from one that lasts an hour ends with it, days before the first reel is due.
+    const { data } = await graph({ host: HOSTS[1], token: given }, "GET", "debug_token", { query: { input_token: token } }).catch(() => ({}));
+    if (data?.expires_at > 0 && data.expires_at * 1000 < Date.now() + 7 * DAY) return { error: "short" };
+    // Not typed again for the same page: it is still on the same app.
+    const old = await unseal(env, (await settings(env, "facebook"))[0]);
+    const appSecret = secret ?? (old?.pageId === pageId ? old.appSecret : undefined);
+    await saveSealed(env, "facebook", { token, pageId, name, ...(appSecret ? { appSecret } : {}) });
+    await setSetting(env, "facebookExpired", false);
+    return { name };
+  } catch (error) { return { error: whyNot(error) }; }
+}
+const whyNot = (error) => (error.expired ? "expired" : error.code ? "refused" : "unreachable");
+
+async function connectInstagram(env, { host, userId, token, appSecret, appId }) {
+  const at = new Date().toISOString(), own = host === HOSTS[0];
+  const account = { host, userId, token, appSecret, appId, connectedAt: at, renewedAt: at };
+  try {
+    const found = await graph(account, "GET", own ? "me" : userId, { query: { fields: own ? "user_id,username" : "username" } });
+    if (own) account.userId = String(found.user_id || "");
+    account.username = found.username || "";
+    if (!/^\d{1,40}$/.test(account.userId)) return { error: "refused" };
+  } catch (error) { return { error: whyNot(error) }; }
+  // Without this nothing tells us who pressed the button. It can be put right at Meta later, so it does not stop the
+  // connection, and the status says so.
+  const live = await graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
+    .then((r) => r.success === true, () => false);
+  const before = await unseal(env, (await settings(env, "connection"))[0]);
+  await saveSealed(env, "connection", account);
+  if (before && before.userId !== account.userId) {
+    // They were approved for the other account.
+    await (await database(env)).prepare("UPDATE posts SET state = 'failed', error = 'other account', touched = ? WHERE platform = 'instagram' AND state IN ('waiting', 'preparing', 'ready')").bind(at).run();
+  }
+  await setSetting(env, "heard", { live, lastEvent: null, badSignature: null });
+  const db = await database(env);
+  await db.batch([db.prepare("DELETE FROM settings WHERE key = 'check'"), db.prepare("UPDATE claims SET at = '' WHERE state = 'refused'")]);
+  return { username: account.username, live };
+}
+
+// ---- Coming back from Meta's page
+
+const PAGE_SCOPES = "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement,pages_read_user_content,pages_manage_metadata,pages_messaging,read_insights";
+
+/// `key`: the app and the key its owner has just been given.
+async function finishLogin(env, place, { app, token }, id) {
+  const done = place === "instagram"
+    ? await connectInstagram(env, { host: HOSTS[1], userId: id, token, appSecret: app.appSecret, appId: app.appId })
+    : await connectPage(env, { token, pageId: id, appSecret: app.appSecret });
+  await (await database(env)).prepare("DELETE FROM settings WHERE key = 'loginKey'").run();
+  await setSetting(env, "login", { place, until: Date.now() + LOGIN, ...(done.error ? { error: done.error } : { name: done.username ?? done.name }) });
+  return done;
+}
+
+async function useCode(env, place, code, redirect) {
+  const app = await unseal(env, (await settings(env, place === "instagram" ? "loginInstagram" : "loginFacebook"))[0]);
+  if (!app) return { error: "refused" };
+  const meta = { host: HOSTS[1] }, who = { client_id: app.appId, client_secret: app.appSecret };
+  try {
+    let { access_token: token } = await graph(meta, "GET", "oauth/access_token", { auth: false, query: { ...who, redirect_uri: redirect, code } });
+    // The page's key lasts only when it is made from one that lasts. A configuration's key says itself how long it does.
+    if (place === "facebook") ({ access_token: token } = await graph(meta, "GET", "oauth/access_token", { auth: false, query: { ...who, grant_type: "fb_exchange_token", fb_exchange_token: token } }));
+    const [path, fields] = place === "instagram" ? ["me/assigned_instagram_accounts", "id,username"] : ["me/accounts", "id,name"];
+    const { data = [] } = await graph({ ...meta, token }, "GET", path, { query: { fields, limit: "100" } });
+    const choices = data.map((a) => ({ id: String(a.id), name: a.username || a.name || "" })).filter((a) => /^\d{1,40}$/.test(a.id));
+    if (!choices.length) return { error: "no account" };
+    if (choices.length === 1) return finishLogin(env, place, { app, token }, choices[0].id);
+    await saveSealed(env, "loginKey", { app, token });
+    await setSetting(env, "login", { place, until: Date.now() + LOGIN, choices });
+    return { choices };
+  } catch (error) { return { error: whyNot(error) }; }
+}
+
+/// Anyone can open this address, so it does nothing without the word that only the user's own browser was given.
+async function comeBack(env, url) {
+  const [login] = await settings(env, "login"), state = url.searchParams.get("state"), code = url.searchParams.get("code");
+  const said = url.searchParams.get("error");
+  if (!login?.state || Date.now() > login.until || !(await sameSecret(state, login.state)) || !(said || text(code, 2000))) return told(false, 400);
+  // Once: whoever takes the word out goes on.
+  const { place, until } = login;
+  const { meta } = await (await database(env)).prepare("UPDATE settings SET value = ? WHERE key = 'login' AND value = ?").bind(JSON.stringify({ place, until }), JSON.stringify(login)).run();
+  if (!meta.changes) return told(false, 400);
+  const done = said ? { error: "cancelled" } : await useCode(env, place, code, `${url.origin}/connected`);
+  if (done.error) await setSetting(env, "login", { place, until, error: done.error });
+  return told(!done.error, 200);
+}
+
+/// Nothing from the address is written in it.
+const told = (isGood, status) => new Response(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Reel Studio</title>
+<style>body{font:18px/1.7 system-ui;display:grid;place-content:center;min-height:90vh;margin:0;text-align:center;color-scheme:light dark}h1{font-size:26px;margin:0}</style>
+<h1>${isGood ? "تمام، ارجع للتطبيق" : "الربط ما كملش"}</h1><p>${isGood ? "تقدر تقفل الصفحة دي." : "ارجع للتطبيق ودوس «اربط» تاني."}</p></html>`, {
+  status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" },
+});
 
 const PRIVACY = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>سياسة الخصوصية</title>
 <h1>سياسة الخصوصية</h1>
@@ -1426,6 +1536,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname === "/webhook") return receive(req, env, ctx, url);
+    if (req.method === "GET" && url.pathname === "/connected") return comeBack(env, url);
     if (req.method === "GET" && url.pathname === "/privacy") return new Response(PRIVACY, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     const file = /^\/v\/([0-9a-f]{32})\.(?:mp4|jpg)$/.exec(url.pathname);
     if (file && ["GET", "HEAD"].includes(req.method)) return serve(req, env, file[1]);
