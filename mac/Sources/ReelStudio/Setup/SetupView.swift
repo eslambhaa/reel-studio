@@ -16,7 +16,7 @@ extension SetupStep {
     switch self {
     case .account: "إنستجرام بيسمح بالنشر والردود للحسابات الاحترافية بس. التحويل مجاني، وبيترجع في أي وقت."
     case .service: "دي اللي بترد وبتنشر والجهاز مقفول. على حسابك انت في Cloudflare، ومن غير فلوس."
-    case .instagram: "بتعمل تطبيق صغير باسمك عند Meta، وتدّي مفتاحه لخدمتك. دي أطول خطوة، خد وقتك."
+    case .instagram: "بتعمل تطبيق صغير باسمك عند Meta، مرة واحدة. بعدها الربط بزرار. دي أطول خطوة، خد وقتك."
     case .test: "مفيش حاجة تأكد إن كل ده شغال غير كومنت من حساب تاني يوصله الملف."
     }
   }
@@ -103,25 +103,11 @@ struct SetupView: View {
       Button("اعمل حساب Cloudflare") { NSWorkspace.shared.open(SetupLinks.cloudflareAccount) }.buttonStyle(QuietButton())
       ServiceForm(model: model, store: library.store)
     case .instagram:
-      Steps(Self.instagramSteps)
       if model.replies.state != .notConnected { RepliesStatus(model: model) }
-      InstagramForm(model: model, store: library.store)
+      ConnectSteps(model: model, store: library.store, place: .instagram)
     case .test: test
     }
   }
-
-  /// Meta's own names, as its pages showed them on 2026-12-28.
-  static let instagramSteps = [
-    "افتح صفحة Meta بحساب فيسبوك بتاعك، ودوس Create App، واختار Manage messaging & content on Instagram.",
-    "افتح API setup with Unified login. هيطلب Business portfolio: اعمل واحد جديد باسمك، مجاني، واربط بيه التطبيق.",
-    "من Permissions and features دوس Add قدام الخمسة دول: instagram_basic وinstagram_content_publish وinstagram_manage_comments وinstagram_manage_messages وinstagram_manage_insights.",
-    "من App roles دوس Add People، واختار Instagram Tester، واكتب اسم حسابك. بعدها اقبل الدعوة من إنستجرام في المتصفح: الإعدادات، وبعدها التطبيقات ومواقع الويب، وبعدها دعوات المختبرين.",
-    "من Facebook Login for Business افتح Configurations ودوس Create configuration. اختار General، وSystem-user access token، وNever، وInstagram accounts، ونفس الصلاحيات الخمسة.",
-    "ارجع لـ Unified login وافتح Configure webhooks. الصق العنوان وكلمة التأكيد اللي تحت ودوس Verify and save، وافتح الاشتراك في comments وmessages وmessaging_postbacks.",
-    "من App settings افتح Basic. الصق عنوان سياسة الخصوصية واحفظ، وانسخ هنا رقم التطبيق (App ID) والمفتاح السري (App secret).",
-    "افتح Publish ودوس زرار Publish، لحد ما يتكتب جنبها Published. من غير النشر محدش غيرك هيشوف ريلزك على فيسبوك.",
-    "ارجع لـ Unified login، ودوس Generate token قدام حسابك. انسخ المفتاح على طول لأنه بيظهر مرة واحدة، وانسخ الرقم اللي تحت اسم حسابك.",
-  ]
 
   @ViewBuilder private var test: some View {
     let hasWord = model.replies.rules.contains { $0.isOn && !$0.mediaIDs.isEmpty }

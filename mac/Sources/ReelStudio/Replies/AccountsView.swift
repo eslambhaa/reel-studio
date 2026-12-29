@@ -75,11 +75,6 @@ struct AccountsView: View {
   @State private var open: Form?
   /// Whose button opened the service's form, so it shows there. nil: its own.
   @State private var serviceFor: Platform?
-  @State private var pageKey = ""
-  @State private var pageSecret = ""
-  /// What the key may publish on, when there is more than one to choose from.
-  @State private var pages: [FacebookPage] = []
-  @State private var pageFailure: String?
   @State private var dropping: Platform?
   @State private var failure: String?
 
@@ -160,6 +155,8 @@ struct AccountsView: View {
       }
       let isOpen = open == .service && serviceFor == platform
       (open, serviceFor) = isOpen ? (nil, nil) : (.service, platform)
+    } else if replies.apps[platform] != nil {
+      model.metaLogin.start(platform, app: nil, model, store)
     } else {
       toggle(platform == .instagram ? .instagram : .facebook)
     }
@@ -171,57 +168,11 @@ struct AccountsView: View {
     switch platform {
     case _ where open == .service && serviceFor == platform:
       ServiceForm(model: model, store: store, onCancel: { open = nil }) { open = nil }
-    case .instagram where open == .instagram && replies.forMeta != nil:
-      InstagramForm(model: model, store: store, onCancel: { open = nil }) { open = nil }
-    case .facebook where open == .facebook: facebook
+    case .instagram where open == .instagram && replies.forMeta != nil, .facebook where open == .facebook && replies.forMeta != nil:
+      ConnectSteps(model: model, store: store, place: platform, onCancel: { open = nil }) { open = nil }
+    case .instagram, .facebook: ConnectStatus(model: model, store: store, place: platform)
     case .youtube where open == .youtube: YouTubeForm(model: model, store: store) { if open == .youtube { open = nil } }
     default: EmptyView()
-    }
-  }
-
-  @ViewBuilder private var facebook: some View {
-    Steps(Self.facebookSteps)
-    if let forMeta = replies.forMeta { CopyRow(title: "عنوان سياسة الخصوصية", value: forMeta.privacy) }
-    if let pageFailure { WarningRow(text: pageFailure, isBad: true) }
-    SecretField(title: "مفتاح فيسبوك", text: $pageKey).onChange(of: pageKey) { pages = [] }
-    SecretField(title: "المفتاح السري للتطبيق (App secret)، بس لو الصفحة على تطبيق غير بتاع إنستجرام", text: $pageSecret)
-    if !pages.isEmpty {
-      Text("اختار الصفحة اللي الريلز هتنزل عليها:").font(.plex(15))
-      ForEach(pages) { page in Button(page.name) { connectPage(page) }.buttonStyle(QuietButton()) }
-    }
-    HStack(spacing: 12) {
-      if pages.isEmpty {
-        Button("اربط الصفحة") { connectPage() }.buttonStyle(PrimaryButton()).disabled(pageKey.allSatisfy(\.isWhitespace))
-      }
-      Button("افتح تطبيقاتك") { NSWorkspace.shared.open(SetupLinks.meta) }.buttonStyle(QuietButton())
-      Button("افتح صفحة المفاتيح") { NSWorkspace.shared.open(SetupLinks.explorer) }.buttonStyle(QuietButton())
-      if isWorking { ProgressView().controlSize(.small).accessibilityLabel("بنربط الصفحة") }
-      Button("إلغاء") { (pageKey, pageSecret, pages, open) = ("", "", [], nil) }.buttonStyle(QuietButton())
-    }
-  }
-
-  /// Meta's own names, as its pages showed them on 2026-12-28.
-  static let facebookSteps = [
-    "افتح تطبيقاتك عند Meta، وادخل على التطبيق اللي عملته لإنستجرام. من Use cases دوس Add use cases، واختار Manage everything on your Page، واحفظ.",
-    "دوس Customize قدامها، وبعدها Add قدام pages_manage_posts وpages_read_engagement وread_insights.",
-    "اتأكد إن مكتوب Published جنب Publish. لو مكتوب Unpublished، من App settings ثم Basic الصق عنوان سياسة الخصوصية اللي تحت واحفظ، وبعدها انشر التطبيق. من غير النشر محدش غيرك هيشوف ريلز فيسبوك.",
-    "افتح صفحة المفاتيح، واتأكد إن نفس التطبيق مختار في Meta App. من Add a Permission ضيف الأربعة دول: pages_show_list وpages_read_engagement وpages_manage_posts وread_insights. الأخيرة عشان تاريخ المشاهدات.",
-    "دوس Generate Access Token، ووافق، وعلّم على الصفحة اللي عايز الريلز تنزل عليها. لو ما سألكش على الصفحة، دوس Edit settings.",
-    "دوس على علامة المعلومات جنب المفتاح، وبعدها Open in Access Token Tool، وبعدها Extend Access Token في آخر الصفحة، عشان المفتاح مايخلصش بعد ساعة.",
-    "انسخ المفتاح الجديد اللي ظهر تحت الزرار، والصقه هنا.",
-  ]
-
-  /// Without a page: the only one there is, or a choice.
-  private func connectPage(_ page: FacebookPage? = nil) {
-    Task {
-      (pageFailure, isWorking) = (nil, true)
-      defer { isWorking = false }
-      do {
-        let found = if let page { [page] } else { try await model.publisher.facebookPages(token: pageKey) }
-        guard found.count == 1 else { return pages = found }
-        try await model.publisher.connectFacebook(token: pageKey, page: found[0].id, appSecret: pageSecret, in: store)
-        (pageKey, pageSecret, pages, open) = ("", "", [], nil)
-      } catch { pageFailure = Failure.facebook(error) }
     }
   }
 

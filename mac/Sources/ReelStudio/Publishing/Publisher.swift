@@ -112,10 +112,8 @@ final class Publisher {
       let (name, orders) = try await service.orders()
       try await store.absorb(orders, from: name, at: now)
       let status = try await service.status()
-      connected = status.accounts
+      note(status)
       try await store.know(connected)
-      facebookName = status.facebook
-      facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
       let listed = Set(orders.map(\.id))
       for entry in waiting {
         // As it is after what was just heard.
@@ -649,6 +647,18 @@ final class Publisher {
     guard upload.isLastSent, let session = upload.session else { return nil }
     guard case .complete(let id) = try await youtube.send(nil, at: 0, of: upload.size, to: session) else { return nil }
     return id
+  }
+
+  /// What is connected now, without waiting for the next minute.
+  func look(in store: ReelStore) async {
+    guard let status = try? await replies.service(store)?.status() else { return }
+    note(status)
+    try? await store.know(connected)
+  }
+
+  private func note(_ status: ReplyStatus) {
+    (connected, facebookName) = (status.accounts, status.facebook)
+    facebook = status.facebook == nil ? Page.none : status.isFacebookExpired ? .expired : .on
   }
 
   func facebookPages(token: String) async throws -> [FacebookPage] { try await FacebookPage.all(for: token, http: http) }

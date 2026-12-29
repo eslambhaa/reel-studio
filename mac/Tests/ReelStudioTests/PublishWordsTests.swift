@@ -89,7 +89,7 @@ import Testing
 
   /// Meta hides what an unpublished app posts from everyone but its owner, and only a stranger can tell.
   @Test func onlyTheFirstReelOnFacebookIsAskedAbout() async throws {
-    #expect(AccountsView.facebookSteps.contains { $0.contains("Publish") })
+    #expect(ConnectSteps.words(.facebook, isShared: false).flatMap(\.lines).contains { $0.contains("Publish") })
     try await withApproved([.instagram, .facebook]) { store, _ in
       func library() async throws -> [ReelEntry] {
         let all = try await store.library(at: now)

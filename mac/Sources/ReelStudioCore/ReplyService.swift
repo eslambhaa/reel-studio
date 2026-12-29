@@ -51,8 +51,13 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
   }
   /// How many words it answers.
   public let reels: Int
+  /// The customer's apps at Meta that need only the button to connect again.
+  public let apps: [Platform: String]
+  /// The one Instagram is on, however it was connected.
+  public let instagramApp: String?
 
-  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page, youtube, pageReplies, pageSigned }
+  private enum Key: String, CodingKey { case version, connected, connectedAt, username, lastCheck, lastReply, problem, reels, lastEvent, badSignature, facebook, facebookExpired, live, account, page, youtube, pageReplies, pageSigned, logins, app }
+  private struct Logins: Decodable { let instagram, facebook: String? }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
@@ -77,6 +82,9 @@ public struct ReplyStatus: Decodable, Equatable, Sendable {
     isPageSigned = try values.decodeIfPresent(Bool.self, forKey: .pageSigned) ?? isConnected
     pageReplies = try values.decodeIfPresent(PageReplies.self, forKey: .pageReplies)
     reels = try values.decode(Int.self, forKey: .reels)
+    let logins = try values.decodeIfPresent(Logins.self, forKey: .logins)
+    apps = [.instagram: logins?.instagram, .facebook: logins?.facebook].compactMapValues(\.self)
+    instagramApp = try values.decodeIfPresent(String.self, forKey: .app)
   }
 }
 
@@ -281,7 +289,7 @@ public struct ReplyService: Sendable {
   private struct Fine: Decodable { let ok: Bool }
   private struct Refusal: Decodable { let error: String }
 
-  private func call<Result: Decodable>(
+  func call<Result: Decodable>(
     _ method: String, _ path: String, _ json: (any Encodable)? = nil, query: [URLQueryItem] = [],
     data body: Data? = nil, until: Date? = nil
   ) async throws(ServiceError) -> Result {

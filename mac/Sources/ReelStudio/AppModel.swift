@@ -160,6 +160,7 @@ final class AppModel {
   var talk: [CaptionWriter.Line] = []
   /// Kept here, so opening another form does not lose it.
   let youTubeSignIn = YouTubeSignIn()
+  let metaLogin = MetaLogin()
   private(set) var ideas: [Idea] = []
   /// What the replies did in the longest period, for the way from a comment to the file.
   private(set) var recentReplies: [ReplyLogEntry] = []

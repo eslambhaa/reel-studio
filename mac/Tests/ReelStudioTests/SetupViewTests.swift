@@ -45,30 +45,19 @@ import Testing
     #expect(Screen.setup.title != Screen.home.title && Screen.setup.tab == .accounts)
   }
 
-  /// Meta gives new apps only the kind of key that needs the two numbers, so they are asked for from the start.
-  @Test func theFormSaysWhatIsStillMissing() {
-    var keys = InstagramKeys()
-    #expect(keys.isFacebook && InstagramForm.missing(keys) == nil, "nothing typed, nothing to complain about")
-    keys.token = "EAAabc"
-    keys.appSecret = "s"
-    #expect(!keys.isComplete)
-    #expect(InstagramForm.missing(keys)?.contains("رقم التطبيق") == true && InstagramForm.missing(keys)?.contains("رقم حساب إنستجرام") == true)
-    #expect(InstagramForm.missing(keys)?.contains("السري") == false)
-    (keys.appID, keys.userID) = ("5", "100")
-    #expect(keys.isComplete && InstagramForm.missing(keys) == nil)
-    #expect(InstagramKeys(token: "IGabc", appSecret: "s").isComplete, "a key from an older app knows its own account")
-  }
-
-  /// The three an app at Meta cannot do without, by the names Meta shows. And no line starts with a Latin word: it would be laid out backwards.
-  @Test func theInstagramStepsNameWhatMetaShows() {
-    let all = SetupView.instagramSteps.joined(separator: "\n")
-    for name in ["Business portfolio", "Instagram Tester", "Create configuration", "Verify and save", "Generate token",
+  /// By the names Meta shows. And no line starts with a Latin word: it would be laid out backwards.
+  @Test func theStepsNameWhatMetaShows() {
+    func lines(_ place: Platform, _ isShared: Bool = false) -> [String] { ConnectSteps.words(place, isShared: isShared).flatMap(\.lines) }
+    let instagram = lines(.instagram).joined(separator: "\n")
+    for name in ["Business portfolio", "Instagram Tester", "Create new configuration", "Login URL", "Verify and save", "App secret",
       "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights",
-      "comments", "messages", "messaging_postbacks"] { #expect(all.contains(name), "\(name)") }
-    #expect(SetupView.instagramSteps.allSatisfy { $0.first?.isASCII == false })
-    // Published from the start: Meta wants the privacy address first, and hides what an unpublished app posts on Facebook.
-    let privacy = SetupView.instagramSteps.firstIndex { $0.contains("سياسة الخصوصية") }
-    #expect(privacy.map { SetupView.instagramSteps[$0 + 1].contains("Publish") } == true)
+      "comments", "messages", "messaging_postbacks", "Publish"] { #expect(instagram.contains(name), "\(name)") }
+    for isShared in [true, false] {
+      let page = lines(.facebook, isShared).joined(separator: "\n")
+      for name in ["Manage everything on your Page", "Valid OAuth Redirect URIs", "pages_manage_posts", "pages_messaging", "read_insights"] { #expect(page.contains(name), "\(name)") }
+      #expect(page.contains("App secret") == !isShared, "Instagram's app is known already")
+    }
+    for all in [lines(.instagram), lines(.facebook), lines(.facebook, true)] { #expect(all.allSatisfy { $0.first?.isASCII == false }) }
   }
 
   /// Google's own names, in the order its pages come. Seen on a real account on 2026-12-28: an ordinary app cannot be
@@ -84,19 +73,6 @@ import Testing
     #expect(!all.contains("External") && !all.contains("Publish app"))
     #expect(YouTubeForm.steps.allSatisfy { $0.first?.isASCII == false })
     #expect(YouTubeForm.pages.map(\.url) == ["https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/youtube.googleapis.com", "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com"])
-  }
-
-  /// Seen on a real account on 2026-12-28: an app made for Instagram cannot ask for a page until it is given that use.
-  @Test func facebookStepsStartWithWhatTheAppMayDo() {
-    let all = AccountsView.facebookSteps.joined(separator: "\n")
-    var from = all.startIndex
-    for name in ["Add use cases", "Manage everything on your Page", "Customize", "Add a Permission", "Generate Access Token", "Extend Access Token"] {
-      let found = all.range(of: name, range: from..<all.endIndex)
-      #expect(found != nil, "\(name)")
-      from = found?.upperBound ?? from
-    }
-    for name in ["pages_show_list", "pages_read_engagement", "pages_manage_posts"] { #expect(all.contains(name), "\(name)") }
-    #expect(!all.contains("Page ID") && AccountsView.facebookSteps.allSatisfy { $0.first?.isASCII == false })
   }
 
   /// Someone new came to connect something. Every platform is there with its button, whatever else is missing.

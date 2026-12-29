@@ -115,7 +115,9 @@ test("the second time needs only the button, and the same app serves both", asyn
 
 test("one that was connected by hand has its app already", async () => {
   await send("PUT", "/connection", { host: "graph.facebook.com", userId: "100", token: "T", appSecret: SECRET, appId: "11" });
-  assert.equal((await read("/status")).logins.instagram, null, "the number of its configuration is still missing");
+  const status = await read("/status");
+  assert.deepEqual([status.logins.instagram, status.app], [null, "11"], "the number of its configuration is still missing");
+  assert.equal((await begin({ place: "facebook", appId: "11" })).status, 200);
   assert.equal((await begin({ place: "instagram", appId: "11", configId: "22" })).status, 200);
 });
 

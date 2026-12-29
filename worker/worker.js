@@ -1340,7 +1340,8 @@ const routes = {
       ok: true, version: VERSION, connected: !!account, username: account?.username ?? null, account: idOf(account), page: idOf(facebook), facebook: facebook?.name ?? null, facebookExpired: !!facebookExpired, connectedAt: account?.connectedAt ?? null, lastCheck: check?.lastCheck ?? null,
       live: heard?.live ?? false, lastEvent: heard?.lastEvent ?? null, badSignature: heard?.badSignature ?? null, lastReply: last, problem: check?.problem ?? null, reels: rules?.reels.length ?? 0,
       pageSigned: !!(account || facebook?.appSecret),
-      logins: { instagram: logins[0]?.appId ?? null, facebook: logins[1]?.appId ?? null },
+      // Those that need only the button. And the app Instagram is on, which a page can share.
+      logins: { instagram: logins[0]?.appId ?? null, facebook: logins[1]?.appId ?? null }, app: logins[0]?.appId ?? (account?.appId || null),
       pageReplies: facebook && pageReplies?.page === facebook.pageId ? { heard: pageHeard, problem: pageBlocked ? "messages" : pageCheck?.page === facebook.pageId ? pageCheck.problem : null } : null,
       youtube: youtube && { key: youtube.key, state: youtube.state },
     });
