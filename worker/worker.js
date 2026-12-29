@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 13;
+const VERSION = 14;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -131,9 +131,10 @@ async function graph(account, method, path, { query = {}, body, versioned = true
   return data;
 }
 
-const button = (text, one) => ({ attachment: { type: "template", payload: { template_type: "button", text, buttons: [one] } } });
+const button = (text, ...buttons) => ({ attachment: { type: "template", payload: { template_type: "button", text, buttons } } });
 const ask = (text, title, reel, kind = "R") => button(text, { type: "postback", title, payload: `${kind}:${reel.id}` });
-const fileMessage = (texts, reel) => button(texts.final, { type: "web_url", title: texts.finalButton, url: reel.link });
+const link = (title, url) => ({ type: "web_url", title, url });
+const fileMessage = (texts, reel) => button(texts.final, link(texts.finalButton, reel.link), ...(texts.extraButtons || []).map((b) => link(b.title, b.link)));
 async function say(env, account, recipient, message) {
   try { return await graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } }); } catch (error) {
     // Numbers only, the last time only: Meta's own words can name the person.
@@ -1086,7 +1087,9 @@ async function videoNumbers(account, id) {
 const text = (s, longest) => typeof s === "string" && s.trim().length > 0 && [...s].length <= longest;
 const LIMITS = { opening: 640, openingButton: 20, gate: 640, gateButton: 20, final: 640, finalButton: 20 };
 const goodTexts = (t) => !!t && Object.entries(LIMITS).every(([k, longest]) => text(t[k], longest))
-  && Array.isArray(t.publicReplies) && t.publicReplies.length <= 5 && t.publicReplies.every((s) => text(s, 300));
+  && Array.isArray(t.publicReplies) && t.publicReplies.length <= 5 && t.publicReplies.every((s) => text(s, 300))
+  // Meta takes three in one message, and the file's own is the first.
+  && (t.extraButtons == null || (Array.isArray(t.extraButtons) && t.extraButtons.length <= 2 && t.extraButtons.every((b) => text(b?.title, 20) && goodLink(b.link))));
 
 const goodAuto = (a) => a == null || (typeof a.messages === "boolean" && typeof a.comments === "boolean" && !Number.isNaN(Date.parse(a.since))
   && Array.isArray(a.commentReplies) && a.commentReplies.length <= 5 && a.commentReplies.every((s) => text(s, 300)));

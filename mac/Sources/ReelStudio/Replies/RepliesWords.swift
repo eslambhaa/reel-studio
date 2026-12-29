@@ -117,6 +117,8 @@ extension ReplyTexts.Problem {
     case .empty(let part): "\(part.title): فاضي."
     case .tooLong(let part): "\(part.title): أطول من \(part.longest) حرف."
     case .tooManyPublicReplies: "الردود تحت الكومنت لحد \(ReplyTexts.mostPublicReplies)."
+    case .badButton(let n): "زرار \(n == 0 ? "تاني" : "تالت"): محتاج اسم لحد \(ReplyTexts.Part.finalButton.longest) حرف، ولينك سليم."
+    case .tooManyButtons: "لحد \(ReplyTexts.mostExtraButtons + 1) زراير في الرسالة."
     }
   }
 }
@@ -193,5 +195,30 @@ struct RuleForm {
       ReplyRule(id: id, title: $0.title, keyword: keyword, answersAll: answersAll, link: link, followersOnly: followersOnly, mediaIDs: platform == .instagram ? [$0.id] : [],
         videoIDs: platform == .youtube ? [$0.id] : [], pageIDs: platform == .facebook ? [$0.id] : [])
     }
+  }
+}
+
+/// Everything the service did with one person on one reel: a message, a request to follow and a file are one line.
+struct ReplyVisit: Identifiable, Equatable {
+  /// The last thing that happened.
+  let last: ReplyLogEntry
+  /// What they wrote.
+  var comment: String
+  var id: Int { last.id }
+
+  /// Both newest first. Without a name nobody can be told apart, so each stays on its own.
+  static func group(_ log: [ReplyLogEntry]) -> [ReplyVisit] {
+    var visits: [ReplyVisit] = []
+    var places: [String: Int] = [:]
+    for entry in log {
+      let key = "\(entry.username)|\(entry.ruleID)"
+      if !entry.username.isEmpty, let place = places[key] {
+        if visits[place].comment.isEmpty { visits[place].comment = entry.comment }
+      } else {
+        places[key] = visits.count
+        visits.append(ReplyVisit(last: entry, comment: entry.comment))
+      }
+    }
+    return visits
   }
 }

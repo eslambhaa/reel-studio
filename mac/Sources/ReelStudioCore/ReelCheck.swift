@@ -133,7 +133,9 @@ public enum ReplyLink {
     guard !text.contains(where: \.isWhitespace),  // words after the link would become part of it
       let url = URL(string: text.contains("://") ? text : "https://\(text)"),
       url.scheme?.lowercased() == "https", url.absoluteString.count <= longest, url.user() == nil,
-      let host = url.host(), host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("%")
+      let host = url.host(), host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("%"),
+      // The service cannot read these, and would refuse everything sent with them.
+      (url.port ?? 443) <= 65535, let ending = host.split(separator: ".").last, !(ending.first?.isNumber ?? true)
     else { return nil }
     return url
   }

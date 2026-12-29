@@ -284,6 +284,8 @@ struct Choices<Value: Hashable>: View {
   let options: [Value]
   @Binding var choice: Value
   let title: (Value) -> String
+  /// Where two of them share a line.
+  var isSmall = false
   @Namespace private var selection
 
   var body: some View {
@@ -292,8 +294,8 @@ struct Choices<Value: Hashable>: View {
         Button {
           choice = option
         } label: {
-          ChoiceLabel(selected: option == choice) { Text(title(option)).font(.plex(15, $0)) }
-            .padding(.horizontal, 16).frame(minHeight: 44)
+          ChoiceLabel(selected: option == choice) { Text(title(option)).font(.plex(isSmall ? 13 : 15, $0)).fixedSize() }
+            .padding(.horizontal, isSmall ? 10 : 16).frame(minHeight: 44)
             .matchedGeometryEffect(id: option, in: selection)
             .contentShape(.capsule)
         }

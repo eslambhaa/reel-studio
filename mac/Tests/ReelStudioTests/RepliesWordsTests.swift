@@ -98,4 +98,28 @@ import Testing
     #expect(posts.matching("  ").count == 3)
     #expect(posts.matching("مش موجود").isEmpty)
   }
+
+  @Test func onePersonOnOneReelIsOneLine() {
+    let (reel, other, now) = (UUID(), UUID(), Date.now)
+    func entry(_ id: Int, _ name: String, _ comment: String, _ result: ReplyResult, _ rule: UUID) -> ReplyLogEntry {
+      ReplyLogEntry(id: id, ruleID: rule, username: name, comment: comment, result: result, at: now)
+    }
+    let visits = ReplyVisit.group([
+      entry(7, "", "", .fileSent, reel), entry(6, "", "", .askedToFollow, reel), entry(5, "sara", "", .fileSent, reel),
+      entry(4, "ali", "خطة", .sent, reel), entry(3, "sara", "", .askedToFollow, reel), entry(2, "sara", "إضاءة", .sent, reel), entry(1, "sara", "خطة", .sent, other),
+    ])
+    #expect(visits.map(\.id) == [7, 6, 5, 4, 1])
+    #expect(visits[2].comment == "إضاءة" && visits[2].last.result == .fileSent)
+  }
+
+  @Test func thePhoneShowsWhatTheServiceSends() {
+    var texts = ReplyTexts()
+    texts.extraButtons = [.init(title: "موقعي", link: "example.com")]
+    let whole = ReplyLine.conversation(texts, asksToFollow: true)
+    #expect(whole.map(\.step) == [.opening, .opening, .gate, .gate, .file])
+    #expect(whole.map(\.isTheirs) == [false, true, false, true, false])
+    #expect(whole.last?.buttons == [texts.finalButton, "موقعي"])
+    #expect(ReplyLine.conversation(texts, asksToFollow: false).map(\.step) == [.opening, .opening, .file])
+    #expect(Set(whole.map(\.id)).count == whole.count)
+  }
 }

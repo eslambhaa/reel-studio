@@ -434,4 +434,75 @@ extension FakeHTTP {
       #expect(await fake.count("DELETE /person?username=fan") == 1)
     }
   }
+
+  @Test func askingToFollowIsTurnedOffForEveryReelAndBackAsItWas() async throws {
+    let fake = service()
+    try await withReplies(fake) { replies, store, _ in
+      func last() async -> String { await fake.calls.last { $0.name == "PUT /rules" }?.body ?? "" }
+      #expect(replies.asksToFollow)
+      #expect(await last().contains(#""followersOnly":true"#))
+      try await replies.askToFollow(false, in: store)
+      await replies.settle()
+      #expect(!replies.asksToFollow)
+      #expect(await last().contains(#""followersOnly":false"#))
+      #expect(replies.rules[0].followersOnly, "what was chosen for the reel is kept")
+      try await replies.askToFollow(true, in: store)
+      await replies.settle()
+      #expect(await last().contains(#""followersOnly":true"#))
+    }
+  }
+
+  /// Typed under the texts, for the reel in the phone.
+  @Test func theLinkOfAReelIsChangedWhereItIsShown() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let rule = replies.rules[0]
+      replies.typedLink = ("example.com/new", rule.id)
+      try await replies.saveLink(in: store)
+      #expect(replies.rules[0].link.absoluteString == "https://example.com/new" && replies.typedLink == nil)
+      #expect(replies.rules[0].keyword == rule.keyword)
+      replies.typedLink = ("مش رابط", rule.id)
+      await #expect(throws: (any Error).self) { try await replies.saveLink(in: store) }
+      #expect(replies.typedLink?.text == "مش رابط", "what was typed is still there to put right")
+    }
+  }
+
+  @Test func whatIsTypedDuringASaveIsKept() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let rule = replies.rules[0]
+      replies.typedLink = ("example.com/one", rule.id)
+      let saving = Task { try await replies.saveLink(in: store) }
+      await Task.yield()
+      replies.typedLink = ("example.com/two", rule.id)
+      try await saving.value
+      #expect(replies.typedLink?.text == "example.com/two")
+      var (first, second) = (ReplyTexts(), ReplyTexts())
+      (first.final, second.final) = ("أول", "تاني")
+      replies.typed = first
+      let savingTexts = Task { try await replies.save(first, in: store) }
+      await Task.yield()
+      replies.typed = second
+      try await savingTexts.value
+      #expect(replies.texts == first && replies.typed == second)
+    }
+  }
+
+  @Test func aLinkTypedForAPostIsForgottenWithIt() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let post = ReplyRule(title: "قديم", keyword: "كلمة", link: URL(string: "https://example.com/a")!, mediaIDs: ["555"])
+      try await replies.save(post, in: store)
+      replies.typedLink = ("example.com/new", post.id)
+      try await replies.remove(post, in: store)
+      #expect(replies.typedLink == nil)
+    }
+  }
+
+  @Test func savingALinkKeepsASwitchThatWasJustTurned() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let rule = replies.rules[0]
+      try await store.setReplies(false, for: rule.id)  // written, and not read again yet
+      replies.typedLink = ("example.com/new", rule.id)
+      try await replies.saveLink(in: store)
+      #expect(!replies.rules[0].isOn && replies.rules[0].link.absoluteString == "https://example.com/new")
+    }
+  }
 }

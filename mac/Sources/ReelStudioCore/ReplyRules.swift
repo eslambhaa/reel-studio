@@ -60,8 +60,60 @@ public struct ReplyTexts: Codable, Equatable, Sendable {
   public var gateButton = "تابعت"
   public var final = "اتفضل الملف."
   public var finalButton = "افتح الملف"
+  /// More buttons under the file's own, the same for every reel.
+  public var extraButtons: [ExtraButton] = []
+
+  /// Meta takes three in one message.
+  public static let mostExtraButtons = 2
+
+  public struct ExtraButton: Codable, Equatable, Sendable {
+    public var title: String
+    /// As it was typed.
+    public var link: String
+    public init(title: String, link: String) { (self.title, self.link) = (title, link) }
+  }
 
   public init() {}
+
+  private enum Key: String, CodingKey { case publicReplies, opening, openingButton, gate, gateButton, final, finalButton, extraButtons }
+
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: Key.self)
+    publicReplies = try values.decode([String].self, forKey: .publicReplies)
+    opening = try values.decode(String.self, forKey: .opening)
+    openingButton = try values.decode(String.self, forKey: .openingButton)
+    gate = try values.decode(String.self, forKey: .gate)
+    gateButton = try values.decode(String.self, forKey: .gateButton)
+    final = try values.decode(String.self, forKey: .final)
+    finalButton = try values.decode(String.self, forKey: .finalButton)
+    extraButtons = try values.decodeIfPresent([ExtraButton].self, forKey: .extraButtons) ?? []
+  }
+
+  /// The other buttons are not said when there are none.
+  public func encode(to encoder: any Encoder) throws {
+    var values = encoder.container(keyedBy: Key.self)
+    try values.encode(publicReplies, forKey: .publicReplies)
+    try values.encode(opening, forKey: .opening)
+    try values.encode(openingButton, forKey: .openingButton)
+    try values.encode(gate, forKey: .gate)
+    try values.encode(gateButton, forKey: .gateButton)
+    try values.encode(final, forKey: .final)
+    try values.encode(finalButton, forKey: .finalButton)
+    if !extraButtons.isEmpty { try values.encode(extraButtons, forKey: .extraButtons) }
+  }
+
+  /// An Enter at the end of the field is not a reply.
+  private var saidUnderComments: [String] { publicReplies.filter { !$0.allSatisfy(\.isWhitespace) } }
+
+  /// With whole addresses, as the service takes them.
+  var asSent: ReplyTexts {
+    var texts = self
+    texts.publicReplies = saidUnderComments
+    texts.extraButtons = extraButtons.compactMap { button in
+      ReplyLink.parse(button.link).map { ExtraButton(title: button.title.trimmingCharacters(in: .whitespacesAndNewlines), link: $0.absoluteString) }
+    }
+    return texts
+  }
 
   public enum Part: String, CaseIterable, Sendable {
     case publicReplies, opening, openingButton, gate, gateButton, final, finalButton
@@ -88,13 +140,18 @@ public struct ReplyTexts: Codable, Equatable, Sendable {
     }
   }
 
-  public enum Problem: Hashable, Sendable { case empty(Part), tooLong(Part), tooManyPublicReplies }
+  public enum Problem: Hashable, Sendable { case empty(Part), tooLong(Part), tooManyPublicReplies, badButton(Int), tooManyButtons }
 
   public var problems: [Problem] {
-    var found: [Problem] = publicReplies.count > Self.mostPublicReplies ? [.tooManyPublicReplies] : []
+    var found: [Problem] = saidUnderComments.count > Self.mostPublicReplies ? [.tooManyPublicReplies] : []
     for part in Part.allCases {
-      if self[part].contains(where: { $0.allSatisfy(\.isWhitespace) }) { found.append(.empty(part)) }
+      if part != .publicReplies, self[part].contains(where: { $0.allSatisfy(\.isWhitespace) }) { found.append(.empty(part)) }
       if self[part].contains(where: { $0.unicodeScalars.count > part.longest }) { found.append(.tooLong(part)) }
+    }
+    if extraButtons.count > Self.mostExtraButtons { return found + [.tooManyButtons] }
+    for (n, button) in extraButtons.enumerated() {
+      let isGood = !button.title.allSatisfy(\.isWhitespace) && button.title.unicodeScalars.count <= Part.finalButton.longest && ReplyLink.parse(button.link) != nil
+      if !isGood { found.append(.badButton(n)) }
     }
     return found
   }
@@ -144,9 +201,10 @@ public struct RulesPayload: Codable, Equatable, Sendable {
   /// The most the service takes.
   public static let most = 1000
 
+  /// `asksToFollow`: false sends the file to everyone, whatever was chosen for each reel.
   /// Leaves out what the service would refuse, and past the most it takes, the ones turned off and then the oldest.
-  public init(texts: ReplyTexts, auto: AutoReplies = AutoReplies(), rules: [ReplyRule]) {
-    (self.texts, self.auto) = (texts, auto)
+  public init(texts: ReplyTexts, auto: AutoReplies = AutoReplies(), rules: [ReplyRule], asksToFollow: Bool = true) {
+    (self.texts, self.auto) = (texts.asSent, auto)
     let first = rules.enumerated().sorted { ($0.element.isOn ? 0 : 1, $0.offset) < ($1.element.isOn ? 0 : 1, $1.offset) }
     reels = first.map(\.element).compactMap { rule in
       guard ReplyRule.isGood(keyword: rule.keyword, answersAll: rule.answersAll), let link = ReplyLink.parse(rule.link.absoluteString) else {
@@ -154,7 +212,7 @@ public struct RulesPayload: Codable, Equatable, Sendable {
       }
       return Line(
         id: rule.id, on: rule.isOn, keyword: rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
-        any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly, since: StoredDate.text(rule.since),
+        any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly && asksToFollow, since: StoredDate.text(rule.since),
         mediaIds: rule.mediaIDs, videoIds: rule.videoIDs.isEmpty ? nil : rule.videoIDs,
         pageIds: rule.pageIDs.isEmpty ? nil : rule.pageIDs)
     }.prefix(Self.most).map(\.self)
@@ -194,6 +252,8 @@ public struct ReplyLogEntry: Identifiable, Equatable, Sendable {
 
 public enum SettingKey: String, Sendable {
   case replyTexts, autoReplies
+  /// Whether anyone is asked to follow before the file. None saved: yes.
+  case asksToFollow
   /// Where the customer's service answers.
   case serviceAddress
   /// The rules the service last said it took.

@@ -267,3 +267,15 @@ test("a page with its messages turned off is said, and its comment is answered a
   await sweepPage(env, at(70));
   assert.deepEqual([await log(), (await read("/status")).pageReplies.problem], [[["منى", "sent"]], null]);
 });
+
+test("the file's message has the customer's other buttons under it, and nobody else's links", async () => {
+  const extra = [{ title: "موقعي", link: "https://example.com/me" }, { title: "قناتي", link: "https://example.com/tv" }];
+  const put = (extraButtons) => send("PUT", "/rules", { texts: { ...texts, extraButtons }, reels: [reel({ followersOnly: false })] });
+  for (const bad of [[...extra, extra[0]], [{ title: "", link: LINK }], [{ title: "س".repeat(21), link: LINK }], [{ title: "أ", link: "http://example.com" }], "x"]) assert.equal((await put(bad)).status, 400);
+  assert.equal((await put(extra)).status, 200);
+  await send("PUT", "/page-replies", {});
+  await event(wrote("555_1"));
+  assert.equal(messages().at(-1).body.message.attachment.payload.buttons.length, 1, "only the file's message has them");
+  await event(tap(button().payload));
+  assert.deepEqual(messages().at(-1).body.message.attachment.payload.buttons.map((b) => [b.title, b.url]), [["افتح الملف", LINK], ["موقعي", extra[0].link], ["قناتي", extra[1].link]]);
+});

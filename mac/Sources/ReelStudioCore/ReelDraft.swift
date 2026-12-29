@@ -19,6 +19,8 @@ public struct ReelEntry: Identifiable, Equatable, Sendable {
   public var id: UUID { reel.id }
 
   public var status: PostStatus { PostStatus.leading(posts.map(\.status)) }
+  /// On one platform at least. From then its reply is changed in the replies page, and not with the reel.
+  public var isOut: Bool { posts.contains { $0.status == .published } }
 
   public var draft: ReelDraft {
     ReelDraft(reel: reel, platforms: Set(posts.map(\.platform)), scheduledAt: posts.compactMap(\.scheduledAt).min())

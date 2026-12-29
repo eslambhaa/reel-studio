@@ -57,6 +57,8 @@ final class Replies {
   private(set) var rules: [ReplyRule] = []
   private(set) var texts = ReplyTexts()
   private(set) var auto = AutoReplies()
+  /// Off: the file goes to everyone, whatever was chosen for each reel.
+  private(set) var asksToFollow = true
   /// Newest first.
   private(set) var log: [ReplyLogEntry] = []
   /// Rules the service does not have: it would not take the word or the link.
@@ -81,6 +83,8 @@ final class Replies {
 
   /// Typed and not saved. Here and not in the page, so closing the window loses nothing.
   var typed: ReplyTexts?
+  /// The same for the link of one reel.
+  var typedLink: (text: String, rule: UUID)?
   var form: RuleForm?
   /// The Cloudflare key is in the Keychain, because the user asked for it. Written apart, so that asking does not open the
   /// Keychain.
@@ -144,6 +148,7 @@ final class Replies {
     rules = try await store.replyRules()
     texts = try await store.setting(.replyTexts, as: ReplyTexts.self) ?? ReplyTexts()
     auto = try await store.setting(.autoReplies, as: AutoReplies.self) ?? AutoReplies()
+    asksToFollow = try await store.setting(.asksToFollow, as: Bool.self) ?? true
     log = try await store.replyLog(limit: Self.logOnScreen)
   }
 
@@ -164,7 +169,7 @@ final class Replies {
   private func check(_ store: ReelStore, now: Date) async -> State {
     // Without our own words, "none" would be sent and every reply would stop.
     do { try await read(store) } catch { return state == .loading ? .stopped(.notUpdated) : state }
-    let wanted = RulesPayload(texts: texts, auto: auto, rules: rules)
+    let wanted = RulesPayload(texts: texts, auto: auto, rules: rules, asksToFollow: asksToFollow)
     var sent = try? await store.setting(.sentRules, as: SentRules.self)
     do {
       guard let service = try await service(store) else {
@@ -302,14 +307,30 @@ final class Replies {
   /// An older post only. A reel's word goes from its own page.
   func remove(_ rule: ReplyRule, in store: ReelStore) async throws {
     try await store.deleteOldPost(rule.id)
+    if typedLink?.rule == rule.id { typedLink = nil }
     try await changed(store)
   }
 
   func save(_ texts: ReplyTexts, in store: ReelStore) async throws {
     guard texts.problems.isEmpty else { throw StoreError.changed }
     try await store.set(texts, for: .replyTexts)
-    typed = nil
+    if typed == texts { typed = nil }  // else more was typed while it was saved
     try await changed(store)
+  }
+
+  func askToFollow(_ isOn: Bool, in store: ReelStore) async throws {
+    try await store.set(isOn, for: .asksToFollow)
+    try await changed(store)
+  }
+
+  func saveLink(in store: ReelStore) async throws {
+    let typedLink = typedLink
+    try await read(store)  // the whole rule is written, and its switch may have just been turned
+    guard let typedLink, var rule = rules.first(where: { $0.id == typedLink.rule }) else { return self.typedLink = nil }
+    guard let link = ReplyLink.parse(typedLink.text) else { throw StoreError.changed }
+    rule.link = link
+    try await save(rule, in: store)
+    if let now = self.typedLink, now == typedLink { self.typedLink = nil }  // else more was typed while it was saved
   }
 
   func save(_ auto: AutoReplies, in store: ReelStore) async throws {

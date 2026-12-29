@@ -69,6 +69,30 @@ private func rule(
     #expect(RulesPayload(texts: ReplyTexts(), rules: bad + [good]).reels.map(\.id) == [good.id])
   }
 
+  @Test func theFileMessageHasRoomForTwoMoreButtons() throws {
+    var texts = ReplyTexts()
+    let old = try JSONSerialization.data(withJSONObject: ["publicReplies": ["أ"], "opening": "أ", "openingButton": "أ", "gate": "أ", "gateButton": "أ", "final": "أ", "finalButton": "أ"])
+    #expect(try JSONDecoder().decode(ReplyTexts.self, from: old).extraButtons.isEmpty, "texts saved before there were any")
+    #expect(!String(decoding: try JSONEncoder().encode(texts), as: UTF8.self).contains("extraButtons"), "an older service hears nothing of them")
+    texts.extraButtons = [.init(title: "موقعي", link: "example.com/a")]
+    #expect(texts.problems.isEmpty)
+    let sent = RulesPayload(texts: texts, rules: []).texts.extraButtons
+    #expect(sent.map(\.link) == ["https://example.com/a"], "the service takes whole addresses only")
+    #expect(try JSONDecoder().decode(ReplyTexts.self, from: JSONEncoder().encode(texts)) == texts)
+    texts.extraButtons[0].link = "مش رابط"
+    #expect(texts.problems == [.badButton(0)])
+    texts.extraButtons[0] = .init(title: " ", link: "example.com")
+    #expect(texts.problems == [.badButton(0)])
+    texts.extraButtons = Array(repeating: .init(title: "أ", link: "example.com"), count: 3)
+    #expect(texts.problems == [.tooManyButtons])
+  }
+
+  @Test func nobodyIsAskedToFollowWhenThatIsOff() {
+    let rules = [rule()]
+    #expect(RulesPayload(texts: ReplyTexts(), rules: rules).reels.map(\.followersOnly) == [true])
+    #expect(RulesPayload(texts: ReplyTexts(), rules: rules, asksToFollow: false).reels.map(\.followersOnly) == [false])
+  }
+
   /// The upload ends long before the reel is public, and this Mac can be off by then.
   @Test func aVideoOnYouTubeIsInTheRulesOnceItIsUploaded() async throws {
     try await withTemporaryDirectory { directory in
@@ -92,7 +116,8 @@ private func rule(
     texts.openingButton = String(repeating: "س", count: 21)
     texts.final = "  "
     texts.publicReplies = ["تمام", ""]
-    #expect(texts.problems == [.empty(.publicReplies), .tooLong(.openingButton), .empty(.final)])
+    #expect(texts.problems == [.tooLong(.openingButton), .empty(.final)])
+    #expect(RulesPayload(texts: texts, rules: []).texts.publicReplies == ["تمام"], "an Enter at the end is not a reply")
     texts = ReplyTexts()
     texts.publicReplies = []  // no public reply is a choice
     #expect(texts.problems.isEmpty)
