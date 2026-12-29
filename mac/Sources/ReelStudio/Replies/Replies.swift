@@ -307,13 +307,14 @@ final class Replies {
   /// An older post only. A reel's word goes from its own page.
   func remove(_ rule: ReplyRule, in store: ReelStore) async throws {
     try await store.deleteOldPost(rule.id)
+    if typedLink?.rule == rule.id { typedLink = nil }
     try await changed(store)
   }
 
   func save(_ texts: ReplyTexts, in store: ReelStore) async throws {
     guard texts.problems.isEmpty else { throw StoreError.changed }
     try await store.set(texts, for: .replyTexts)
-    typed = nil
+    if typed == texts { typed = nil }  // else more was typed while it was saved
     try await changed(store)
   }
 
@@ -327,7 +328,7 @@ final class Replies {
     guard let link = ReplyLink.parse(typedLink.text) else { throw StoreError.changed }
     rule.link = link
     try await save(rule, in: store)
-    self.typedLink = nil
+    if let now = self.typedLink, now == typedLink { self.typedLink = nil }  // else more was typed while it was saved
   }
 
   func save(_ auto: AutoReplies, in store: ReelStore) async throws {

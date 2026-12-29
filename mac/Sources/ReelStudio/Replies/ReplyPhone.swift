@@ -46,6 +46,8 @@ struct ReplyPhone: View {
   let progress: ReplyProgress?
   let select: (ReplyStep) -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var isStill
+
   private var isInMessages: Bool { progress?.isInMessages ?? (selected != .comment) }
   private var isFacebook: Bool { platform == .facebook }
   private var answer: String? { texts.publicReplies.first { !$0.allSatisfy(\.isWhitespace) } }
@@ -186,7 +188,7 @@ struct ReplyPhone: View {
         .onChange(of: progress) { chat.scrollTo("end", anchor: .bottom) }
         .onChange(of: selected) {
           guard progress == nil, let line = lines.first(where: { $0.step == selected }) else { return }
-          withAnimation(.smooth(duration: 0.35)) { chat.scrollTo(line.id) }
+          withAnimation(isStill ? nil : .smooth(duration: 0.35)) { chat.scrollTo(line.id) }
         }
       }
       HStack(spacing: 10) {

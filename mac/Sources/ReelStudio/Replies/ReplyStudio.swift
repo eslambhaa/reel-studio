@@ -22,10 +22,13 @@ struct ReplyStudio: View {
   }
   /// The phone has no YouTube in it: there the file goes in a public answer.
   private var rules: [ReplyRule] { replies.rules.filter { $0.onlyPlatform != .youtube } }
-  private var rule: ReplyRule? { rules.first { $0.id == (replies.typedLink?.rule ?? reel) } ?? rules.first }
+  /// The one with a link not saved yet comes first: closing the window forgets `reel`, and what was typed is still its own.
+  private var rule: ReplyRule? { [replies.typedLink?.rule, reel].compactMap(\.self).lazy.compactMap { id in rules.first { $0.id == id } }.first ?? rules.first }
   private var entry: ReelEntry? { model.entries.first { $0.id == rule?.id } }
   /// Before a reel is out, its reply is part of what gets approved.
-  private var isWaiting: Bool { entry.map { $0.status != .published } ?? false }
+  private var isWaiting: Bool { entry.map { !$0.isOut } ?? false }
+  /// Two places for one link would undo each other.
+  private var isInForm: Bool { rule != nil && replies.form?.id == rule?.id }
   private var linkIsBad: Bool { replies.typedLink.map { ReplyLink.parse($0.text) == nil } ?? false }
   private var isDirty: Bool { replies.typed != nil || replies.typedLink != nil }
 
@@ -97,6 +100,7 @@ struct ReplyStudio: View {
     playing = Task {
       @MainActor func show(for seconds: Double, _ change: (inout ReplyProgress) -> Void) async throws {
         var next = progress ?? ReplyProgress()
+        try Task.checkCancellation()  // it may have been stopped at the very end of a wait
         change(&next)
         withAnimation(.smooth(duration: 0.4)) { progress = next }
         try await Task.sleep(for: .seconds(seconds))
@@ -110,6 +114,7 @@ struct ReplyStudio: View {
           if line.isTheirs { try await show(for: 0.26) { $0.isPressing = true } } else { try await show(for: 0.65) { $0.isTyping = true } }
           try await show(for: line.isTheirs ? 0.45 : 1.05) { ($0.lines, $0.isTyping, $0.isPressing) = (n + 1, false, false) }
         }
+        try Task.checkCancellation()
         step = .file
         progress = nil
       } catch {}  // stopped
@@ -148,7 +153,8 @@ struct ReplyStudio: View {
           attempt { try await replies.askToFollow(isOn, in: store) }
           open(isOn ? .gate : .file)
         }))
-      if replies.asksToFollow {
+      // With something wrong in it, it stays: hidden, nobody could see what stops the saving.
+      if replies.asksToFollow || texts.problems.contains(where: { [.empty(.gate), .empty(.gateButton), .tooLong(.gate), .tooLong(.gateButton)].contains($0) }) {
         row(.gate, .lock, "رسالة طلب المتابعة", texts.gate) {
           LabeledField(title: "النص", text: bound(\.gate))
           button("زرارها", \.gateButton, "بيتأكد إنه تابع، من غير لينك")
@@ -251,9 +257,10 @@ struct ReplyStudio: View {
     if let rule {
       Columns(ratio: 0.55, spacing: 10) {
         LabeledField(title: "الزرار", text: bound(\.finalButton))
-        LabeledField(title: "لينك ملف الريل ده", text: link(of: rule), prompt: "الصق الرابط من Google Drive", isLatin: true).disabled(isWaiting)
+        LabeledField(title: "لينك ملف الريل ده", text: link(of: rule), prompt: "الصق الرابط من Google Drive", isLatin: true).disabled(isWaiting || isInForm)
       }
       if linkIsBad { WarningRow(text: Failure.badLink) }
+      if isInForm { Text("لينكه مفتوح للتعديل في الكارت اللي فوق.").font(.plex(13)).foregroundStyle(.token(.muted)) }
       if isWaiting, let entry {
         HStack(spacing: 12) {
           Text("الريل لسه مانزلش، فلينكه بيتغيّر من صفحته.").font(.plex(13)).foregroundStyle(.token(.muted))
@@ -263,16 +270,16 @@ struct ReplyStudio: View {
     } else {
       LabeledField(title: "الزرار", text: bound(\.finalButton)).frame(width: 180)
     }
-    ForEach(Array(texts.extraButtons.enumerated()), id: \.offset) { n, _ in
+    ForEach(Array(texts.extraButtons.enumerated()), id: \.offset) { n, button in
       HStack(alignment: .bottom, spacing: 4) {
         Columns(ratio: 0.55, spacing: 10) {
           LabeledField(title: n == 0 ? "زرار تاني" : "زرار تالت", text: extra(n, \.title), prompt: "موقعي")
           LabeledField(title: "لينكه، لكل الريلز", text: extra(n, \.link), prompt: "https://", isLatin: true)
         }
-        Button { texts.extraButtons.remove(at: n) } label: {
+        Button { if texts.extraButtons.indices.contains(n) { texts.extraButtons.remove(at: n) } } label: {
           IconView(.trash, size: 20).foregroundStyle(.token(.badInk)).frame(width: 44, height: 46).contentShape(.circle)
         }
-        .buttonStyle(.bare(999)).help("امسح الزرار").accessibilityLabel("امسح زرار \(texts.extraButtons[n].title)")
+        .buttonStyle(.bare(999)).help("امسح الزرار").accessibilityLabel("امسح زرار \(button.title)")
       }
     }
     if texts.extraButtons.count < ReplyTexts.mostExtraButtons {
@@ -299,7 +306,12 @@ struct ReplyStudio: View {
 
   private func link(of rule: ReplyRule) -> Binding<String> {
     let saved = rule.link.absoluteString
-    return Binding(get: { replies.typedLink?.text ?? saved }, set: { replies.typedLink = $0 == saved ? nil : ($0, rule.id) })
+    return Binding(
+      get: { replies.typedLink.flatMap { $0.rule == rule.id ? $0.text : nil } ?? saved },
+      set: {
+        reel = rule.id  // stays in the phone after it is saved
+        replies.typedLink = $0 == saved ? nil : ($0, rule.id)
+      })
   }
 
   private func save() async throws {

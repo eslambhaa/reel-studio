@@ -102,9 +102,13 @@ public struct ReplyTexts: Codable, Equatable, Sendable {
     if !extraButtons.isEmpty { try values.encode(extraButtons, forKey: .extraButtons) }
   }
 
+  /// An Enter at the end of the field is not a reply.
+  private var saidUnderComments: [String] { publicReplies.filter { !$0.allSatisfy(\.isWhitespace) } }
+
   /// With whole addresses, as the service takes them.
   var asSent: ReplyTexts {
     var texts = self
+    texts.publicReplies = saidUnderComments
     texts.extraButtons = extraButtons.compactMap { button in
       ReplyLink.parse(button.link).map { ExtraButton(title: button.title.trimmingCharacters(in: .whitespacesAndNewlines), link: $0.absoluteString) }
     }
@@ -139,9 +143,9 @@ public struct ReplyTexts: Codable, Equatable, Sendable {
   public enum Problem: Hashable, Sendable { case empty(Part), tooLong(Part), tooManyPublicReplies, badButton(Int), tooManyButtons }
 
   public var problems: [Problem] {
-    var found: [Problem] = publicReplies.count > Self.mostPublicReplies ? [.tooManyPublicReplies] : []
+    var found: [Problem] = saidUnderComments.count > Self.mostPublicReplies ? [.tooManyPublicReplies] : []
     for part in Part.allCases {
-      if self[part].contains(where: { $0.allSatisfy(\.isWhitespace) }) { found.append(.empty(part)) }
+      if part != .publicReplies, self[part].contains(where: { $0.allSatisfy(\.isWhitespace) }) { found.append(.empty(part)) }
       if self[part].contains(where: { $0.unicodeScalars.count > part.longest }) { found.append(.tooLong(part)) }
     }
     if extraButtons.count > Self.mostExtraButtons { return found + [.tooManyButtons] }

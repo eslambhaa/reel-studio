@@ -465,4 +465,34 @@ extension FakeHTTP {
       #expect(replies.typedLink?.text == "مش رابط", "what was typed is still there to put right")
     }
   }
+
+  @Test func whatIsTypedDuringASaveIsKept() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let rule = replies.rules[0]
+      replies.typedLink = ("example.com/one", rule.id)
+      let saving = Task { try await replies.saveLink(in: store) }
+      await Task.yield()
+      replies.typedLink = ("example.com/two", rule.id)
+      try await saving.value
+      #expect(replies.typedLink?.text == "example.com/two")
+      var (first, second) = (ReplyTexts(), ReplyTexts())
+      (first.final, second.final) = ("أول", "تاني")
+      replies.typed = first
+      let savingTexts = Task { try await replies.save(first, in: store) }
+      await Task.yield()
+      replies.typed = second
+      try await savingTexts.value
+      #expect(replies.texts == first && replies.typed == second)
+    }
+  }
+
+  @Test func aLinkTypedForAPostIsForgottenWithIt() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let post = ReplyRule(title: "قديم", keyword: "كلمة", link: URL(string: "https://example.com/a")!, mediaIDs: ["555"])
+      try await replies.save(post, in: store)
+      replies.typedLink = ("example.com/new", post.id)
+      try await replies.remove(post, in: store)
+      #expect(replies.typedLink == nil)
+    }
+  }
 }

@@ -116,7 +116,8 @@ private func rule(
     texts.openingButton = String(repeating: "س", count: 21)
     texts.final = "  "
     texts.publicReplies = ["تمام", ""]
-    #expect(texts.problems == [.empty(.publicReplies), .tooLong(.openingButton), .empty(.final)])
+    #expect(texts.problems == [.tooLong(.openingButton), .empty(.final)])
+    #expect(RulesPayload(texts: texts, rules: []).texts.publicReplies == ["تمام"], "an Enter at the end is not a reply")
     texts = ReplyTexts()
     texts.publicReplies = []  // no public reply is a choice
     #expect(texts.problems.isEmpty)

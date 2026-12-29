@@ -98,14 +98,14 @@ struct RepliesView: View {
     HStack(spacing: 12) {
       SwitchRow(
         title: rule.name,
-        detail: [rule.title, rule.link.host(), rule.onlyPlatform == .youtube ? "يوتيوب" : rule.onlyPlatform == .facebook ? "فيسبوك" : rule.followersOnly ? "للمتابعين بس" : "للكل"].compactMap(\.self)
+        detail: [rule.title, rule.link.host(), rule.onlyPlatform == .youtube ? "يوتيوب" : rule.onlyPlatform == .facebook ? "فيسبوك" : rule.followersOnly && replies.asksToFollow ? "للمتابعين بس" : "للكل"].compactMap(\.self)
           .joined(separator: "، "),
         isOn: Binding(get: { rule.isOn }, set: { isOn in attempt { try await replies.turn(isOn, rule, in: store) } }))
-      if let entry, entry.status != .published {
+      if let entry, !entry.isOut {
         // Its reply is part of what gets approved.
         Button("افتح الريل") { Task { await model.show(.reel(entry.id)) } }.buttonStyle(QuietButton())
       } else {
-        Button("عدّل") { form = RuleForm(rule) }.buttonStyle(QuietButton()).disabled(form != nil).accessibilityLabel("عدّل رد \(rule.name)")
+        Button("عدّل") { form = RuleForm(rule) }.buttonStyle(QuietButton()).disabled(form != nil || replies.typedLink?.rule == rule.id).accessibilityLabel("عدّل رد \(rule.name)")
       }
       if entry == nil {
         Button {

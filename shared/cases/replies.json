@@ -3,6 +3,9 @@
     {"text": " drive.google.com/file/d/1 ", "link": "https://drive.google.com/file/d/1"},
     {"text": "http://example.com/a?b=1&c=2", "link": "https://example.com/a?b=1&c=2"},
     {"text": "https://user:pass@example.com/a", "link": null},
+    {"text": "https://example.com:99999/a", "link": null},
+    {"text": "https://example.123/a", "link": null},
+    {"text": "https://example.com:8443/a", "link": "https://example.com:8443/a"},
     {"text": "javascript:alert(1)", "link": null}
   ],
   "longestLink": 1000,
