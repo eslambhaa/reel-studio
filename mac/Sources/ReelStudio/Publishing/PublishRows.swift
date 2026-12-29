@@ -77,6 +77,9 @@ struct PublishRows: View {
         }
         if let text = post.failureText { WarningRow(text: text, isBad: true) }
         if let text = post.extraText { WarningRow(text: text) }
+        if model.entries.asksWhoSees(post) {
+          WarningRow(text: "افتح الريل من موبايل حد تاني واتأكد إنه ظاهر. لو مش ظاهر بعد ساعة، انشر تطبيقك عند Meta من Publish.")
+        }
         actions(post)
       }
     }

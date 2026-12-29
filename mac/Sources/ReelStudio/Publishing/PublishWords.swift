@@ -108,3 +108,12 @@ extension Publisher.Problem {
     }
   }
 }
+
+extension [ReelEntry] {
+  /// Whether to ask the user to look at this post as a stranger would: the first one on Facebook. What an unpublished
+  /// app of Meta's posts is hidden from everyone else, and Facebook does not let us check.
+  func asksWhoSees(_ post: Post) -> Bool {
+    let isOut = { (post: Post) in post.platform == .facebook && post.status == .published }
+    return isOut(post) && !flatMap(\.posts).contains { $0.id != post.id && isOut($0) }
+  }
+}

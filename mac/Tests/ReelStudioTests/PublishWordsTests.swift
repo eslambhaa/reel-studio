@@ -86,4 +86,29 @@ import Testing
       if !allowed { #expect(await editor.delete() == false) }
     }
   }
+
+  /// Meta hides what an unpublished app posts from everyone but its owner, and only a stranger can tell.
+  @Test func onlyTheFirstReelOnFacebookIsAskedAbout() async throws {
+    #expect(AccountsView.facebookSteps.contains { $0.contains("Publish") })
+    try await withApproved([.instagram, .facebook]) { store, _ in
+      func library() async throws -> [ReelEntry] {
+        let all = try await store.library(at: now)
+        return ReelEntry.group(all.reels, all.posts)
+      }
+      func publish(_ entry: ReelEntry) async throws -> [ReelEntry] {
+        for post in entry.posts {
+          try await store.markSent(post, at: now)
+          try await store.absorb([RemotePost(id: post.id, attempt: post.attempt, state: .published)], at: now)
+        }
+        return try await library()
+      }
+      var entries = try await library()
+      #expect(entries[0].posts.allSatisfy { !entries.asksWhoSees($0) }, "it is not out yet")
+      entries = try await publish(entries[0])
+      #expect(entries[0].posts.filter(entries.asksWhoSees).map(\.platform) == [.facebook])
+      let next = ReelDraft(reel: Reel(title: "ت", videoPath: "v"), platforms: [.facebook], scheduledAt: now.addingTimeInterval(60))
+      entries = try await publish(try await store.approve(try await store.save(next, at: now), at: now))
+      #expect(entries.flatMap(\.posts).allSatisfy { !entries.asksWhoSees($0) })
+    }
+  }
 }
