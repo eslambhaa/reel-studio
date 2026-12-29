@@ -9,9 +9,8 @@ struct HomeResults: View {
   @State private var period = Stats.Period.week
 
   var body: some View {
-    let stats = Stats(model.numbers, files: model.filesSent, period: period, now: model.now)
     // Before the first numbers it would only be an empty frame.
-    if StatsMetric.allCases.contains(where: { $0.series(stats).total != nil }) {
+    if let stats = period == .week ? model.home?.week : model.home?.month, StatsMetric.allCases.contains(where: { $0.series(stats).total != nil }) {
       VStack(spacing: 0) {
         HStack(spacing: 0) {
           ForEach(Self.order, id: \.self) { choice in
@@ -75,25 +74,25 @@ struct HomeResults: View {
 /// The last reel, or the best one this week, on every platform it went out on.
 struct ReelResultCard: View {
   let model: AppModel
-  let results: [ReelResult]
+  let last: ReelResult
+  let best: ReelResult?
   @State private var isBest = false
 
   var body: some View {
-    let best = ReelResult.best(of: results, in: Stats(model.numbers, files: [], period: .week, now: model.now))
     VStack(alignment: .leading, spacing: 14) {
       if best == nil {
         Text("آخر ريل").font(.plex(18, .semibold)).accessibilityAddTraits(.isHeader)
       } else {
         Choices(options: [false, true], choice: $isBest, title: { $0 ? "أحسن ريل الأسبوع ده" : "آخر ريل" }, isSmall: true)
       }
-      if let result = isBest ? best ?? results.first : results.first { about(result) }
+      about(isBest ? best ?? last : last)
     }
     .foregroundStyle(.token(.fg)).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
   }
 
   private func about(_ result: ReelResult) -> some View {
     let entry = model.entries.first { $0.id == result.entry }
-    let rule = model.replies.rules.first { rule in result.mediaIDs.contains { rule.mediaIDs.contains($0) || rule.pageIDs.contains($0) } }
+    let rule = model.replies.rules.first { rule in result.mediaIDs.contains { (rule.mediaIDs + rule.pageIDs + rule.videoIDs).contains($0) } }
     return HStack(alignment: .top, spacing: 16) {
       CoverTile(picture: entry.flatMap { model.library?.media.picture(of: $0.reel) }, icon: 30, radius: 14).frame(width: 100, height: 158)
       VStack(alignment: .leading, spacing: 8) {
@@ -104,13 +103,13 @@ struct ReelResultCard: View {
         HStack(alignment: .top, spacing: 20) {
           number(result.views, "مشاهدة")
           number(result.comments, "كومنت")
-          if let rule { number(Journey(model.recentReplies, period: .quarter, now: model.now).files[rule.id] ?? 0, "وصلهم الملف") }
+          if let rule { number(model.home?.files[rule.id] ?? 0, "وصلهم الملف") }
         }
         if result.places.count > 1 {
           Text(result.places.map { "\($0.platform.title) \($0.views?.shown ?? "—")" }.joined(separator: "، "))
             .font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
         }
-        if let times = result.times(model.numbers, now: model.now) {
+        if let times = result.times {
           Text("\(times.timesUsual) من المعتاد عندك").font(.plex(13)).foregroundStyle(.token(times >= 1.1 ? .goodInk : .muted))
             .padding(.horizontal, 12).padding(.vertical, 3).background(.token(times >= 1.1 ? .good : .fill), in: .capsule)
         }

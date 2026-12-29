@@ -81,14 +81,6 @@ extension Publisher.Step {
 }
 
 extension Publisher.Problem {
-  /// The rest pass by themselves, or are put right in the reel.
-  var isInAccounts: Bool {
-    switch self {
-    case .noService, .notConnected, .service, .oldService, .youTubeExpired, .youTubeUnseen, .otherAccount: true
-    default: false
-    }
-  }
-
   var text: String {
     switch self {
     case .noService: "متوافق عليه، ومش هينزل لحد ما تشغّل الخدمة وتربط حساباتك."

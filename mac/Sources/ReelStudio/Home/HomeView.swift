@@ -25,16 +25,19 @@ struct HomeView: View {
     if !model.replies.rules.isEmpty { TodayRow(model: model) }
     HomeResults(model: model)
     if model.entries.isEmpty {
+      // Reels that went out without the app have results too.
+      if let last = model.home?.last { ReelResultCard(model: model, last: last, best: model.home?.best) }
       EmptyHomeView(model: model)
     } else {
       let summary = HomeSummary(reels: model.reels, posts: model.posts, now: now)
       let week = summary.week(now: now)
-      let results = ReelResult.all(model.numbers, entries: model.entries)
-      if results.isEmpty { NextCard(model: model, summary: summary) } else {
+      if let last = model.home?.last {
         Columns(ratio: 1) {
-          ReelResultCard(model: model, results: results)
+          ReelResultCard(model: model, last: last, best: model.home?.best)
           NextCard(model: model, summary: summary)
         }
+      } else {
+        NextCard(model: model, summary: summary)
       }
       let hasIdea = model.ideas.contains { idea in !idea.isDone && week.contains { Idea.name(of: $0.date) == idea.day } }
       if hasIdea || week.contains(where: { !$0.reels.isEmpty }) { Card("الـ 7 أيام الجاية", .calendar) { Week(model: model, days: week) } }
@@ -51,11 +54,21 @@ private struct HomeAlerts: View {
     ForEach(problems, id: \.self) { problem in
       HStack(spacing: 12) {
         WarningRow(text: problem.text)
-        if problem.isInAccounts { Button("افتح الحسابات") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton()) }
+        if problem.isAboutAccounts { Button("افتح الحسابات") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton()) }
       }
     }
     let replies = model.replies
-    if !replies.rules.isEmpty, replies.state.words(now: model.now).fix != nil || replies.hasNewerService { RepliesStatus(model: model) }
+    if !replies.rules.isEmpty, !replies.state.isCalm || replies.hasNewerService { RepliesStatus(model: model) }
+  }
+}
+
+extension Replies.State {
+  /// Nothing to tell beyond the badge.
+  fileprivate var isCalm: Bool {
+    switch self {
+    case .loading, .working: true
+    default: false
+    }
   }
 }
 
@@ -64,15 +77,15 @@ private struct TodayRow: View {
   let model: AppModel
 
   var body: some View {
-    let today = Today(model.recentReplies, model.numbers, now: model.now)
+    let today = Today(model.recentReplies, now: model.now)
     let words = model.replies.state.words(now: model.now)
     HStack(spacing: 26) {
       Text("النهارده").font(.plex(15, .semibold)).accessibilityAddTraits(.isHeader)
-      if let comments = today.comments { number(comments, "كومنت جديد") }
+      if let comments = model.home?.commentsToday { number(comments, "كومنت جديد") }
       number(today.replies, "رد اتبعت")
       number(today.files, "ملف وصل")
       Spacer(minLength: 0)
-      if words.fix == nil {
+      if model.replies.state.isCalm {
         Button { Task { await model.show(.replies) } } label: { words.badge }.buttonStyle(.bare(999)).help(words.detail).accessibilityLabel("\(words.title). افتح الردود")
       }
     }
@@ -112,7 +125,9 @@ private struct NextCard: View {
       Card("اللي جاي", .calendar) {
         StoryRows(model: model)
         // What waits for the user first: nothing else moves it.
-        PostRows(model: model, items: summary.needsYou + summary.upcoming, empty: "مفيش ريلز مجدولة.")
+        PostRows(model: model, items: summary.needsYou)
+        if !summary.needsYou.isEmpty && !summary.upcoming.isEmpty { Rectangle().fill(.token(.border)).frame(height: 1) }
+        PostRows(model: model, items: summary.upcoming)
         if let waiting = summary.needsYou.first(where: { $0.status == .awaitingApproval }) {
           Button("راجع ووافق") { Task { await model.show(.reel(waiting.reel.id)) } }.buttonStyle(QuietButton())
         }
@@ -134,13 +149,11 @@ private struct NextCard: View {
 }
 
 private struct PostRows: View {
-  static let limit = 4
+  static let limit = 3
   let model: AppModel
   let items: [HomeSummary.Item]
-  let empty: String
 
   var body: some View {
-    if items.isEmpty { Text(empty).font(.plex(15)).foregroundStyle(.token(.muted)).padding(.vertical, 8) }
     VStack(alignment: .leading, spacing: 0) {
       ForEach(items.prefix(Self.limit)) { item in
         if item.id != items.first?.id { Rectangle().fill(.token(.border)).frame(height: 1) }
