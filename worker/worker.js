@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 15;
+const VERSION = 16;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -1290,6 +1290,26 @@ const routes = {
     await endVisit(env);
     return json({ ok: true });
   },
+  /// Tried when it is pasted, so that a wrong one is known at once. Nothing is kept. Meta publishes no app without a
+  /// privacy page, and this is the only setting it takes from here.
+  async "PUT /login-app"(env, body, url) {
+    const { appId, appSecret } = body ?? {};
+    if (!isNumber(appId) || !text(appSecret, 200)) return refuse("incomplete");
+    const app = { host: HOSTS[1], token: `${appId}|${appSecret}` };
+    try {
+      const { privacy_policy_url: has } = await graph(app, "GET", appId, { query: { fields: "privacy_policy_url" } });
+      const privacy = !!has || await graph(app, "POST", appId, { query: { privacy_policy_url: `${url.origin}/privacy` } }).then((r) => r.success === true, () => false);
+      return json({ ok: true, privacy });
+    } catch (error) { return refuse(whyNot(error) === "unreachable" ? "unreachable" : "secret"); }
+  },
+  /// The signals can be set up at Meta after the account is connected.
+  async "PUT /listen"(env) {
+    const account = await unseal(env, (await settings(env, "connection"))[0]);
+    if (!account) return refuse("not connected");
+    const live = await listen(account);
+    await setSetting(env, "heard", { ...(await settings(env, "heard"))[0], live });
+    return json({ ok: true, live });
+  },
   /// Where to send the user: Meta's own page, for the customer's own app, with everything chosen. What was given once is
   /// kept sealed, so the next time only `place` is needed.
   async "PUT /login"(env, body, url) {
@@ -1302,7 +1322,6 @@ const routes = {
       const appSecret = body.appSecret ?? [known, another, connection].find((a) => a?.appId === body.appId)?.appSecret;
       app = { appId: body.appId, appSecret, ...(place === "instagram" ? { configId: body.configId ?? known?.configId } : {}) };
     }
-    const isNumber = (n) => typeof n === "string" && /^\d{1,40}$/.test(n);
     if (!isNumber(app?.appId) || !text(app.appSecret, 200) || (place === "instagram" && !isNumber(app.configId))) return refuse("incomplete");
     const [id, state] = [crypto.randomUUID(), crypto.randomUUID().replaceAll("-", "")];
     await endVisit(env);
@@ -1398,7 +1417,11 @@ async function connectPage(env, { token: given, pageId, appSecret: secret }) {
     return { name };
   } catch (error) { return { error: whyNot(error) }; }
 }
+const isNumber = (n) => typeof n === "string" && /^\d{1,40}$/.test(n);
 const whyNot = (error) => (error.expired ? "expired" : error.code ? "refused" : "unreachable");
+
+const listen = (account) => graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
+  .then((r) => r.success === true, () => false);
 
 async function connectInstagram(env, { host, userId, token, appSecret, appId }) {
   const at = new Date().toISOString(), own = host === HOSTS[0];
@@ -1411,8 +1434,7 @@ async function connectInstagram(env, { host, userId, token, appSecret, appId }) 
   } catch (error) { return { error: whyNot(error) }; }
   // Without this nothing tells us who pressed the button. It can be put right at Meta later, so it does not stop the
   // connection, and the status says so.
-  const live = await graph(account, "POST", `${account.userId}/subscribed_apps`, { query: { subscribed_fields: "comments,messages,messaging_postbacks" } })
-    .then((r) => r.success === true, () => false);
+  const live = await listen(account);
   const before = await unseal(env, (await settings(env, "connection"))[0]);
   await saveSealed(env, "connection", account);
   if (before && before.userId !== account.userId) {

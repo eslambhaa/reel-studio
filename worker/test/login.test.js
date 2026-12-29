@@ -186,3 +186,35 @@ test("a page that answers comments goes on after it is connected again", async (
   await back({ code: "C", state: (await begin({ ...facebook, appId: "12", appSecret: "other" })).state });
   assert.equal(calls.some((c) => c.name === "POST 900/subscribed_apps"), true, "the new app has to be told too");
 });
+
+test("the app's secret is tried when it is pasted, and an empty privacy page is filled", async () => {
+  let policy = "", takes = true;
+  answer = (c) => (c.path !== "11" ? null : c.token !== `Bearer 11|${SECRET}` ? refusal(190, 401)
+    : c.name === "POST 11" ? (takes ? Response.json({ success: true }) : refusal(100)) : Response.json({ id: "11", ...(policy && { privacy_policy_url: policy }) }));
+  const paste = async (body) => (await send("PUT", "/login-app", body)).json();
+  const sent = () => calls.filter((c) => c.name === "POST 11").map((c) => c.query);
+  assert.deepEqual(await paste({ appId: "11", appSecret: "wrong" }), { ok: false, error: "secret" });
+  assert.deepEqual(sent(), []);
+  assert.deepEqual(await paste({ appId: "11", appSecret: SECRET }), { ok: true, privacy: true });
+  assert.deepEqual(sent(), [{ privacy_policy_url: "https://s/privacy" }]);
+  policy = "https://mine.example";
+  assert.deepEqual([await paste({ appId: "11", appSecret: SECRET }), sent().length], [{ ok: true, privacy: true }, 1], "the customer's own page stays");
+  [policy, takes] = ["", false];
+  assert.deepEqual(await paste({ appId: "11", appSecret: SECRET }), { ok: true, privacy: false }, "it is copied by hand then");
+  for (const bad of [{}, { appId: "a", appSecret: SECRET }, { appId: "11" }]) assert.equal((await paste(bad)).error, "incomplete");
+  answer = () => { throw new TypeError("offline"); };
+  assert.equal((await paste({ appId: "11", appSecret: SECRET })).error, "unreachable");
+  assert.equal((await send("PUT", "/login-app", { appId: "11", appSecret: SECRET }, "bad")).status, 403);
+  assert.deepEqual((await read("/status")).logins, { instagram: null, facebook: null }, "nothing is kept");
+});
+
+test("the signals are asked for again once they are set up at Meta", async () => {
+  assert.equal((await (await send("PUT", "/listen")).json()).error, "not connected");
+  answer = (c) => (c.path === "100/subscribed_apps" ? refusal(200, 403) : null);
+  await back({ code: "C", state: (await begin(instagram)).state });
+  assert.equal((await read("/status")).live, false);
+  assert.deepEqual(await (await send("PUT", "/listen")).json(), { ok: true, live: false });
+  answer = () => null;
+  assert.deepEqual(await (await send("PUT", "/listen")).json(), { ok: true, live: true });
+  assert.equal((await read("/status")).live, true);
+});
