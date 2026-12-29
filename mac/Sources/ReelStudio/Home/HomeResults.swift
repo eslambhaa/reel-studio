@@ -20,7 +20,7 @@ struct HomeResults: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         Rectangle().fill(.token(.border)).frame(height: 1)
-        chart(metric.series(stats)).padding(20)
+        chart(metric.series(stats)).padding(.vertical, 20)
       }
       .foregroundStyle(.token(.fg)).background(.token(.card)).clipShape(.rect(cornerRadius: 22))
       .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.token(.border)).allowsHitTesting(false) }
@@ -61,9 +61,10 @@ struct HomeResults: View {
         Button("كل التحليلات") { Task { await model.show(.stats) } }.buttonStyle(.bare(12)).font(.plex(13)).foregroundStyle(.token(.muted))
         Choices(options: [Stats.Period.week, .month], choice: $period, title: \.title, isSmall: true)
       }
+      .padding(.horizontal, 20)
       if series.total == nil {
         Text(StatsView.nothing(metric, model.numbersProblem)).font(.plex(15)).foregroundStyle(.token(.muted))
-          .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 120)
+          .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 120)
       } else {
         TrendChart(series: series, name: metric.title, height: 220)
       }

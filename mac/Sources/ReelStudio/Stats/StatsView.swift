@@ -156,16 +156,17 @@ struct StatsView: View {
           }
         }
       }
+      .padding(.horizontal, 20)
       if series.total == nil {
         Text(Self.nothing(metric, model.numbersProblem, platform))
           .font(.plex(15)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
-          .padding(.vertical, 24)
+          .padding(.vertical, 24).padding(.horizontal, 20)
       } else {
         TrendChart(series: series, name: metric.title)
       }
     }
     .foregroundStyle(.token(.fg))
-    .padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
+    .padding(.vertical, 20).frame(maxWidth: .infinity, alignment: .leading).card()
   }
 
   static func nothing(_ metric: StatsMetric, _ problem: AppModel.NumbersProblem?, _ platform: Platform? = nil) -> String {
@@ -351,10 +352,13 @@ private struct LineSample: View {
 }
 
 /// This period as a line over a shade, and the one before it in dots. The day under the pointer says both numbers.
+/// It goes from one edge of its card to the other, with the words inside: give it the whole width.
 struct TrendChart: View {
   static let solid = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
   static let dots = StrokeStyle(lineWidth: 2, lineCap: .round, dash: [0.1, 5])
   static let faint = 0.7
+  /// Of the words, from the edge of the card.
+  private static let inset: CGFloat = 20
   let series: Stats.Series
   let name: String
   var height: CGFloat = 280
@@ -383,23 +387,29 @@ struct TrendChart: View {
     .chartXSelection(value: Binding(get: { hovered }, set: { hovered = $0.flatMap { series.nearest(to: $0) } }))
     .chartXAxis {
       AxisMarks(values: series.ticks) { value in
-        AxisValueLabel {
-          if let date = value.as(Date.self) { Text(ArabicDate.short(date)).font(.plex(13)).foregroundStyle(.token(.muted)) }
+        if let date = value.as(Date.self) {
+          // The first and the last have half of their name outside.
+          let edge: HorizontalEdge? = date == series.points.first?.date ? .leading : date == series.points.last?.date ? .trailing : nil
+          AxisValueLabel(anchor: edge == .leading ? .topLeading : edge == .trailing ? .topTrailing : .top, collisionResolution: .disabled) {
+            Text(ArabicDate.short(date)).font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize()
+              .padding(.leading, edge == .leading ? Self.inset : 0).padding(.trailing, edge == .trailing ? Self.inset : 0)
+          }
         }
       }
     }
-    .chartXScale(range: .plotDimension(startPadding: 12, endPadding: 36))  // room for the last day's name
+    .chartXScale(domain: (series.points.first?.date ?? .now)...(series.points.last?.date ?? .now), range: .plotDimension(padding: 0))
     .chartYAxis {
-      AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+      AxisMarks(preset: .inset, position: .leading, values: .automatic(desiredCount: 4)) { value in
         AxisGridLine().foregroundStyle(.token(.border))
         AxisValueLabel {
-          if let number = value.as(Int.self) { Text(number.short).font(.plex(13)).foregroundStyle(.token(.muted)) }
+          // The lowest line needs no name, and the days are right under it.
+          if let number = value.as(Int.self), number != 0 { Text(number.short).font(.plex(13)).foregroundStyle(.token(.muted)).padding(.leading, Self.inset - 4).offset(y: -9) }  // over its line, not on it
         }
       }
     }
     .chartOverlay { proxy in
       GeometryReader { place in
-        if let point, let plot = proxy.plotFrame, let x = proxy.position(forX: point.date.addingTimeInterval(43200)) {
+        if let point, let plot = proxy.plotFrame, let x = proxy.position(forX: point.date) {
           let frame = place[plot]
           let isLeft = x < frame.width / 2
           DayCard(point: point)
@@ -410,13 +420,13 @@ struct TrendChart: View {
         }
       }
     }
-    .frame(height: height)
+    .frame(height: height).padding(.top, 12)  // the highest number is over its line
     .environment(\.layoutDirection, .leftToRight)  // time goes left to right, as in every chart people know
     .accessibilityLabel("رسم \(name)")
   }
 
   private var point: Stats.Series.Point? { series.points.first { $0.date == hovered } }
-  private func day(_ date: Date) -> PlottableValue<Date> { .value("اليوم", date, unit: .day, calendar: NumberDay.calendar) }
+  private func day(_ date: Date) -> PlottableValue<Date> { .value("اليوم", date) }
 
   @ChartContentBuilder private func before(_ point: Stats.Series.Point, line: Int, isAlone: Bool) -> some ChartContent {
     LineMark(x: day(point.date), y: .value(name, point.before ?? 0), series: .value("خط", "before\(line)"))
@@ -532,9 +542,8 @@ extension Stats.Series {
     return stride(from: points.count - 1, through: 0, by: -step).map { points[$0].date }.reversed()
   }
 
-  /// Each day is drawn at its middle.
   func nearest(to date: Date) -> Date? {
-    points.min { abs($0.date.timeIntervalSince(date) + 43200) < abs($1.date.timeIntervalSince(date) + 43200) }?.date
+    points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.date
   }
 }
 
