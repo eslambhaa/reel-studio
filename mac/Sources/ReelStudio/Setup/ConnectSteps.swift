@@ -8,8 +8,12 @@ final class MetaLogin {
   /// Meta's "Login URL" for Instagram, and the app's number for a page.
   var typed: [Platform: String] = [:]
   var secrets: [Platform: String] = [:]
-  /// The page is on another app than Instagram's.
-  var hasOwnApp = false
+  /// The page is on another app than Instagram's. nil: not said, so as it was connected before.
+  var hasOwnApp: Bool?
+  /// How many steps are done, by the way and the service: another address has to be pasted again.
+  var progress = UserDefaults.standard.dictionary(forKey: "connect.progress") as? [String: Int] ?? [:] {
+    didSet { UserDefaults.standard.set(progress, forKey: "connect.progress") }
+  }
   private(set) var waiting: Platform?
   private(set) var choices: [FacebookPage] = []
   private(set) var failure: (place: Platform, text: String)?
@@ -30,6 +34,12 @@ final class MetaLogin {
     (waiting, choices) = (nil, [])
   }
 
+  /// The user's own no: a yes given later on the page that is still open must not count.
+  func cancel(_ model: AppModel, _ store: ReelStore) {
+    cancel()
+    task = Task { try? await model.replies.service(store)?.endLogin() }
+  }
+
   /// `app`: nil when the service has it from the last time.
   func start(_ place: Platform, app: MetaApp?, _ model: AppModel, _ store: ReelStore, onDone: @escaping () -> Void = {}) {
     cancel()
@@ -41,6 +51,7 @@ final class MetaLogin {
           try await pause()
           // A minute without the network is not an answer.
           guard let visit = try? await service.login() else { continue }
+          guard visit.place == nil || visit.place == place.rawValue else { throw ServiceError.refused("cancelled") }  // begun again from elsewhere
           switch visit.state {
           case .waiting: continue
           case .done: return true
@@ -94,7 +105,10 @@ extension Failure {
       place == .instagram ? "ماوصلناش أي حساب. ادخل بإنستجرام نفسه، واتأكد إن حسابك احترافي." : "ماوصلناش أي صفحة. جرّب تاني، وعلّم على صفحتك."
     case ServiceError.refused("incomplete"): "فيه بيانات ناقصة. راجع الخطوات من الأول."
     case ServiceError.refused("expired"), ServiceError.refused("refused"): "رفضت Meta الربط. اتأكد من المفتاح السري، ومن عنوان الرجوع، وجرّب تاني."
-    case ServiceError.missing: "خدمتك أقدم من الربط بزرار. حدّثها الأول من تحت."
+    case ServiceError.refused("short"): "المفتاح اللي وصلنا مؤقت. من Configurations اختار Never لمدة المفتاح، واربط تاني."
+    case ServiceError.refused("unreachable"): "\(place.title) مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
+    case ServiceError.refused: "الربط ما كملش. دوس «اربط» تاني."
+    case ServiceError.missing: "خدمتك أقدم من الربط بزرار. حدّثها الأول."
     default: setup(error)
     }
   }
@@ -108,18 +122,18 @@ struct ConnectSteps: View {
   var onCancel: (() -> Void)?
   var onDone: () -> Void = {}
   @State private var isOpen = 0
-  /// Kept: Meta's pages are in another window, and the way back can take a day.
-  @AppStorage private var done: Int
-
-  init(model: AppModel, store: ReelStore, place: Platform, onCancel: (() -> Void)? = nil, onDone: @escaping () -> Void = {}) {
-    (self.model, self.store, self.place, self.onCancel, self.onDone) = (model, store, place, onCancel, onDone)
-    _done = AppStorage(wrappedValue: 0, "connect.\(place.rawValue)")
-  }
 
   private var login: MetaLogin { model.metaLogin }
   private var known: String? { model.replies.apps[place] }
   /// The page can be on Instagram's app, when there is one.
-  private var instagrams: String? { place == .facebook && !login.hasOwnApp ? model.replies.instagramApp : nil }
+  private var instagrams: String? { place == .facebook && !hasOwnApp ? model.replies.instagramApp : nil }
+  private var hasOwnApp: Bool { login.hasOwnApp ?? (known != nil && known != model.replies.instagramApp) }
+  /// Something was written, so what the service has is not what is meant.
+  private var isTyped: Bool { instagrams == nil && !((login.typed[place] ?? "") + (login.secrets[place] ?? "")).allSatisfy(\.isWhitespace) }
+  private var isReady: Bool { app != nil || known != nil && !isTyped }
+  /// Kept: Meta's pages are in another window, and the way back can take a day.
+  private var way: String { "\(place.rawValue) \(instagrams != nil) \(model.replies.forMeta?.connected ?? "")" }
+  private var done: Int { login.progress[way] ?? 0 }
   private var app: MetaApp? {
     let (typed, secret) = (login.typed[place] ?? "", login.secrets[place] ?? "")
     if let instagrams { return MetaApp(appId: instagrams) }
@@ -144,21 +158,21 @@ struct ConnectSteps: View {
       if place == .facebook, model.replies.instagramApp != nil {
         HStack(spacing: 12) {
           Text("التطبيق عند Meta:").font(.plex(13)).foregroundStyle(.token(.muted))
-          Choices(options: [false, true], choice: Bindable(login).hasOwnApp, title: { $0 ? "تطبيق تاني" : "نفس تطبيق إنستجرام" }, isSmall: true)
+          Choices(options: [false, true], choice: Binding(get: { hasOwnApp }, set: { login.hasOwnApp = $0 }), title: { $0 ? "تطبيق تاني" : "نفس تطبيق إنستجرام" }, isSmall: true)
         }
-        .padding(.vertical, 8).onChange(of: login.hasOwnApp) { (done, isOpen) = (0, 0) }
+        .padding(.vertical, 8).onChange(of: hasOwnApp) { isOpen = done }
       }
       ForEach(Array(steps.enumerated()), id: \.element.id) { n, step in row(step, n, of: steps.count) }
       ConnectStatus(model: model, store: store, place: place, onDone: onDone).padding(.top, 8)
       HStack(spacing: 12) {
         if login.waiting != place {
           Button("اربط \(place.title)") { login.start(place, app: app, model, store, onDone: onDone) }.buttonStyle(PrimaryButton())
-            .disabled(app == nil && known == nil)
+            .disabled(!isReady)
         }
-        if let onCancel { Button("إلغاء") { login.cancel(); onCancel() }.buttonStyle(QuietButton()) }
+        if let onCancel { Button("إلغاء") { login.cancel(model, store); onCancel() }.buttonStyle(QuietButton()) }
       }
       .padding(.top, 12)
-      if app == nil && known == nil { Note(place == .instagram ? "الزرار بيفتح لما تلصق رابط الدخول والمفتاح السري." : "الزرار بيفتح لما تكتب رقم التطبيق ومفتاحه السري.").padding(.top, 6) }
+      if !isReady { Note(place == .instagram ? "الزرار بيفتح لما تلصق رابط الدخول والمفتاح السري." : "الزرار بيفتح لما تكتب رقم التطبيق ومفتاحه السري.").padding(.top, 6) }
     }
     .onAppear { isOpen = min(done, steps.count) }
   }
@@ -193,7 +207,7 @@ struct ConnectSteps: View {
           }
           HStack(spacing: 12) {
             if let page = step.page { Button(page.title) { NSWorkspace.shared.open(page.url) }.buttonStyle(QuietButton()) }
-            Button("خلصت") { (done, isOpen) = (max(done, n + 1), n + 1) }.buttonStyle(QuietButton()).accessibilityLabel("خلصت: \(step.title)")
+            Button("خلصت") { (login.progress[way], isOpen) = (max(done, n + 1), n + 1) }.buttonStyle(QuietButton()).accessibilityLabel("خلصت: \(step.title)")
           }
         }
         .padding(.leading, 44).padding(.bottom, 16)
@@ -255,7 +269,8 @@ struct ConnectSteps: View {
 
   static func words(_ place: Platform, isShared: Bool) -> [(title: String, detail: String, lines: [String])] {
     let publish = "افتح Publish ودوس زرار Publish، لحد ما يتكتب جنبها Published. من غير النشر محدش غيرك هيشوف ريلزك على فيسبوك."
-    let pages = "من Use cases دوس Customize قدام Manage everything on your Page، ودوس Add قدام: pages_manage_posts وpages_read_engagement وpages_manage_engagement وpages_read_user_content وpages_manage_metadata وpages_messaging وread_insights."
+    let pages = "دوس Customize قدام Manage everything on your Page، ودوس Add قدام: pages_manage_posts وpages_read_engagement وpages_manage_engagement وpages_read_user_content وread_insights."
+    let messages = "دوس Customize قدام Engage with customers on Messenger from Meta، ودوس Add قدام: pages_messaging وpages_manage_metadata."
     let back = "من القايمة افتح Facebook Login for Business، وبعدها Settings. الصق عنوان الرجوع في Valid OAuth Redirect URIs، ودوس Save changes."
     if place == .instagram {
       return [
@@ -285,14 +300,14 @@ struct ConnectSteps: View {
     if isShared {
       return [
         ("ضيف فيسبوك لتطبيقك", "التطبيق موجود خلاص", [
-          "من Use cases دوس Add use cases، واختار Manage everything on your Page، واحفظ.", pages,
+          "من Use cases دوس Add use cases، واختار Manage everything on your Page وEngage with customers on Messenger from Meta، واحفظ.", pages, messages,
         ]),
         ("الصق عنوان الرجوع", "عشان الموافقة ترجع لتطبيقك", [back]),
       ]
     }
     return [
       ("اعمل تطبيق لصفحتك عند Meta", "مجاني، ومرة واحدة بس", [
-        "افتح صفحة Meta بحساب فيسبوك اللي بيدير صفحتك، ودوس Create App، واختار Manage everything on your Page.", pages,
+        "افتح صفحة Meta بحساب فيسبوك اللي بيدير صفحتك، ودوس Create App، واختار Manage everything on your Page وEngage with customers on Messenger from Meta.", pages, messages,
       ]),
       ("هات رقم التطبيق ومفتاحه السري", "الاتنين في صفحة واحدة", [
         "من App settings افتح Basic. الصق عنوان سياسة الخصوصية ودوس Save changes.", "انسخ App ID هنا. بعدها دوس Show قدام App secret، وانسخه هنا.",
@@ -318,7 +333,7 @@ struct ConnectStatus: View {
           HStack(spacing: 10) {
             ProgressView().controlSize(.small)
             Text("وافق في الصفحة اللي فتحت في المتصفح، وارجع هنا.").font(.plex(15))
-            Button("إلغاء") { login.cancel() }.buttonStyle(QuietButton())
+            Button("إلغاء") { login.cancel(model, store) }.buttonStyle(QuietButton())
           }
         } else {
           Text(place == .instagram ? "اختار الحساب:" : "اختار الصفحة اللي الريلز هتنزل عليها:").font(.plex(15))

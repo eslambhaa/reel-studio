@@ -1219,6 +1219,7 @@ const routes = {
   },
   async "DELETE /facebook"(env) {
     await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('facebook', 'facebookExpired')").run();
+    await endVisit(env);
     return json({ ok: true });
   },
   /// Answers under the page's comments. Facebook tells us about them only after the page agrees to it.
@@ -1286,6 +1287,7 @@ const routes = {
   },
   async "DELETE /connection"(env) {
     await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('connection', 'check', 'heard')").run();
+    await endVisit(env);
     return json({ ok: true });
   },
   /// Where to send the user: Meta's own page, for the customer's own app, with everything chosen. What was given once is
@@ -1302,10 +1304,10 @@ const routes = {
     }
     const isNumber = (n) => typeof n === "string" && /^\d{1,40}$/.test(n);
     if (!isNumber(app?.appId) || !text(app.appSecret, 200) || (place === "instagram" && !isNumber(app.configId))) return refuse("incomplete");
-    if (app !== known) await saveSealed(env, mine, app);
-    const state = crypto.randomUUID().replaceAll("-", "");
-    await (await database(env)).prepare("DELETE FROM settings WHERE key = 'loginKey'").run();
-    await setSetting(env, "login", { place, state, until: Date.now() + LOGIN });
+    const [id, state] = [crypto.randomUUID(), crypto.randomUUID().replaceAll("-", "")];
+    await endVisit(env);
+    await saveSealed(env, "loginKey", { id, app });
+    await setSetting(env, "login", { id, place, state, until: Date.now() + LOGIN });
     const query = { client_id: app.appId, redirect_uri: `${url.origin}/connected`, response_type: "code", state };
     // Without the last one, Meta goes on as the Facebook user it knows, and lists only the accounts of their businesses.
     return json({ ok: true, url: place === "instagram"
@@ -1315,15 +1317,20 @@ const routes = {
   async "GET /login"(env) {
     const [login] = await settings(env, "login");
     const isOver = !login || Date.now() > login.until;
-    if (isOver) await (await database(env)).prepare("DELETE FROM settings WHERE key IN ('login', 'loginKey')").run();
+    if (isOver) await endVisit(env);
     const { place = null, name = null, error = null, choices = [] } = isOver ? {} : login;
     return json({ ok: true, place, state: isOver ? "none" : login.state ? "waiting" : error ? "failed" : choices.length ? "choose" : name === null ? "waiting" : "done", name, error, choices });
   },
   async "PUT /login-choice"(env, body) {
     const [login, sealed] = await settings(env, "login", "loginKey"), key = await unseal(env, sealed);
     if (!key || !login?.choices?.some((c) => c.id === body?.id) || Date.now() > login.until) return refuse("choice");
-    const { error, ...done } = await finishLogin(env, login.place, key, body.id);
+    if (key.id !== login.id || !key.token) return refuse("choice");
+    const { error, ...done } = await finishLogin(env, login, key, body.id);
     return error ? refuse(error) : json({ ok: true, ...done });
+  },
+  async "DELETE /login-visit"(env) {
+    await endVisit(env);
+    return json({ ok: true });
   },
   /// The keys of the app itself. Taking an account away leaves them, so that it can come back with the button.
   async "DELETE /login"(env) {
@@ -1385,6 +1392,9 @@ async function connectPage(env, { token: given, pageId, appSecret: secret }) {
     const appSecret = secret ?? (old?.pageId === pageId ? old.appSecret : undefined);
     await saveSealed(env, "facebook", { token, pageId, name, ...(appSecret ? { appSecret } : {}) });
     await setSetting(env, "facebookExpired", false);
+    // It may be on another app now, which was never asked to tell us about the comments.
+    const [replies] = await settings(env, "pageReplies");
+    if (replies?.page === pageId) await graph(page({ token, pageId }), "POST", `${pageId}/subscribed_apps`, { query: { subscribed_fields: "feed,messages,messaging_postbacks" } }).catch(() => {});
     return { name };
   } catch (error) { return { error: whyNot(error) }; }
 }
@@ -1419,20 +1429,29 @@ async function connectInstagram(env, { host, userId, token, appSecret, appId }) 
 
 const PAGE_SCOPES = "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement,pages_read_user_content,pages_manage_metadata,pages_messaging,read_insights";
 
+const endVisit = async (env) => (await database(env)).prepare("DELETE FROM settings WHERE key IN ('login', 'loginKey')").run();
+/// What came of a visit, unless the user has ended it or begun another. Returns whether it was still this one.
+const tell = async (env, { id, place, until }, news) =>
+  (await (await database(env)).prepare("UPDATE settings SET value = ? WHERE key = 'login' AND json_extract(value, '$.id') = ?").bind(JSON.stringify({ id, place, until, ...news }), id).run()).meta.changes > 0;
+
 /// `key`: the app and the key its owner has just been given.
-async function finishLogin(env, place, { app, token }, id) {
-  const done = place === "instagram"
+async function finishLogin(env, visit, { app, token }, id) {
+  if (!(await tell(env, visit, {}))) return { error: "cancelled" };
+  const isInstagram = visit.place === "instagram";
+  const done = isInstagram
     ? await connectInstagram(env, { host: HOSTS[1], userId: id, token, appSecret: app.appSecret, appId: app.appId })
     : await connectPage(env, { token, pageId: id, appSecret: app.appSecret });
+  // Only an app that Meta took is kept for the next time.
+  if (!done.error) await saveSealed(env, isInstagram ? "loginInstagram" : "loginFacebook", app);
   await (await database(env)).prepare("DELETE FROM settings WHERE key = 'loginKey'").run();
-  await setSetting(env, "login", { place, until: Date.now() + LOGIN, ...(done.error ? { error: done.error } : { name: done.username ?? done.name }) });
+  await tell(env, { ...visit, until: Date.now() + LOGIN }, done.error ? { error: done.error } : { name: done.username ?? done.name });
   return done;
 }
 
-async function useCode(env, place, code, redirect) {
-  const app = await unseal(env, (await settings(env, place === "instagram" ? "loginInstagram" : "loginFacebook"))[0]);
-  if (!app) return { error: "refused" };
-  const meta = { host: HOSTS[1] }, who = { client_id: app.appId, client_secret: app.appSecret };
+async function useCode(env, visit, code, redirect) {
+  const key = await unseal(env, (await settings(env, "loginKey"))[0]), { place } = visit;
+  if (key?.id !== visit.id) return { error: "cancelled" };
+  const { app } = key, meta = { host: HOSTS[1] }, who = { client_id: app.appId, client_secret: app.appSecret };
   try {
     let { access_token: token } = await graph(meta, "GET", "oauth/access_token", { auth: false, query: { ...who, redirect_uri: redirect, code } });
     // The page's key lasts only when it is made from one that lasts. A configuration's key says itself how long it does.
@@ -1441,9 +1460,9 @@ async function useCode(env, place, code, redirect) {
     const { data = [] } = await graph({ ...meta, token }, "GET", path, { query: { fields, limit: "100" } });
     const choices = data.map((a) => ({ id: String(a.id), name: a.username || a.name || "" })).filter((a) => /^\d{1,40}$/.test(a.id));
     if (!choices.length) return { error: "no account" };
-    if (choices.length === 1) return finishLogin(env, place, { app, token }, choices[0].id);
-    await saveSealed(env, "loginKey", { app, token });
-    await setSetting(env, "login", { place, until: Date.now() + LOGIN, choices });
+    if (choices.length === 1) return finishLogin(env, visit, { app, token }, choices[0].id);
+    // Said first: whoever has ended the visit must not find its key again.
+    if (await tell(env, { ...visit, until: Date.now() + LOGIN }, { choices })) await saveSealed(env, "loginKey", { id: visit.id, app, token });
     return { choices };
   } catch (error) { return { error: whyNot(error) }; }
 }
@@ -1454,11 +1473,11 @@ async function comeBack(env, url) {
   const said = url.searchParams.get("error");
   if (!login?.state || Date.now() > login.until || !(await sameSecret(state, login.state)) || !(said || text(code, 2000))) return told(false, 400);
   // Once: whoever takes the word out goes on.
-  const { place, until } = login;
-  const { meta } = await (await database(env)).prepare("UPDATE settings SET value = ? WHERE key = 'login' AND value = ?").bind(JSON.stringify({ place, until }), JSON.stringify(login)).run();
+  const visit = { id: login.id, place: login.place, until: login.until };
+  const { meta } = await (await database(env)).prepare("UPDATE settings SET value = ? WHERE key = 'login' AND value = ?").bind(JSON.stringify(visit), JSON.stringify(login)).run();
   if (!meta.changes) return told(false, 400);
-  const done = said ? { error: "cancelled" } : await useCode(env, place, code, `${url.origin}/connected`);
-  if (done.error) await setSetting(env, "login", { place, until, error: done.error });
+  const done = said ? { error: "cancelled" } : await useCode(env, visit, code, `${url.origin}/connected`);
+  if (done.error) await tell(env, visit, { error: done.error });
   return told(!done.error, 200);
 }
 
@@ -1490,7 +1509,8 @@ async function receive(req, env, ctx, url) {
   if (raw.byteLength > 256 * 1024) return nothing(413);
   const [sealed, rules, heard] = await settings(env, "connection", "rules", "heard");
   const account = await unseal(env, sealed);
-  const own = (await unseal(env, (await settings(env, "facebook"))[0]))?.appSecret;
+  const pages = (await unseal(env, (await settings(env, "facebook"))[0]))?.appSecret;
+  const own = pages === account?.appSecret ? undefined : pages;  // on one app, it speaks for both
   if (!account && !own) return nothing(403);
   const signature = req.headers.get("x-hub-signature-256");
   // The page can be on another app of Meta's, and then only that one speaks for it, and for nothing else.

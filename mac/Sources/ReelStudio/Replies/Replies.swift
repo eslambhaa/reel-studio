@@ -95,7 +95,6 @@ final class Replies {
   private static let keepsKey = "keepsCloudflareKey"
   /// Pasted and not used yet. In memory only, and here for the same reason: the page they are on changes by itself.
   var typedCloudflareKey = ""
-  var typedKeys = InstagramKeys()
 
   static let logOnScreen = 100
   /// The service looks every five minutes.
@@ -443,11 +442,6 @@ final class Replies {
     try await store.approveAgain(taken, at: .now)
     try await store.forgetUploads()
     try await store.set(String?.none, for: .serviceStore)
-  }
-
-  func connect(_ keys: InstagramKeys, in store: ReelStore) async throws {
-    try await inTurn { _ = try await self.service(store)?.connect(keys) }
-    await refresh(in: store)
   }
 
   func disconnect(in store: ReelStore) async throws {

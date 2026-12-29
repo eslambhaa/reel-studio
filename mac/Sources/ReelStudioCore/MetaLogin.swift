@@ -33,6 +33,7 @@ public struct MetaApp: Encodable, Equatable, Sendable {
 /// How the user's visit to Meta's page is going.
 public struct MetaVisit: Decodable, Equatable, Sendable {
   public enum State: String, Decodable, Sendable { case none, waiting, choose, done, failed }
+  public let place: String?
   public let state: State
   public let name: String?
   /// cancelled, no account, expired, refused, short or unreachable.
@@ -62,6 +63,12 @@ extension ReplyService {
   public func chooseLogin(_ id: String) async throws(ServiceError) {
     struct Fine: Decodable { let ok: Bool }
     let _: Fine = try await call("PUT", "login-choice", ["id": id])
+  }
+
+  /// The page may still be open in the browser: from now on a yes there does nothing.
+  public func endLogin() async throws(ServiceError) {
+    struct Fine: Decodable { let ok: Bool }
+    let _: Fine = try await call("DELETE", "login-visit")
   }
 
   /// A service from before this has none to forget.

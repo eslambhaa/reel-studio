@@ -102,13 +102,18 @@ test("nothing is changed when the user says no, or Meta does", async () => {
 
 test("the second time needs only the button, and the same app serves both", async () => {
   assert.equal((await begin({ place: "instagram" })).status, 400);
-  await begin(instagram);
+  const first = await begin(instagram);
+  assert.deepEqual((await read("/status")).logins, { instagram: null, facebook: null }, "Meta has not taken it yet");
+  assert.equal((await begin({ place: "instagram" })).status, 400);
+  await back({ code: "C", state: (await begin(instagram)).state });
+  assert.notEqual(first.state, null);
   assert.equal((await begin({ place: "instagram" })).url.searchParams.get("config_id"), "22");
   assert.equal((await begin({ place: "facebook", appId: "11" })).status, 200, "its secret is known");
   assert.equal((await begin({ place: "facebook", appId: "12" })).status, 400, "another app has another one");
-  assert.deepEqual((await read("/status")).logins, { instagram: "11", facebook: "11" });
   for (const bad of [{ place: "x" }, { ...instagram, appId: "a" }, { ...instagram, configId: "" }, { ...instagram, appSecret: "" }]) assert.equal((await begin(bad)).status, 400);
   assert.equal((await send("PUT", "/login", instagram, "bad")).status, 403);
+  await back({ code: "C", state: (await begin({ place: "facebook", appId: "11" })).state });
+  assert.deepEqual((await read("/status")).logins, { instagram: "11", facebook: "11" });
   assert.equal((await send("DELETE", "/login")).status, 200);
   assert.deepEqual((await read("/status")).logins, { instagram: null, facebook: null });
 });
@@ -125,4 +130,59 @@ test("no key or secret is stored in the open", async () => {
   pages.push({ id: "901", name: "التانية" });
   await back({ code: "CODE", state: (await begin(facebook)).state });
   for (const secret of [SECRET, "LONG", "GIVEN", "CODE"]) assert.equal(env.DB.dump().includes(secret), false, secret);
+});
+
+test("a page on Instagram's app does not take Instagram's signals away", async () => {
+  await back({ code: "C", state: (await begin(instagram)).state });
+  await back({ code: "C", state: (await begin({ place: "facebook", appId: "11" })).state });
+  const event = async (object, secret) => {
+    const raw = JSON.stringify({ object, entry: [] });
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const hex = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw))).toString("hex");
+    return (await service.fetch(new Request("https://s/webhook", { method: "POST", body: raw, headers: { "content-length": String(Buffer.byteLength(raw)), "x-hub-signature-256": `sha256=${hex}` } }), env, { waitUntil() {} })).status;
+  };
+  assert.equal(await event("instagram", SECRET), 200);
+  assert.notEqual((await read("/status")).lastEvent, null);
+  assert.equal(await event("page", SECRET), 200);
+  await back({ code: "C", state: (await begin({ place: "facebook", appId: "12", appSecret: "other" })).state });
+  assert.deepEqual([await event("page", SECRET), await event("page", "other")], [403, 200], "on its own app only that one speaks for it");
+});
+
+test("changing one's mind ends the visit, even when the code is already being used", async () => {
+  for (const stop of ["/login-visit", "/connection"]) {
+    const { state } = await begin(instagram);
+    assert.equal((await send("DELETE", stop)).status, 200);
+    assert.equal((await back({ code: "C", state })).status, 400);
+  }
+  const { state } = await begin(instagram);
+  answer = (c) => { if (c.name === "GET me/assigned_instagram_accounts") env.DB.sqlite.exec("DELETE FROM settings WHERE key = 'login'"); return null; };
+  await back({ code: "C", state });
+  assert.equal((await read("/status")).connected, false);
+});
+
+test("an older visit does not speak over a newer one", async () => {
+  const old = await begin(instagram);
+  let newer;
+  answer = (c) => (c.name === "GET me/assigned_instagram_accounts" && !newer ? (newer = begin(facebook)).then(() => Response.json({ data: accounts })) : null);
+  await back({ code: "C", state: old.state });
+  answer = () => null;
+  const now = await read("/login");
+  assert.deepEqual([now.place, now.state], ["facebook", "waiting"]);
+  assert.equal((await back({ code: "C", state: (await newer).state })).status, 200);
+  assert.equal((await read("/login")).name, "صفحتي");
+});
+
+test("an app that Meta turns away does not take the place of one that works", async () => {
+  await back({ code: "C", state: (await begin(instagram)).state });
+  answer = (c) => (c.name === "GET oauth/access_token" ? refusal(1) : null);
+  await back({ code: "C", state: (await begin({ ...instagram, appId: "12", appSecret: "wrong" })).state });
+  assert.equal((await read("/status")).logins.instagram, "11");
+});
+
+test("a page that answers comments goes on after it is connected again", async () => {
+  await back({ code: "C", state: (await begin(facebook)).state });
+  await send("PUT", "/page-replies", {});
+  calls.length = 0;
+  await back({ code: "C", state: (await begin({ ...facebook, appId: "12", appSecret: "other" })).state });
+  assert.equal(calls.some((c) => c.name === "POST 900/subscribed_apps"), true, "the new app has to be told too");
 });

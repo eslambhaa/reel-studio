@@ -125,16 +125,6 @@ extension ReplyTexts.Problem {
 
 extension Failure {
   /// Setting up the service and connecting Instagram.
-  static func facebook(_ error: any Error) -> String {
-    switch error {
-    case ServiceError.refused("expired"): "فيسبوك رفض المفتاح. اعمل واحد جديد وانسخه كامل."
-    case ServiceError.refused("unreachable"): "فيسبوك مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
-    case ServiceError.refused("no page"): "المفتاح ده مش شايف أي صفحة. اعمل واحد جديد، واختار صفحتك لما فيسبوك يسألك."
-    case ServiceError.refused("refused"): "فيسبوك رفض المفتاح ده. اختار User Token مش اسم الصفحة، واتأكد إن الصلاحيات كلها فيه، وإن حسابك ليه دور في التطبيق."
-    default: setup(error)
-    }
-  }
-
   static func setup(_ error: any Error) -> String {
     switch error {
     case InstallError.badKey: "المفتاح ده مش مظبوط. انسخه تاني من Cloudflare كامل."
@@ -147,9 +137,8 @@ extension Failure {
     case InstallError.offline, ServiceError.offline: "مش قادرين نوصل. اتأكد من النت وجرّب تاني."
     case ServiceError.broken: "الخدمة بترد بخطأ. جرّب تاني بعد دقيقة، ولو اتكرر شغّلها تاني."
     case ServiceError.full: "مساحة خدمتك المجانية مليانة. استنى ريل ينزل وجرّب تاني."
-    case ServiceError.refused("short"): "المفتاح ده مؤقت وبيخلص بعد ساعات. اعمل مفتاح طويل المدة من Meta وجرّب تاني."
     case ServiceError.wrongKey, ServiceError.notOurs, ServiceError.missing: "الخدمة اتغيرت أو اتمسحت من حسابك. شغّلها تاني الأول."
-    case ServiceError.refused("expired"): "إنستجرام رفض المفتاح. اعمل واحد جديد وانسخه كامل."
+    case ServiceError.refused("expired"): "ربط إنستجرام انتهى. اربطه تاني من صفحة الحسابات."
     case ServiceError.refused("unreachable"): "إنستجرام مش بيرد دلوقتي. جرّب تاني بعد دقيقة."
     case ServiceError.refused: "إنستجرام رفض البيانات دي. راجع كل خانة وجرّب تاني."
     default: "مانفعش نحفظ المفاتيح على الجهاز. جرّب تاني."
