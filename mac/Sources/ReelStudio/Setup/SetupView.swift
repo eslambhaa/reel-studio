@@ -119,6 +119,7 @@ struct SetupView: View {
     "من Facebook Login for Business افتح Configurations ودوس Create configuration. اختار General، وSystem-user access token، وNever، وInstagram accounts، ونفس الصلاحيات الخمسة.",
     "ارجع لـ Unified login وافتح Configure webhooks. الصق العنوان وكلمة التأكيد اللي تحت ودوس Verify and save، وافتح الاشتراك في comments وmessages وmessaging_postbacks.",
     "من App settings افتح Basic. الصق عنوان سياسة الخصوصية واحفظ، وانسخ هنا رقم التطبيق (App ID) والمفتاح السري (App secret).",
+    "افتح Publish ودوس زرار Publish، لحد ما يتكتب جنبها Published. من غير النشر محدش غيرك هيشوف ريلزك على فيسبوك.",
     "ارجع لـ Unified login، ودوس Generate token قدام حسابك. انسخ المفتاح على طول لأنه بيظهر مرة واحدة، وانسخ الرقم اللي تحت اسم حسابك.",
   ]
 

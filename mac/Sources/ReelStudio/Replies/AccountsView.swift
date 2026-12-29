@@ -204,7 +204,7 @@ struct AccountsView: View {
   static let facebookSteps = [
     "افتح تطبيقاتك عند Meta، وادخل على التطبيق اللي عملته لإنستجرام. من Use cases دوس Add use cases، واختار Manage everything on your Page، واحفظ.",
     "دوس Customize قدامها، وبعدها Add قدام pages_manage_posts وpages_read_engagement وread_insights.",
-    "من App settings ثم Basic الصق عنوان سياسة الخصوصية اللي تحت واحفظ. وبعدها من Publish انشر التطبيق. من غير النشر محدش غيرك هيشوف ريلز فيسبوك.",
+    "اتأكد إن مكتوب Published جنب Publish. لو مكتوب Unpublished، من App settings ثم Basic الصق عنوان سياسة الخصوصية اللي تحت واحفظ، وبعدها انشر التطبيق. من غير النشر محدش غيرك هيشوف ريلز فيسبوك.",
     "افتح صفحة المفاتيح، واتأكد إن نفس التطبيق مختار في Meta App. من Add a Permission ضيف الأربعة دول: pages_show_list وpages_read_engagement وpages_manage_posts وread_insights. الأخيرة عشان تاريخ المشاهدات.",
     "دوس Generate Access Token، ووافق، وعلّم على الصفحة اللي عايز الريلز تنزل عليها. لو ما سألكش على الصفحة، دوس Edit settings.",
     "دوس على علامة المعلومات جنب المفتاح، وبعدها Open in Access Token Tool، وبعدها Extend Access Token في آخر الصفحة، عشان المفتاح مايخلصش بعد ساعة.",

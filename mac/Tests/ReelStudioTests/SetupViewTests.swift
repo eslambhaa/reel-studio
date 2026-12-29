@@ -66,6 +66,9 @@ import Testing
       "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights",
       "comments", "messages", "messaging_postbacks"] { #expect(all.contains(name), "\(name)") }
     #expect(SetupView.instagramSteps.allSatisfy { $0.first?.isASCII == false })
+    // Published from the start: Meta wants the privacy address first, and hides what an unpublished app posts on Facebook.
+    let privacy = SetupView.instagramSteps.firstIndex { $0.contains("سياسة الخصوصية") }
+    #expect(privacy.map { SetupView.instagramSteps[$0 + 1].contains("Publish") } == true)
   }
 
   /// Google's own names, in the order its pages come. Seen on a real account on 2026-12-28: an ordinary app cannot be
