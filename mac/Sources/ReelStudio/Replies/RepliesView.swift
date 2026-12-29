@@ -228,7 +228,7 @@ struct RepliesView: View {
     } else {
       lines(Array(visits.prefix(Self.shortLog)))
     }
-    if visits.count > Self.shortLog {
+    if showsWholeLog || visits.count > Self.shortLog {
       Button(showsWholeLog ? "آخر \(Self.shortLog) بس" : "كل الردود") { showsWholeLog.toggle() }.buttonStyle(QuietButton())
     }
   }

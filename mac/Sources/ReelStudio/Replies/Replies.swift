@@ -324,6 +324,8 @@ final class Replies {
   }
 
   func saveLink(in store: ReelStore) async throws {
+    let typedLink = typedLink
+    try await read(store)  // the whole rule is written, and its switch may have just been turned
     guard let typedLink, var rule = rules.first(where: { $0.id == typedLink.rule }) else { return self.typedLink = nil }
     guard let link = ReplyLink.parse(typedLink.text) else { throw StoreError.changed }
     rule.link = link

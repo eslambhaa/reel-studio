@@ -495,4 +495,14 @@ extension FakeHTTP {
       #expect(replies.typedLink == nil)
     }
   }
+
+  @Test func savingALinkKeepsASwitchThatWasJustTurned() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let rule = replies.rules[0]
+      try await store.setReplies(false, for: rule.id)  // written, and not read again yet
+      replies.typedLink = ("example.com/new", rule.id)
+      try await replies.saveLink(in: store)
+      #expect(!replies.rules[0].isOn && replies.rules[0].link.absoluteString == "https://example.com/new")
+    }
+  }
 }

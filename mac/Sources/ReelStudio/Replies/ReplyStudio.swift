@@ -43,10 +43,13 @@ struct ReplyStudio: View {
     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.token(.border)).allowsHitTesting(false) }
     .foregroundStyle(.token(.fg))
     .onChange(of: replies.typed) { stop() }
+    .onChange(of: isStill) { stop() }
     .onDisappear { stop() }
     .task(id: rule?.id) {
       let file = entry.flatMap { model.library?.media.picture(of: $0.reel) }
-      picture = if let file { await Thumbnails.shared.image(file) } else { nil }
+      let found: CGImage? = if let file { await Thumbnails.shared.image(file) } else { nil }
+      guard !Task.isCancelled else { return }  // another reel was chosen meanwhile
+      picture = found
       if let only = rule?.onlyPlatform { platform = only }
     }
   }
