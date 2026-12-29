@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 17;
+const VERSION = 18;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -162,6 +162,11 @@ const under = (account, id, message) => graph(account, "POST", `${encodeURICompo
 
 // ---- Replies
 
+/// How long a comment that was turned away waits, and what the next no makes of it.
+const WAITS = { refused: HOUR, again1: 10 * MINUTE, again2: HOUR }, AGAIN = { new: "again1", refused: "again1", again1: "again2" };
+const NEVER = 2534025;  // Meta: this comment cannot have a message
+const isDue = (claim, now) => !!WAITS[claim.state] && claim.at < new Date(+now - WAITS[claim.state]).toISOString();
+
 /// What happened, or null when there is nothing to answer.
 async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   const id = String(comment.id || "");
@@ -176,10 +181,11 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
 
   const db = await database(env), at = now.toISOString(), key = claimOf(account, id);
   const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
-  let claim = await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, 'sending', ?, ?)").bind(key, at, about).run();
+  let claim = await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, 'sending', ?, ?)").bind(key, at, about).run(), before;
   if (claim.meta.changes !== 1) {
-    claim = await db.prepare("UPDATE claims SET state = 'sending', at = ?, about = ? WHERE comment_id = ? AND state = 'refused' AND at < ?")
-      .bind(at, about, key, new Date(+now - HOUR).toISOString()).run();
+    before = await db.prepare("SELECT state, at FROM claims WHERE comment_id = ?").bind(key).first();
+    if (!isDue(before, now)) return null;
+    claim = await db.prepare("UPDATE claims SET state = 'sending', at = ?, about = ? WHERE comment_id = ? AND state = ? AND at = ?").bind(at, about, key, before.state, before.at).run();
   }
   if (claim.meta.changes !== 1) return null;
   // Whoever writes three comments under such a reel gets one message.
@@ -204,7 +210,14 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
       await db.prepare("UPDATE claims SET state = 'refused', about = NULL WHERE comment_id = ?").bind(key).run();
       return "refused";
     }
-    result = "failed";  // it may have arrived, so it is never sent again
+    // Meta answered, and it was no. A comment can have only one message, so a try too many brings nobody a second one.
+    const next = error.code && error.subcode !== NEVER && AGAIN[before?.state ?? "new"];
+    if (next) {
+      if (person) await giveBack(db, person);
+      await db.prepare("UPDATE claims SET state = ?, about = NULL WHERE comment_id = ?").bind(next, key).run();
+      return "later";
+    }
+    result = "failed";  // three times no, or no answer at all: then it may have arrived, and is never sent again
   }
   if (result === "sent" && texts.publicReplies.length) {
     const message = texts.publicReplies[Math.floor(Math.random() * texts.publicReplies.length)];
@@ -351,9 +364,9 @@ export async function sweepPage(env, now = new Date()) {
       const { data = [] } = await graph(account, "GET", `${id}/comments`, { query: { fields: "id,message,from,created_time", filter: "toplevel", order: "reverse_chronological", limit: "50" } });
       if (data.length && !data.some((c) => c.from)) problem = "permission";  // without who wrote them nobody can be answered
       const recent = data.filter((c) => c.from && now - new Date(c.created_time) < DAY && String(c.from.id) !== account.userId);
-      const { results: known } = await db.prepare("SELECT comment_id FROM claims WHERE comment_id IN (SELECT value FROM json_each(?)) AND (state != 'refused' OR at > ?)")
-        .bind(JSON.stringify(recent.map((c) => claimOf(account, String(c.id)))), new Date(+now - HOUR).toISOString()).all();
-      const done = new Set(known.map((k) => k.comment_id));
+      const { results: known } = await db.prepare("SELECT comment_id, state, at FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))")
+        .bind(JSON.stringify(recent.map((c) => claimOf(account, String(c.id))))).all();
+      const done = new Set(known.filter((k) => !isDue(k, now)).map((k) => k.comment_id));
       for (const c of recent) {
         if (sends <= 0) break;
         if (done.has(claimOf(account, String(c.id)))) continue;
@@ -439,7 +452,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
 
 /// `done`: every comment on this reel is dealt with. `deep`: where to go on from. `full`: it stopped for this run's limit.
 async function sweepReel(env, account, rules, mediaId, start, now, results, sends) {
-  const db = await database(env), hourAgo = new Date(+now - HOUR).toISOString();
+  const db = await database(env);
   let after = start, done = !start, refused = 0;
   for (let page = 0; page < PAGES; page++) {
     const here = after;
@@ -451,11 +464,12 @@ async function sweepReel(env, account, rules, mediaId, start, now, results, send
     const seen = new Map(known.map((k) => [k.comment_id, k]));
     for (const c of recent) {
       const before = seen.get(String(c.id));
-      if (before && before.state !== "refused") continue;
-      if (before?.at > hourAgo || now - new Date(c.timestamp) < SETTLED) { done = false; continue; }
+      if (before && !WAITS[before.state]) continue;
+      if ((before && !isDue(before, now)) || now - new Date(c.timestamp) < SETTLED) { done = false; continue; }
       if (results.length >= sends) return { done: false, deep: here, full: true };
       const result = await answer(env, account, rules, c, mediaId, now);
       if (result) results.push(result);
+      if (result === "later") done = false;
       if (result === "refused") {
         done = false;
         if (++refused === 3) return { done, deep: here };  // it is not these people

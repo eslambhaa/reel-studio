@@ -105,6 +105,28 @@ test("an uncertain send is logged as failed and never repeated", async () => {
   assert.deepEqual(await results(), ["failed"]);
 });
 
+test("a message Meta turned away is tried again after a while, three times at most", async () => {
+  await ready();
+  ig.media = [{ id: "17900000000000001", comments_count: 1 }];
+  ig.comments["17900000000000001"] = [written("c1", 5)];
+  let left = 1;
+  ig.answer = (c) => (c.path.endsWith("/messages") && left-- > 0 ? refusal(-1, 400, 2534023) : null);
+  const at = (minutes) => sweep(env, new Date(+now + minutes * 60_000));
+  await at(0); await at(5);
+  assert.equal(messages().length, 1, "not before ten minutes");
+  assert.deepEqual(await results(), [], "nothing is said while it is still being tried");
+  await at(15);
+  assert.deepEqual([messages().length, await results()], [2, ["sent"]]);
+  await at(120);
+  assert.equal(messages().length, 2);
+
+  ig.comments["17900000000000001"] = [written("c2", 5, "إضاءة", { id: "8", username: "other" })];
+  left = 99;
+  for (const minutes of [130, 145, 160, 215, 280, 400]) await at(minutes);
+  assert.equal(messages().length, 5, "three tries for c2");
+  assert.deepEqual(await results(), ["sent", "failed"]);
+});
+
 test("a send refused for its limit or its token is tried again later", async () => {
   await ready();
   for (const code of [4, 613, 190]) {
