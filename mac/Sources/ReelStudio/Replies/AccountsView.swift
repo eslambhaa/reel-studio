@@ -78,7 +78,7 @@ struct AccountsView: View {
   @State private var dropping: Platform?
   @State private var failure: String?
 
-  private enum Form { case service, instagram, facebook, youtube }
+  private enum Form { case service, instagram, signals, facebook, youtube }
   private var replies: Replies { model.replies }
   private var needsService: Bool { [.notInstalled, .stopped(.keys), .stopped(.notOurs)].contains(replies.state) }
 
@@ -92,6 +92,7 @@ struct AccountsView: View {
         if line.platform != .instagram { Rectangle().fill(.token(.border)).frame(height: 1) }
         row(line.platform.icon, line.platform.title, line.detail, line.badge) { actions(line) }
         form(line.platform)
+        if line.platform == .instagram, model.needsSignals, open != .instagram { signals }
       }
     }
     .disabled(isWorking)
@@ -107,7 +108,8 @@ struct AccountsView: View {
       .onChange(of: model.wantedForm, initial: true) {
         guard let wanted = model.wantedForm else { return }
         serviceFor = nil
-        open = wanted == .install ? .service : wanted == .connect ? .instagram : .facebook
+        open = switch wanted { case .install: .service; case .connect: .instagram; case .signals: .signals; case .facebook: .facebook }
+        if wanted == .connect, replies.state == .stopped(.wrongSecret) { model.metaLogin.goBack(to: .secret, .instagram) }
         model.wantedForm = nil
       }
       .confirmationDialog(
@@ -162,6 +164,23 @@ struct AccountsView: View {
     }
   }
 
+  @ViewBuilder private var signals: some View {
+    if open == .signals {
+      ConnectGuide(model: model, store: store, place: .instagram, isReplies: true, onCancel: { open = nil }) { open = nil }
+    } else {
+      HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
+          Text("شغّل الردود التلقائية").font(.plex(15, .semibold))
+          Text("كام خطوة كمان، وقت ما تحب. النشر شغال من غيرهم.").font(.plex(13)).foregroundStyle(.token(.muted))
+        }
+        .accessibilityElement(children: .combine)
+        Spacer(minLength: 0)
+        Button("شغّلها") { toggle(.signals) }.buttonStyle(PrimaryButton())
+      }
+      .padding(.vertical, 8)
+    }
+  }
+
   private func toggle(_ form: Form) { (open, serviceFor) = (open == form ? nil : form, nil) }
 
   @ViewBuilder private func form(_ platform: Platform) -> some View {
@@ -169,7 +188,7 @@ struct AccountsView: View {
     case _ where open == .service && serviceFor == platform:
       ServiceForm(model: model, store: store, onCancel: { open = nil }) { open = nil }
     case .instagram where open == .instagram && replies.forMeta != nil, .facebook where open == .facebook && replies.forMeta != nil:
-      ConnectSteps(model: model, store: store, place: platform, onCancel: { open = nil }) { open = nil }
+      ConnectGuide(model: model, store: store, place: platform, onCancel: { open = nil }) { open = nil }
     case .instagram, .facebook: ConnectStatus(model: model, store: store, place: platform)
     case .youtube where open == .youtube: YouTubeForm(model: model, store: store) { if open == .youtube { open = nil } }
     default: EmptyView()

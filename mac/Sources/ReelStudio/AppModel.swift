@@ -253,12 +253,18 @@ final class AppModel {
     every(.seconds(6 * 3600)) { await $0.readFeed() }
   }
 
+  /// Instagram is connected, and nothing has been heard from it yet: its signals are set up at Meta after that.
+  var needsSignals: Bool {
+    guard case .unconfirmed(let isSubscribed) = replies.state else { return false }
+    return !isSubscribed || metaLogin.repliesAsked != replies.forMeta?.connected
+  }
+
   /// To where something is put right: the guide until Instagram was connected once, and then the accounts page.
   func open(_ fix: Replies.State.Fix) async {
     // Only while the guide stands at that very step: it never goes back to one that is over.
     let isInGuide =
       switch (fix, setup.current) {
-      case (.install, .account?), (.install, .service?), (.connect, .account?), (.connect, .service?), (.connect, .instagram?): true
+      case (.install, .account?), (.install, .service?), (.connect, .account?), (.connect, .service?), (.connect, .instagram?), (.signals, .test?): true
       default: false
       }
     if hasReadSetup && isInGuide { return await show(.setup) }

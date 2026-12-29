@@ -50,7 +50,7 @@ struct HealthLine: Equatable {
       switch state {
       case .working: ("بتوصل، فزرار الملف شغال.", .good, nil)
       case .stopped(.wrongSecret): ("بتترفض، لأن المفتاح السري مش مطابق.", .bad, .connect)
-      case .unconfirmed: ("لسه ما وصلش ولا واحد. من غيرها زرار الملف مش هيشتغل.", .bad, .connect)
+      case .unconfirmed: ("لسه ما وصلش ولا واحد. من غيرها زرار الملف مش هيشتغل.", .bad, .signals)
       default: ("هتبان بعد حل اللي فوق.", .unknown, nil)
       }
     lines.append(HealthLine(title: "إشعارات إنستجرام", detail: signals.0, level: signals.1, fix: signals.2))

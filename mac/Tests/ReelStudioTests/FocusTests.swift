@@ -98,10 +98,9 @@ func everyFieldKeepsTheKeyboard(page: String) async throws {
     await model.show(.setup)
   default: await model.show(.accounts)
   }
-  // The second step is the first with something to type.
-  let ways = ["instagram false ", "facebook false "]
-  for way in ways { model.metaLogin.progress[way] = 1 }
-  defer { for way in ways { model.metaLogin.progress[way] = nil } }
+  // The first screen with something to type.
+  let ways = [Guide.instagram, .facebook]
+  for way in ways { model.metaLogin.shown[way] = way.screens.firstIndex { $0.end == .address } }
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 1280, height: 2400), styleMask: [], backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false
@@ -109,8 +108,8 @@ func everyFieldKeepsTheKeyboard(page: String) async throws {
   let form: AnyView? =
     switch page {
     case "youtube": AnyView(YouTubeForm(model: model, store: store))
-    case "instagram": AnyView(ConnectSteps(model: model, store: store, place: .instagram))
-    case "facebook": AnyView(ConnectSteps(model: model, store: store, place: .facebook))
+    case "instagram": AnyView(ConnectGuide(model: model, store: store, place: .instagram))
+    case "facebook": AnyView(ConnectGuide(model: model, store: store, place: .facebook))
     default: nil
     }
   let root = NSHostingView(rootView: form ?? AnyView(RootView(model: model)))

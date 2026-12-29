@@ -46,18 +46,61 @@ import Testing
   }
 
   /// By the names Meta shows. And no line starts with a Latin word: it would be laid out backwards.
-  @Test func theStepsNameWhatMetaShows() {
-    func lines(_ place: Platform, _ isShared: Bool = false) -> [String] { ConnectSteps.words(place, isShared: isShared).flatMap(\.lines) }
-    let instagram = lines(.instagram).joined(separator: "\n")
-    for name in ["Business portfolio", "Instagram Tester", "Create new configuration", "Login URL", "Verify and save", "App secret",
-      "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights",
-      "comments", "messages", "messaging_postbacks", "Publish"] { #expect(instagram.contains(name), "\(name)") }
-    for isShared in [true, false] {
-      let page = lines(.facebook, isShared).joined(separator: "\n")
-      for name in ["Manage everything on your Page", "Valid OAuth Redirect URIs", "pages_manage_posts", "pages_messaging", "read_insights"] { #expect(page.contains(name), "\(name)") }
-      #expect(page.contains("App secret") == !isShared, "Instagram's app is known already")
+  @Test func theScreensNameWhatMetaShows() {
+    func words(_ guide: Guide) -> String { guide.screens.map { ([$0.title, $0.detail] + $0.names).joined(separator: "\n") }.joined(separator: "\n") }
+    let instagram = words(.instagram)
+    for name in ["Business portfolio", "Instagram Tester", "Create new configuration", "Login URL", "Redirect URL",
+      "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights"] { #expect(instagram.contains(name), "\(name)") }
+    for name in ["Verify and save", "comments", "messages", "messaging_postbacks", "Publish"] { #expect(words(.replies).contains(name), "\(name)") }
+    for guide in [Guide.shared, .facebook] {
+      for name in ["Manage everything on your Page", "Valid OAuth Redirect URIs", "pages_manage_posts", "pages_messaging", "read_insights"] { #expect(words(guide).contains(name), "\(name)") }
+      #expect(guide.screens.contains { $0.end == .secret } == (guide == .facebook), "Instagram's app is known already")
     }
-    for all in [lines(.instagram), lines(.facebook), lines(.facebook, true)] { #expect(all.allSatisfy { $0.first?.isASCII == false }) }
+    for guide in Guide.allCases {
+      let screens = guide.screens
+      #expect(screens.allSatisfy { $0.title.first?.isASCII == false && $0.detail.first?.isASCII == false && $0.title.count < 45 })
+      #expect(Set(screens.map(\.id)).count == screens.count)
+      #expect(guide.stages(of: screens.count).map(\.count).reduce(0, +) == screens.count)
+    }
+  }
+
+  @Test func eachScreenOpensItsOwnPlace() {
+    #expect(Guide.url(.basic, app: "11").absoluteString == "https://developers.facebook.com/apps/11/settings/basic/")
+    #expect(Guide.url(.login, app: "11").absoluteString.hasSuffix("/apps/11/use_cases/customize/Unified-Login-API-Setup/?use_case_enum=INSTAGRAM_BUSINESS"))
+    #expect(Guide.url(.publish, app: nil) == SetupLinks.meta && Guide.url(.publish, app: "../x") == SetupLinks.meta)
+  }
+
+  /// The secret is never written on this Mac, so after a restart it alone is asked for again.
+  @Test func theGuideGoesOnFromWhereItStopped() async {
+    let suite = "guide-\(UUID())"
+    defer { UserDefaults.discard(suite) }
+    let defaults = UserDefaults(suiteName: suite)!
+    var login = MetaLogin(defaults: defaults)
+    func at(_ connected: String = "s", known: Bool = false) -> Int { login.at(.instagram, connected, known: known) }
+    #expect(at() == 0 && at(known: true) == 8)
+    login.finish(0, of: .instagram, "s")
+    login.finish(1, of: .instagram, "s")
+    #expect(await login.paste("https://example.com", for: .address, .instagram, known: nil, nil) != nil)
+    #expect(await login.paste("https://developers.facebook.com/apps/11/dashboard/", for: .address, .instagram, known: nil, nil) == nil)
+    login.finish(2, of: .instagram, "s")
+    #expect(await login.paste("https://x/y", for: .secret, .instagram, known: nil, nil) != nil)
+    #expect(await login.paste(" abc ", for: .secret, .instagram, known: nil, nil) == nil && login.secrets[.instagram] == "abc")
+    login.finish(3, of: .instagram, "s")
+    login.finish(4, of: .instagram, "s")
+    #expect(at() == 5 && at("other") == 0, "another service has another address to paste")
+    login = MetaLogin(defaults: defaults)
+    #expect(at() == 3 && login.secrets.isEmpty)
+    #expect(!"\(defaults.persistentDomain(forName: suite) ?? [:])".contains("abc"))
+    login.secrets[.instagram] = "abc"
+    login.finish(3, of: .instagram, "s")
+    #expect(at() == 5)
+    let link = { (id: String) in "https://www.facebook.com/dialog/oauth?client_id=\(id)&config_id=22" }
+    #expect(await login.paste(link("12"), for: .link, .instagram, known: nil, nil) != nil, "of another app")
+    #expect(login.app(.instagram, known: nil) == nil && login.app(.instagram, known: "11") != nil)
+    #expect(await login.paste(link("11"), for: .link, .instagram, known: nil, nil) == nil)
+    #expect(login.app(.instagram, known: nil) == MetaApp(appId: "11", appSecret: "abc", configId: "22"))
+    login.goBack(to: .secret, .instagram)
+    #expect(at() == 3 && at(known: true) == 3)
   }
 
   /// Google's own names, in the order its pages come. Seen on a real account on 2026-12-28: an ordinary app cannot be

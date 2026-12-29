@@ -3,12 +3,13 @@ import ReelStudioCore
 
 extension Replies.State {
   enum Fix {
-    case install, connect, facebook
+    case install, connect, signals, facebook
 
     var title: String {
       switch self {
       case .install: "شغّل الخدمة"
       case .connect: "اربط إنستجرام"
+      case .signals: "شغّل الردود"
       case .facebook: "اربط الصفحة"
       }
     }
@@ -51,13 +52,13 @@ extension Replies.State {
     case .unconfirmed(isSubscribed: false):
       return Words(
         title: "الردود لسه مش مؤكدة",
-        detail: "إنستجرام رفض يبعت الإشعارات لخدمتك، فاللي يدوس الزرار مش هيوصله الملف. اتأكد إن تطبيقك عند Meta منشور، وإن الاشتراك في comments وmessages وmessaging_postbacks مفتوح، وبعدها اربط تاني.",
-        fix: .connect, badge: Badge(text: "مش مؤكدة", icon: .help, ground: .warn, ink: .warnInk))
+        detail: "إنستجرام رفض يبعت الإشعارات لخدمتك، فاللي يدوس الزرار مش هيوصله الملف. دوس «شغّل الردود»، وهنمشي معاك في خطواتها.",
+        fix: .signals, badge: Badge(text: "مش مؤكدة", icon: .help, ground: .warn, ink: .warnInk))
     case .unconfirmed:
       return Words(
         title: "الردود لسه مش مؤكدة",
-        detail: "الخدمة بتشوف الكومنتات، بس إنستجرام لسه ما بعتلهاش أي إشعار. من غيره اللي يدوس الزرار مش هيوصله الملف. اكتب كومنت من حساب تاني، ولو فضلت كده راجع خطوة الإشعارات عند Meta.",
-        fix: .connect, badge: Badge(text: "مش مؤكدة", icon: .help, ground: .warn, ink: .warnInk))
+        detail: "الخدمة بتشوف الكومنتات، بس إنستجرام لسه ما بعتلهاش أي إشعار. من غيره اللي يدوس الزرار مش هيوصله الملف. اكتب كومنت من حساب تاني، ولو فضلت كده دوس «شغّل الردود» وراجع خطواتها.",
+        fix: .signals, badge: Badge(text: "مش مؤكدة", icon: .help, ground: .warn, ink: .warnInk))
     case .stopped(.expired): return stopped("إنستجرام مابقاش يقبل الربط. اربطه تاني والردود هترجع.", .connect)
     case .stopped(.permission):
       return stopped("إنستجرام رافض الصلاحية. افتح تطبيقك عند Meta، وفعّل صلاحيات الكومنتات والرسايل، وبعدها اربط تاني. الكومنتات محفوظة يوم كامل.", .connect)

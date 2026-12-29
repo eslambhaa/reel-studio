@@ -22,6 +22,14 @@ public struct MetaApp: Encodable, Equatable, Sendable {
     self.init(appId: app, configId: config)
   }
 
+  /// The number is in the address of every page of the app.
+  public static func number(inAddress text: String) -> String? {
+    guard let url = URL(string: trimmed(text)), url.scheme == "https", url.host() == "developers.facebook.com",
+      url.pathComponents.count > 2, url.pathComponents[1] == "apps", isNumber(url.pathComponents[2])
+    else { return nil }
+    return url.pathComponents[2]
+  }
+
   public static func isNumber(_ text: String) -> Bool {
     let text = trimmed(text)
     return !text.isEmpty && text.count <= 40 && text.allSatisfy { $0.isASCII && $0.isNumber }
@@ -46,6 +54,20 @@ extension ReplyService {
   private struct Ask: Encodable {
     let place: String
     let appId, appSecret, configId: String?
+  }
+
+  /// Whether Meta takes the two, and whether it has the address of the privacy page now.
+  public func tryApp(_ app: MetaApp) async throws(ServiceError) -> Bool {
+    struct Answer: Decodable { let privacy: Bool }
+    let answer: Answer = try await call("PUT", "login-app", ["appId": app.appId, "appSecret": app.appSecret ?? ""])
+    return answer.privacy
+  }
+
+  /// Asks Instagram for the signals again. False: it still says no.
+  public func listen() async throws(ServiceError) -> Bool {
+    struct Answer: Decodable { let live: Bool }
+    let answer: Answer = try await call("PUT", "listen")
+    return answer.live
   }
 
   /// Meta's page, to be opened in the browser. `app` is nil when the service knows it already.

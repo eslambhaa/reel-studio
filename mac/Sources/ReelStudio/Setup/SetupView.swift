@@ -104,8 +104,10 @@ struct SetupView: View {
       ServiceForm(model: model, store: library.store)
     case .instagram:
       if model.replies.state != .notConnected { RepliesStatus(model: model) }
-      ConnectSteps(model: model, store: library.store, place: .instagram)
-    case .test: test
+      ConnectGuide(model: model, store: library.store, place: .instagram)
+    case .test:
+      // Without the signals the button in the message does nothing, so the test would never end.
+      if model.needsSignals { ConnectGuide(model: model, store: library.store, place: .instagram, isReplies: true) } else { test }
     }
   }
 

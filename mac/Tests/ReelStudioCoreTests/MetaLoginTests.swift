@@ -14,6 +14,13 @@ import Testing
     #expect(MetaApp.isNumber(" 123 ") && !MetaApp.isNumber("١٢٣") && !MetaApp.isNumber("") && !MetaApp.isNumber("12a"))
   }
 
+  @Test func theAppIsKnownFromItsAddress() {
+    for good in ["https://developers.facebook.com/apps/1895/dashboard/?business_id=7", " https://developers.facebook.com/apps/1895 "] { #expect(MetaApp.number(inAddress: good) == "1895") }
+    for bad in ["", "1895", "https://developers.facebook.com/apps/", "https://developers.facebook.com/apps/creation/", "https://developers.facebook.com.example.com/apps/1895/", "http://developers.facebook.com/apps/1895/"] {
+      #expect(MetaApp.number(inAddress: bad) == nil, "\(bad)")
+    }
+  }
+
   private func service(_ answer: String, _ seen: @escaping @Sendable (URLRequest) -> Void = { _ in }) -> ReplyService {
     ReplyService(url: URL(string: "https://s")!, syncKey: "k") { request in
       seen(request)

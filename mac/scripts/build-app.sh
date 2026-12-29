@@ -22,6 +22,7 @@ cp "$(swift build -c "$config" --show-bin-path)/ReelStudio" "$app/Contents/MacOS
 strip -S "$app/Contents/MacOS/ReelStudio"  # debug symbols hold the paths of the Mac that built it
 cp -R Sources/ReelStudio/Resources/Fonts "$app/Contents/Resources/Fonts"
 cp -R Sources/ReelStudio/Resources/Icons "$app/Contents/Resources/Icons"
+cp -R Sources/ReelStudio/Resources/Guide "$app/Contents/Resources/Guide"  # Meta's pages, for the connect screens
 cp AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp ../worker/worker.js "$app/Contents/Resources/worker.js"  # installed on the customer's account as it is
 for icon in $(sed -n 's/^  case \([a-z, ]*\)$/\1/p' Sources/ReelStudio/Icon.swift | tr -d ','); do
