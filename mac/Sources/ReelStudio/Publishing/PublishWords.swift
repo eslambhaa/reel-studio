@@ -74,6 +74,7 @@ extension Post {
 extension Publisher.Step {
   var text: String {
     switch self {
+    case .waiting: "مستني دوره في الرفع، عشان النت مايتقلش. سيب التطبيق مفتوح."
     case .toYouTube(let done): "بيترفع على يوتيوب، \(Int(done * 100))%. سيب التطبيق مفتوح."
     case .uploading(let done): "بيترفع على خدمتك، \(Int(done * 100))%. سيب التطبيق مفتوح."
     }

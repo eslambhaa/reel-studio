@@ -25,7 +25,7 @@ import os
       switch call.name {
       case "GET /status":
         let now = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        return .json(#"{"ok": true, "version": 1, "connected": true, "username": "creator", "lastCheck": "\#(now)", "lastEvent": "\#(now)", "badSignature": null, "lastReply": null, "problem": null, "reels": 1}"#)
+        return .json(#"{"ok": true, "version": 1, "connected": true, "username": "creator", "lastCheck": "\#(now)", "lastEvent": "\#(now)", "badSignature": null, "lastReply": null, "problem": null, "reels": 1, "account": "17"}"#)
       case let name where name.hasPrefix("GET /log?after="):
         let (after, last) = (Int(name.split(separator: "=").last!)!, line.people.withLock { $0 })
         let rows = after < last ? (after + 1...last).map { #"{"id": \#($0), "reel": "\#(rule)", "username": "f\#($0)", "text": "", "result": "sent", "at": "\#(Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))"}"# } : []
@@ -115,6 +115,14 @@ import os
       await model.refresh()
       #expect(model.news?.isBad == true && model.leave != nil)
       #expect(await fake.calls.count == before)
+    }
+  }
+
+  @Test func theAccountsAreLookedAtBeforeItSaysDone() async throws {
+    try await withModel { model, _, _, _ in
+      #expect(model.publisher.connected.isEmpty)
+      await model.refresh()
+      #expect(model.publisher.connected[.instagram] == "17")
     }
   }
 

@@ -245,7 +245,10 @@ final class AppModel {
     await replies.refresh(in: library.store)
     await noteSetup()
     handOver()
-    if case .unknown = replies.state {} else { await pullNumbers() }  // without a line it would only wait
+    if case .unknown = replies.state {} else {  // without a line they would only wait
+      await publisher.look(in: library.store)
+      await pullNumbers()
+    }
     Task { await readFeed() }
     await load()
     let came = (try? await library.store.replyLog(limit: 5000))?.filter { $0.id > last ?? .max } ?? []
