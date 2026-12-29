@@ -94,6 +94,7 @@ struct FacebookReplySteps: View {
     if let forMeta = model.replies.forMeta {
       CopyRow(title: "عنوان الإشعارات", value: forMeta.webhook)
       CopyRow(title: "كلمة التأكيد", value: forMeta.word, isSecret: true)
+      CopyRow(title: "عنوان سياسة الخصوصية", value: forMeta.privacy)
     }
     Button("افتح تطبيقاتك") { NSWorkspace.shared.open(SetupLinks.meta) }.buttonStyle(QuietButton())
   }
@@ -102,6 +103,8 @@ struct FacebookReplySteps: View {
     "افتح تطبيقك عند Meta. من Use cases ضيف Engage with customers on Messenger from Meta، ودوس Customize.",
     "ضيف الصلاحيات دي: pages_messaging وpages_manage_metadata. ومن Manage everything on your Page ضيف pages_manage_engagement وpages_read_user_content.",
     "من Webhooks اختار Page، والصق العنوان وكلمة التأكيد اللي تحت، ودوس Verify and save. وبعدها دوس Subscribe قدام feed وmessages وmessaging_postbacks.",
+    "من App settings ثم Basic الصق عنوان سياسة الخصوصية اللي تحت واحفظ. وبعدها من Publish انشر التطبيق. من غير النشر فيسبوك مش بيبلّغ بالكومنت أول ما يتكتب.",
+    "من إعدادات صفحتك على فيسبوك افتح How people find and contact you، وشغّل Allow people to message your Page.",
     "اعمل مفتاح جديد للصفحة بالصلاحيات دي مع القديمة، واربطها تاني من صفحة الحسابات.",
     "من غير مراجعة Meta للتطبيق، ماسنجر بيوصّل الرسايل للي ليهم دور في التطبيق بس. ضيف حساب التجربة من App roles.",
     "اكتب كومنت تجربة على ريل في الصفحة من الحساب ده. أول ما يوصل، السطر ده هيتغيّر لـ «شغالة».",
