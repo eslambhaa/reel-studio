@@ -91,7 +91,9 @@ func everyFieldKeepsTheKeyboard(page: String) async throws {
   case "ideas":
     model.reelsWay = .ideas
     await model.show(.reels)
-  case "replies": await model.show(.replies)
+  case "replies":
+    await model.show(.replies)
+    model.replies.form = RuleForm()  // the page itself is a list
   case "setup":
     await model.noteSetup()
     await model.confirmAccount()
