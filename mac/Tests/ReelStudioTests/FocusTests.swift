@@ -91,7 +91,9 @@ func everyFieldKeepsTheKeyboard(page: String) async throws {
   case "ideas":
     model.reelsWay = .ideas
     await model.show(.reels)
-  case "replies": await model.show(.replies)
+  case "replies":
+    await model.show(.replies)
+    model.replies.form = RuleForm()  // the page itself is a list
   case "setup":
     await model.noteSetup()
     await model.confirmAccount()
@@ -139,4 +141,45 @@ func everyFieldKeepsTheKeyboard(page: String) async throws {
     }
     #expect(window.firstResponder === writer, "\(name) lost the keyboard")
   }
+}
+
+/// The list makes way for the reply, and the reply stays.
+@MainActor @Test func aReplyStaysOpenOnceItIsPressed() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let library = try Library(directory: directory)
+  let model = AppModel { library }
+  await model.load()
+  try await model.replies.save(ReplyRule(title: "قديم", keyword: "كلمة", link: URL(string: "https://example.com/a")!, mediaIDs: ["1"]), in: library.store)
+  await model.show(.replies)
+  let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 900), styleMask: [], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  let root = NSHostingView(rootView: RootView(model: model))
+  window.contentView = root
+  window.orderBack(nil)
+  func settle() async throws {
+    root.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(400))
+  }
+  try await settle()
+  for form in [RuleForm(try #require(model.replies.rules.first)), RuleForm(forNewest: true)] {
+    model.replies.form = form
+    try await settle()
+    #expect(model.replies.form?.id == form.id)
+    model.replies.form = nil
+    try await settle()
+  }
+  model.replies.form = RuleForm(forNewest: true)
+  try await settle()
+  model.replies.form?.platform = .youtube
+  try await settle()
+  #expect(model.replies.form?.platform == .youtube, "another screen, and the same form")
+  await model.show(.home)
+  try await settle()
+  #expect(model.replies.form == nil, "only looked at")
+  model.replies.form = RuleForm()
+  model.replies.form?.link = "example.com/b"
+  #expect(await model.canQuit { $0 == .unsavedReply ? .cancel : .discard } == false && model.screen == .replies)
+  #expect(await model.canQuit { _ in .discard })
 }

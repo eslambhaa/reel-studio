@@ -2,7 +2,10 @@ import ReelStudioCore
 import SwiftUI
 
 /// What the service sends, in the order it happens.
-enum ReplyStep: String, CaseIterable { case comment, opening, gate, file }
+enum ReplyStep: String, CaseIterable {
+  case word, comment, opening, gate, file
+  var isMessage: Bool { self != .word && self != .comment }
+}
 
 /// One bubble of the private messages. `isTheirs`: the follower pressed the button before it.
 struct ReplyLine: Identifiable, Equatable {
@@ -48,7 +51,7 @@ struct ReplyPhone: View {
 
   @Environment(\.accessibilityReduceMotion) private var isStill
 
-  private var isInMessages: Bool { progress?.isInMessages ?? (selected != .comment) }
+  private var isInMessages: Bool { progress?.isInMessages ?? selected.isMessage }
   private var isFacebook: Bool { platform == .facebook }
   private var answer: String? { texts.publicReplies.first { !$0.allSatisfy(\.isWhitespace) } }
 
@@ -101,7 +104,10 @@ struct ReplyPhone: View {
         Text(isFacebook ? "أهم التعليقات" : "التعليقات").font(.system(size: 14, weight: .bold)).padding(.vertical, 9)
         Ink.line.frame(height: 0.5)
         VStack(alignment: .leading, spacing: isFacebook ? 10 : 15) {
-          if progress.map({ $0.comments > 0 }) ?? true { comment("سارة", .pink, keyword, "2 د").transition(Self.arrival) }
+          if progress.map({ $0.comments > 0 }) ?? true {
+            Button { select(.word) } label: { comment("سارة", .pink, keyword, "2 د") }
+              .buttonStyle(.bare(14)).modifier(Chosen(isOn: progress == nil && selected == .word, radius: 14)).transition(Self.arrival)
+          }
           if let answer, progress.map({ $0.comments > 1 }) ?? true {
             Button { select(.comment) } label: { comment(account, nil, answer, "الآن · الناشر") }
               .buttonStyle(.bare(14))

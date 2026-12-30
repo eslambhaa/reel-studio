@@ -91,7 +91,7 @@ extension [AccountPost] {
 
 extension String {
   /// An Arabic line that starts with an English word or a hashtag is otherwise laid out from the left.
-  fileprivate var fromTheRight: String { "\u{200F}" + self }
+  var fromTheRight: String { "\u{200F}" + self }
 
   /// «ازاي» finds «إزاي».
   fileprivate var withoutMarks: String { applyingTransform(.stripCombiningMarks, reverse: false) ?? self }

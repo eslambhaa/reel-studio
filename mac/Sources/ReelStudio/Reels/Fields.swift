@@ -283,7 +283,7 @@ struct SwitchRow: View {
   }
 }
 
-private struct PillToggle: ToggleStyle {
+struct PillToggle: ToggleStyle {
   func makeBody(configuration: Configuration) -> some View {
     Button {
       configuration.isOn.toggle()

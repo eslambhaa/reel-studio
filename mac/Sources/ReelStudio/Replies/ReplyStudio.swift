@@ -1,18 +1,17 @@
 import ReelStudioCore
 import SwiftUI
 
-/// The words of the replies, beside a phone that shows them. One step is open at a time: the one chosen in the phone.
+/// One reel's reply, beside a phone that shows it. One step is open at a time: the one chosen in the phone.
 struct ReplyStudio: View {
   let model: AppModel
   let store: ReelStore
-  @State private var step = ReplyStep.file
+  @Binding var form: RuleForm
+  @State private var step = ReplyStep.word
   @State private var platform = Platform.instagram
-  @State private var reel: UUID?
   @State private var picture: CGImage?
   @State private var progress: ReplyProgress?
   @State private var playing: Task<Void, Never>?
   @State private var failure: String?
-  @State private var isChoosing = false
   @Environment(\.accessibilityReduceMotion) private var isStill
 
   private var replies: Replies { model.replies }
@@ -20,17 +19,7 @@ struct ReplyStudio: View {
     get { replies.typed ?? replies.texts }
     nonmutating set { replies.typed = newValue == replies.texts ? nil : newValue }
   }
-  /// The phone has no YouTube in it: there the file goes in a public answer.
-  private var rules: [ReplyRule] { replies.rules.filter { $0.onlyPlatform != .youtube } }
-  /// The one with a link not saved yet comes first: closing the window forgets `reel`, and what was typed is still its own.
-  private var rule: ReplyRule? { [replies.typedLink?.rule, reel].compactMap(\.self).lazy.compactMap { id in rules.first { $0.id == id } }.first ?? rules.first }
-  private var entry: ReelEntry? { model.entries.first { $0.id == rule?.id } }
-  /// Before a reel is out, its reply is part of what gets approved.
-  private var isWaiting: Bool { entry.map { !$0.isOut } ?? false }
-  /// Two places for one link would undo each other.
-  private var isInForm: Bool { rule != nil && replies.form?.id == rule?.id }
-  private var linkIsBad: Bool { replies.typedLink.map { ReplyLink.parse($0.text) == nil } ?? false }
-  private var isDirty: Bool { replies.typed != nil || replies.typedLink != nil }
+  private var entry: ReelEntry? { model.entries.first { $0.id == form.id } }
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
@@ -45,12 +34,12 @@ struct ReplyStudio: View {
     .onChange(of: replies.typed) { stop() }
     .onChange(of: isStill) { stop() }
     .onDisappear { stop() }
-    .task(id: rule?.id) {
+    .onChange(of: form.platforms, initial: true) { platform = form.platforms.first { $0 != .youtube } ?? .instagram }
+    .task(id: form.id) {
       let file = entry.flatMap { model.library?.media.picture(of: $0.reel) }
       let found: CGImage? = if let file { await Thumbnails.shared.image(file) } else { nil }
       guard !Task.isCancelled else { return }  // another reel was chosen meanwhile
       picture = found
-      if let only = rule?.onlyPlatform { platform = only }
     }
   }
 
@@ -62,10 +51,10 @@ struct ReplyStudio: View {
     VStack(spacing: 14) {
       HStack(spacing: 8) {
         choices([Platform.instagram, .facebook], platform, \.title) { platform = $0 }
-        choices([false, true], step != .comment, { $0 ? "الرسايل" : "التعليقات" }) { open($0 ? (step == .comment ? .opening : step) : .comment) }
+        choices([false, true], step.isMessage, { $0 ? "الرسايل" : "التعليقات" }) { open($0 ? (step.isMessage ? step : .opening) : .comment) }
       }
       ReplyPhone(
-        texts: texts, asksToFollow: asksToFollow, keyword: rule.map { $0.keyword.isEmpty ? "تمام" : $0.keyword } ?? "الملف", platform: platform,
+        texts: texts, asksToFollow: asksToFollow, keyword: form.keyword.isEmpty ? (form.answers == .any ? "تمام" : "الكلمة") : form.keyword, platform: platform,
         account: account, picture: picture, selected: step, progress: progress
       ) { open($0) }
       Button {
@@ -81,7 +70,7 @@ struct ReplyStudio: View {
     .padding(18).frame(width: Self.stageWidth)
   }
 
-  private var asksToFollow: Bool { replies.asksToFollow && rule?.followersOnly ?? true }
+  private var asksToFollow: Bool { replies.asksToFollow && form.followersOnly }
 
   private var account: String {
     guard case .working(let status) = replies.state else { return "حسابك" }
@@ -138,7 +127,15 @@ struct ReplyStudio: View {
 
   private var editor: some View {
     VStack(alignment: .leading, spacing: 0) {
-      chooser
+      HStack(spacing: 12) {
+        CoverTile(picture: entry.flatMap { model.library?.media.picture(of: $0.reel) }).frame(width: 42, height: 58)
+        VStack(alignment: .leading, spacing: 0) {
+          Text((form.post?.title ?? form.title).fromTheRight).font(.plex(18, .semibold)).lineLimit(1)
+          Text("نصوص الرسايل واحدة لكل الريلز.").font(.plex(13)).foregroundStyle(.token(.muted))
+        }
+      }
+      .padding(6).padding(.bottom, 10).accessibilityElement(children: .combine)
+      row(.word, .look, "الكلمة", form.keyword.isEmpty ? form.answers.title : form.keyword) { RuleFields(model: model, store: store, form: $form) }
       row(.comment, .reply, "تحت الكومنت", texts.publicReplies.filter { !$0.isEmpty }.joined(separator: "، "), empty: "من غير رد") {
         LabeledField(
           title: "كل سطر رد، وكل مرة بنختار واحد. سيبه فاضي لو مش عايز",
@@ -166,64 +163,10 @@ struct ReplyStudio: View {
       row(.file, .link, "رسالة الملف", texts.final) { file }
       ForEach(texts.problems, id: \.self) { WarningRow(text: $0.text) }
       if let failure { WarningRow(text: failure, isBad: true) }
-      if isDirty {
-        HStack(spacing: 12) {
-          Button("احفظ التعديلات") { attempt { try await save() } }.buttonStyle(QuietButton()).disabled(!texts.problems.isEmpty || linkIsBad)
-          Button("رجّع القديم") { (replies.typed, replies.typedLink) = (nil, nil) }.buttonStyle(QuietButton())
-        }
-        .padding(.top, 14)
-      }
     }
   }
 
   private var line: some View { Rectangle().fill(.token(.border)).frame(height: 1) }
-
-  @ViewBuilder private var chooser: some View {
-    if let rule {
-      Button {
-        isChoosing = true
-      } label: {
-        reelLine(rule, isBig: true) { IconView(.next, size: 20).rotationEffect(.degrees(90)).foregroundStyle(.token(.muted)) }
-      }
-      .buttonStyle(.bare(14)).disabled(rules.count < 2 || replies.typedLink != nil)
-      .accessibilityLabel("المعاينة على ريل \(rule.title)").help(replies.typedLink == nil ? "اختار ريل تاني" : "احفظ اللينك الأول")
-      .popover(isPresented: $isChoosing, arrowEdge: .bottom) {
-        ScrollView {
-          LazyVStack(spacing: 2) {
-            ForEach(rules) { other in
-              Button {
-                (reel, isChoosing) = (other.id, false)
-                stop()
-              } label: {
-                reelLine(other, isBig: false) { if other.id == rule.id { IconView(.check, size: 20) } }
-              }
-              .buttonStyle(.bare(12))
-            }
-          }
-          .padding(3)
-        }
-        .frame(width: 420, height: min(CGFloat(rules.count) * 64 + 8, 380)).padding(10).foregroundStyle(.token(.fg)).background(.token(.card))
-        .environment(\.layoutDirection, .rightToLeft)
-      }
-      .padding(.bottom, 10)
-    } else {
-      Text("ضيف كلمة لأي ريل، وهتلاقيه هنا بصورته ولينك ملفه.").font(.plex(15)).foregroundStyle(.token(.muted)).frame(minHeight: 60)
-    }
-  }
-
-  private func reelLine(_ rule: ReplyRule, isBig: Bool, @ViewBuilder end: () -> some View) -> some View {
-    HStack(spacing: 12) {
-      CoverTile(picture: model.entries.first { $0.id == rule.id }.flatMap { model.library?.media.picture(of: $0.reel) })
-        .frame(width: isBig ? 42 : 34, height: isBig ? 58 : 46)
-      VStack(alignment: .leading, spacing: 0) {
-        Text(rule.title).font(.plex(isBig ? 18 : 15, isBig ? .semibold : .regular)).lineLimit(1)
-        Text(rule.answersAll ? "أي كومنت يوصّل الملف" : "اللي يكتب «\(rule.keyword)»\(rule.answers == .similar ? " أو شبهها" : "") يوصله الملف").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(1)
-      }
-      Spacer(minLength: 0)
-      end()
-    }
-    .padding(6).contentShape(.rect)
-  }
 
   private func row(_ id: ReplyStep, _ icon: Icon, _ title: String, _ summary: String, empty: String = "فاضية", @ViewBuilder fields: () -> some View) -> some View {
     let isOpen = step == id
@@ -257,22 +200,11 @@ struct ReplyStudio: View {
 
   @ViewBuilder private var file: some View {
     LabeledField(title: "النص", text: bound(\.final))
-    if let rule {
-      Columns(ratio: 0.55, spacing: 10) {
-        LabeledField(title: "الزرار", text: bound(\.finalButton))
-        LabeledField(title: "لينك ملف الريل ده", text: link(of: rule), prompt: "الصق الرابط من Google Drive", isLatin: true).disabled(isWaiting || isInForm)
-      }
-      if linkIsBad { WarningRow(text: Failure.badLink) }
-      if isInForm { Text("لينكه مفتوح للتعديل في الكارت اللي فوق.").font(.plex(13)).foregroundStyle(.token(.muted)) }
-      if isWaiting, let entry {
-        HStack(spacing: 12) {
-          Text("الريل لسه مانزلش، فلينكه بيتغيّر من صفحته.").font(.plex(13)).foregroundStyle(.token(.muted))
-          Button("افتح الريل") { Task { await model.show(.reel(entry.id)) } }.buttonStyle(QuietButton())
-        }
-      }
-    } else {
-      LabeledField(title: "الزرار", text: bound(\.finalButton)).frame(width: 180)
+    Columns(ratio: 0.55, spacing: 10) {
+      LabeledField(title: "الزرار", text: bound(\.finalButton))
+      LabeledField(title: "لينك ملف الريل ده", text: $form.link, prompt: "الصق الرابط من Google Drive", isLatin: true)
     }
+    if form.linkIsBad { WarningRow(text: Failure.badLink) }
     ForEach(Array(texts.extraButtons.enumerated()), id: \.offset) { n, button in
       HStack(alignment: .bottom, spacing: 4) {
         Columns(ratio: 0.55, spacing: 10) {
@@ -305,21 +237,6 @@ struct ReplyStudio: View {
     Binding(
       get: { texts.extraButtons.indices.contains(n) ? texts.extraButtons[n][keyPath: part] : "" },
       set: { if texts.extraButtons.indices.contains(n) { texts.extraButtons[n][keyPath: part] = $0 } })
-  }
-
-  private func link(of rule: ReplyRule) -> Binding<String> {
-    let saved = rule.link.absoluteString
-    return Binding(
-      get: { replies.typedLink.flatMap { $0.rule == rule.id ? $0.text : nil } ?? saved },
-      set: {
-        reel = rule.id  // stays in the phone after it is saved
-        replies.typedLink = $0 == saved ? nil : ($0, rule.id)
-      })
-  }
-
-  private func save() async throws {
-    if let typed = replies.typed { try await replies.save(typed, in: store) }
-    if replies.typedLink != nil { try await replies.saveLink(in: store) }
   }
 
   private func attempt(_ work: @escaping () async throws -> Void) {

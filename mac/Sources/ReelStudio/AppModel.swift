@@ -29,7 +29,7 @@ enum Screen: Hashable {
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 
 /// `uploading`: a reel is on its way, and stops with the app. `unfinishedReel` has no video yet, so it cannot be saved.
-enum QuitQuestion { case uploading, unsavedBatch, unsavedReel, unfinishedReel, saveFailed }
+enum QuitQuestion { case uploading, unsavedBatch, unsavedReel, unfinishedReel, unsavedReply, saveFailed }
 /// `save` also means "try again" when a save has failed.
 enum QuitAnswer { case save, discard, cancel }
 
@@ -236,7 +236,7 @@ final class AppModel {
   @ObservationIgnored private var countedUpTo: Int?
   /// Something saved was opened again, and only its own button saves it.
   private var hasOpenForm: Bool {
-    (screen == .newReel && newReel.isOpened) || (screen == .carousel && carousel.isOpened) || (screen == .replies && replies.form != nil)
+    (screen == .newReel && newReel.isOpened) || (screen == .carousel && carousel.isOpened) || (screen == .replies && replies.form?.isChanged == true)
   }
 
   /// Saves what is typed on the page, sends it, and brings what is new. An upload goes on after it.
@@ -244,7 +244,7 @@ final class AppModel {
     guard !isRefreshing, let library else { return }
     (isRefreshing, news) = (true, nil)
     defer { isRefreshing = false }
-    let (hadUnsent, isMessage) = (hasUnsent, replies.typed != nil || replies.typedLink != nil)
+    let (hadUnsent, isMessage) = (hasUnsent, replies.typed != nil)
     do { try await replies.saveTyped(in: library.store) } catch {
       return news = .notSaved(replies.typedProblem ?? "الحفظ مانفعش. جرّب تاني.")
     }
@@ -547,6 +547,10 @@ final class AppModel {
       case .cancel: return false
       case .discard: self.leave = nil
       }
+    }
+    if replies.form?.isChanged == true {
+      await show(.replies)
+      guard await ask(.unsavedReply) == .discard else { return false }
     }
     if !batch.isUntouched || !carousel.isUntouched {
       await show(batch.isUntouched ? .carousel : .batch)

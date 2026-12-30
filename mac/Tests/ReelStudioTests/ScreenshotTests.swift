@@ -33,6 +33,8 @@ import Testing
         ("licence", .paper, CGSize(width: 1280, height: 820)),
         ("youtube", .paper, CGSize(width: 1100, height: 760)),
         ("replies-news", .paper, CGSize(width: 1280, height: 820)),
+        ("reply", .paper, CGSize(width: 1280, height: 900)),
+        ("reply-new", .grey, CGSize(width: 1280, height: 900)),
         ("title", .paper, CGSize(width: 520, height: 300)),
         ("approve", .paper, CGSize(width: 620, height: 560)),
         ("delete", .paper, CGSize(width: 540, height: 460)),
@@ -96,6 +98,10 @@ import Testing
         try await model.replies.install(key: "k", in: store)
         await model.show(name == "replies-working" ? .replies : .accounts)
       case "replies", "replies-whole": await model.show(.replies)
+      case "reply", "reply-new":
+        await model.show(.replies)
+        await model.replies.refresh(in: try #require(model.library?.store))
+        model.replies.form = name == "reply" ? RuleForm(try #require(model.replies.rules.first)) : RuleForm(forNewest: true)
       case "replies-news":
         await model.show(.replies)
         model.replies.typedAuto = "نورت"
