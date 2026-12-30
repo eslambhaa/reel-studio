@@ -101,7 +101,9 @@ import Testing
     let lines = ReplyReel.group(rules, own: [reel.id])
     #expect(lines.map(\.rules.count) == [1, 2, 1, 1, 1], "one of the app's reels is a line of its own")
     #expect(lines[0].platforms == [.instagram, .facebook] && lines[1].platforms == [.instagram, .youtube])
-    #expect(!lines[1].isOn && lines[0].isOn, "on only when it answers everywhere")
+    #expect(lines[1].isOn, "it still answers on one of them")
+    let twins = ReplyReel.group([old("ريل من غير كابشن", "ملف"), old("ريل من غير كابشن", "ملف"), old("ريل من غير كابشن", "ملف", on: .youtube)], own: [])
+    #expect(twins.map(\.rules.count) == [2, 1], "two on one platform are two reels")
     #expect(lines.filter { $0.matches("STA") }.count == 3 && lines.filter { $0.matches(" ريل ") }.count == 2 && lines.allSatisfy { $0.matches("  ") })
   }
 
@@ -118,9 +120,18 @@ import Testing
     #expect(!new.isChanged)
     new.link = "a.com"
     #expect(new.isChanged)
+    var (forAll, followers) = (old("د", "كلمة", on: .facebook), old("د", "كلمة"))
+    (forAll.followersOnly, followers.followersOnly) = (false, true)
+    var both = RuleForm([followers, forAll])
+    both.keyword = "تانية"
+    #expect(both.rules(over: [])?.map(\.followersOnly) == [true, false], "only what was changed")
+    both.followersOnly = false
+    #expect(both.rules(over: [])?.map(\.followersOnly) == [false, false])
     var newest = RuleForm(forNewest: true)
     newest.post = ("179", "آخر ريل")
     #expect(!newest.isChanged && newest.title != RuleForm().title, "chosen by itself, so nothing is lost")
+    newest.isPicked = true
+    #expect(newest.isChanged)
   }
 
   @Test func aReelIsFoundByAnyOfItsWords() {

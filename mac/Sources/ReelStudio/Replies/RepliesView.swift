@@ -32,7 +32,7 @@ struct RepliesView: View {
   }
 
   var body: some View {
-    Group { if let form { editor(form) } else { list } }
+    VStack(alignment: .leading, spacing: 16) { if let form { editor(form) } else { list } }  // not a Group: what follows is for the page, once
       .task {
         model.leave = {
           if await saveTexts() { return true }
@@ -74,7 +74,7 @@ struct RepliesView: View {
       } message: {
         Text("اللي كتبته هنا لسه ما اتحفظش.")
       }
-      .onDisappear { if form?.isChanged == false { form = nil } }  // only looked at
+      .onDisappear { if form?.isChanged == false, replies.typed == nil { form = nil } }  // only looked at
   }
 
   @ViewBuilder private var list: some View {
@@ -105,7 +105,7 @@ struct RepliesView: View {
     if all.isEmpty {
       Text("لما تضيف كلمة ورابط لأي ريل، هيظهر هنا.").font(.plex(15)).foregroundStyle(.token(.muted)).padding(.vertical, 8)
     }
-    if all.count > Self.shortList { LabeledField(title: "دوّر بالكلمة أو اسم الريل", text: $search, prompt: "دوّر بالكلمة أو اسم الريل", hidesTitle: true) }
+    if all.count > Self.shortList || !search.isEmpty { LabeledField(title: "دوّر بالكلمة أو اسم الريل", text: $search, prompt: "دوّر بالكلمة أو اسم الريل", hidesTitle: true) }
     if found.isEmpty && !all.isEmpty { Text("مفيش رد بالاسم ده.").font(.plex(15)).foregroundStyle(.token(.muted)).padding(.vertical, 8) }
     let isShort = !showsAll && search.allSatisfy(\.isWhitespace)
     LazyVStack(spacing: 0) {
@@ -130,7 +130,8 @@ struct RepliesView: View {
         } label: {
           HStack(spacing: 14) {
             Text(rule.keyword.isEmpty ? "أي كومنت" : rule.keyword).font(.plex(15, .semibold)).lineLimit(1).frame(width: 110, alignment: .leading)
-            Text(rule.title).font(.plex(15)).foregroundStyle(.token(.muted)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(rule.title.fromTheRight).font(.plex(15)).foregroundStyle(.token(.muted)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if rule.answers != .word, !rule.keyword.isEmpty { Text(rule.answers.title).font(.plex(13)).foregroundStyle(.token(.muted)) }
             HStack(spacing: 6) { ForEach(places, id: \.self) { IconView($0.icon, size: 18) } }.foregroundStyle(.token(.muted))
           }
           .opacity(reel.isOn ? 1 : 0.55).frame(minHeight: 52).contentShape(.rect)
@@ -156,7 +157,7 @@ struct RepliesView: View {
     let bound = Binding(get: { self.form ?? form }, set: { if self.form != nil { self.form = $0 } })
     HStack(spacing: 12) {
       Button("رجوع") { close() }.buttonStyle(QuietButton())
-      PageHeader(form.title, form.isNew ? nil : form.platforms.map(\.title).joined(separator: " و"))
+      PageHeader(form.title.fromTheRight, form.isNew ? nil : form.platforms.map(\.title).joined(separator: " و"))
       Spacer(minLength: 0)
     }
     if let failure { WarningRow(text: failure, isBad: true) }
@@ -171,19 +172,20 @@ struct RepliesView: View {
       Spacer(minLength: 0)
       if !form.isNew, !model.entries.contains(where: { $0.id == form.id }) {
         Button("امسح الرد") { removing = ReplyReel(rules: form.old) }.buttonStyle(QuietButton())
+          .disabled(form.isChanged || replies.typed != nil)  // what is typed here is not lost with it
       }
     }
   }
 
   private var canSave: Bool {
     guard let form, replies.typed?.problems.isEmpty != false else { return false }
-    return form.isChanged ? form.rule != nil : replies.typed != nil
+    return form.isNew || form.isChanged ? form.rule != nil : replies.typed != nil
   }
 
   private func save() async throws {
     guard let form else { return }
     if let typed = replies.typed { try await replies.save(typed, in: store) }
-    if form.isChanged { try await replies.save(form, in: store) }
+    if form.isNew || form.isChanged { try await replies.save(form, in: store) }
     self.form = nil
   }
 
@@ -292,7 +294,7 @@ struct RuleFields: View {
       if posts.isEmpty {
         Text("مفيش فيديوهات على الحساب.").font(.plex(15)).foregroundStyle(.token(.muted)).frame(minHeight: 44)
       } else {
-        PostPicker(posts: posts, choice: Binding(get: { form.post?.id }, set: { id in form.post = posts.first { $0.id == id }.map { ($0.id, $0.title) } }))
+        PostPicker(posts: posts, choice: Binding(get: { form.post?.id }, set: { id in form.isPicked = true; form.post = posts.first { $0.id == id }.map { ($0.id, $0.title) } }))
       }
     } else {
       HStack(spacing: 8) {
@@ -315,7 +317,9 @@ struct RuleFields: View {
         }
       guard platform == form.platform else { return }  // another list is on its way
       posts = found
-      if form.isForNewest, form.post == nil { form.post = found.first.map { ($0.id, $0.title) } }
+      // With an answer already, a second one would never be used.
+      let answered = Set(replies.rules.flatMap { $0.mediaIDs + $0.videoIDs + $0.pageIDs })
+      if form.isForNewest, form.post == nil { form.post = found.first { !answered.contains($0.id) }.map { ($0.id, $0.title) } }
     } catch {
       guard !Task.isCancelled, platform == form.platform else { return }
       failure = platform == .youtube ? "مش قادرين نجيب فيديوهات قناتك دلوقتي. جرّب تاني، ولو فضلت كده اربط القناة تاني." : Failure.setup(error)

@@ -130,7 +130,7 @@ struct ReplyStudio: View {
       HStack(spacing: 12) {
         CoverTile(picture: entry.flatMap { model.library?.media.picture(of: $0.reel) }).frame(width: 42, height: 58)
         VStack(alignment: .leading, spacing: 0) {
-          Text(form.isNew ? form.post?.title ?? "رد جديد" : form.title).font(.plex(18, .semibold)).lineLimit(1)
+          Text((form.post?.title ?? form.title).fromTheRight).font(.plex(18, .semibold)).lineLimit(1)
           Text("نصوص الرسايل واحدة لكل الريلز.").font(.plex(13)).foregroundStyle(.token(.muted))
         }
       }

@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if model.leave == nil && model.newReel.isUntouched && model.batch.isUntouched && model.carousel.isUntouched && !model.publisher.isUploading { return .terminateNow }
+    if model.leave == nil && model.replies.form?.isChanged != true && model.newReel.isUntouched && model.batch.isUntouched && model.carousel.isUntouched && !model.publisher.isUploading { return .terminateNow }
     Task { sender.reply(toApplicationShouldTerminate: await model.canQuit(ask: Self.ask)) }
     return .terminateLater
   }
@@ -96,6 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       alert.messageText = "آخر تعديل ما اتحفظش"
       alert.addButton(withTitle: "حاول تاني")
       answers.insert(.save, at: 0)
+    case .unsavedReply:
+      alert.messageText = "فيه رد مفتوح ولسه ما اتحفظش"
     case .unfinishedReel:
       alert.messageText = "بدأت ريل جديد من غير فيديو، فمش هيتحفظ"
     }

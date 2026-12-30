@@ -166,6 +166,8 @@ struct RuleForm {
 
   /// For the reel that went out last, which is chosen by itself.
   let isForNewest: Bool
+  /// Chosen by hand.
+  var isPicked = false
 
   init(forNewest isForNewest: Bool = false) { (id, old, self.isForNewest) = (UUID(), [], isForNewest) }
   init(_ rule: ReplyRule) { self.init([rule]) }
@@ -183,7 +185,7 @@ struct RuleForm {
   /// There the answer is a comment with the link in it, and no message.
   var isOnlyYouTube: Bool { platforms == [.youtube] }
   var isChanged: Bool {
-    guard let first = old.first(where: { $0.id == id }) else { return (post != nil && !isForNewest) || !keyword.isEmpty || !link.isEmpty }
+    guard let first = old.first(where: { $0.id == id }) else { return isPicked || !keyword.isEmpty || !link.isEmpty }
     return keyword != first.keyword || link != first.link.absoluteString || followersOnly != first.followersOnly || answers != first.answers
   }
   var linkIsBad: Bool { !link.allSatisfy(\.isWhitespace) && ReplyLink.parse(link) == nil }
@@ -200,7 +202,9 @@ struct RuleForm {
 
   private func filled(_ rule: ReplyRule, _ link: URL) -> ReplyRule {
     var rule = rule
-    (rule.keyword, rule.link, rule.followersOnly, rule.answers) = (keyword, link, followersOnly, answers)
+    (rule.keyword, rule.link, rule.answers) = (keyword, link, answers)
+    // Two platforms can differ in it, so it stays as each has it until it is changed here.
+    if followersOnly != old.first(where: { $0.id == id })?.followersOnly { rule.followersOnly = followersOnly }
     return rule
   }
 
@@ -216,7 +220,8 @@ struct ReplyReel: Identifiable {
   let rules: [ReplyRule]
   var first: ReplyRule { rules[0] }
   var id: UUID { first.id }
-  var isOn: Bool { rules.allSatisfy(\.isOn) }
+  /// Anywhere: off has to mean that nobody is answered.
+  var isOn: Bool { rules.contains(where: \.isOn) }
 
   var platforms: [Platform] {
     [(Platform.instagram, \ReplyRule.mediaIDs), (.facebook, \.pageIDs), (.youtube, \.videoIDs)].filter { _, ids in rules.contains { !$0[keyPath: ids].isEmpty } }.map(\.0)
@@ -232,7 +237,9 @@ struct ReplyReel: Identifiable {
     var (keys, groups) = ([[String]](), [[String]: [ReplyRule]]())
     for rule in rules {
       let word = rule.keyword.trimmingCharacters(in: .whitespaces).lowercased()
-      let key = own.contains(rule.id) ? [rule.id.uuidString] : [rule.title, word, rule.link.absoluteString, "\(rule.answers)"]
+      var key = own.contains(rule.id) ? [rule.id.uuidString] : [rule.title, word, rule.link.absoluteString, "\(rule.answers)"]
+      // Two on one platform are two reels, however alike.
+      while groups[key]?.contains(where: { $0.onlyPlatform == rule.onlyPlatform }) == true { key.append("") }
       if groups[key] == nil { keys.append(key) }
       groups[key, default: []].append(rule)
     }

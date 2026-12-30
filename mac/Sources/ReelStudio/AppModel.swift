@@ -29,7 +29,7 @@ enum Screen: Hashable {
 enum AppProblem: Equatable { case damagedData, newerData, cannotOpen }
 
 /// `uploading`: a reel is on its way, and stops with the app. `unfinishedReel` has no video yet, so it cannot be saved.
-enum QuitQuestion { case uploading, unsavedBatch, unsavedReel, unfinishedReel, saveFailed }
+enum QuitQuestion { case uploading, unsavedBatch, unsavedReel, unfinishedReel, unsavedReply, saveFailed }
 /// `save` also means "try again" when a save has failed.
 enum QuitAnswer { case save, discard, cancel }
 
@@ -547,6 +547,10 @@ final class AppModel {
       case .cancel: return false
       case .discard: self.leave = nil
       }
+    }
+    if replies.form?.isChanged == true {
+      await show(.replies)
+      guard await ask(.unsavedReply) == .discard else { return false }
     }
     if !batch.isUntouched || !carousel.isUntouched {
       await show(batch.isUntouched ? .carousel : .batch)
