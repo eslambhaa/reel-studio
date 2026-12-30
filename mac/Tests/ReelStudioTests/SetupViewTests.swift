@@ -52,6 +52,7 @@ import Testing
     for name in ["business portfolio", "Instagram Tester", "Create app", "Login URL", "redirect URL", "Never", "System-user access token",
       "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_messages", "instagram_manage_insights"] { #expect(instagram.contains(name), "\(name)") }
     for name in ["Verify and save", "comments", "messages", "messaging_postbacks", "Publish"] { #expect(words(.replies).contains(name), "\(name)") }
+    for name in ["Verify and save", "Subscribed", "feed", "messages", "messaging_postbacks", "Allow people to message your Page"] { #expect(words(.pageReplies).contains(name), "\(name)") }
     for guide in [Guide.shared, .facebook] {
       for name in ["Manage everything on your Page", "Valid OAuth Redirect URIs", "pages_manage_posts", "pages_messaging", "read_insights"] { #expect(words(guide).contains(name), "\(name)") }
       #expect(guide.screens.contains { $0.end == .secret } == (guide == .facebook), "Instagram's app is known already")
@@ -68,6 +69,8 @@ import Testing
   @Test func eachScreenOpensItsOwnPlace() {
     #expect(Guide.url(.basic, app: "11").absoluteString == "https://developers.facebook.com/apps/11/settings/basic/")
     #expect(Guide.url(.login, app: "11").absoluteString.hasSuffix("/apps/11/use_cases/customize/Unified-Login-API-Setup/?use_case_enum=INSTAGRAM_BUSINESS"))
+    #expect(Guide.url(.messenger, app: "11").absoluteString.hasSuffix("/apps/11/use_cases/customize/messenger_api_settings/?use_case_enum=FACEBOOK_MESSAGING"))
+    #expect(Guide.url(.pageSettings, app: nil).absoluteString == "https://www.facebook.com/settings/?tab=how_people_find_and_contact_you")
     #expect(Guide.url(.publish, app: nil) == SetupLinks.meta && Guide.url(.publish, app: "../x") == SetupLinks.meta)
   }
 
@@ -177,6 +180,21 @@ import Testing
     #expect(login.at(.replies, "s 11", known: false) == 0 && login.repliesAsked == nil)
   }
 
+  /// The page's signals have an address of their own at Meta, so each service and each app goes through them.
+  @Test func thePagesRepliesHaveTheirOwnScreens() {
+    let suite = "guide-\(UUID())"
+    defer { UserDefaults.discard(suite) }
+    let login = MetaLogin(defaults: UserDefaults(suiteName: suite)!)
+    #expect(Guide.pageReplies.place == .facebook && Guide.pageReplies.screens.allSatisfy { $0.copy != .connected })
+    #expect(!login.isKnown(.pageReplies, apps: [.facebook: "11"], instagrams: "11"), "a known app says nothing about its signals")
+    for index in Guide.pageReplies.screens.indices { login.finish(index, of: .pageReplies, "s 11") }
+    #expect(login.at(.pageReplies, "s 11", known: false) == 4 && login.at(.pageReplies, "s 12", known: false) == 0)
+    login.goBack(to: "pageMessages", .pageReplies)
+    #expect(login.at(.pageReplies, "s 11", known: false) == 3)
+    login.finish(3, of: .pageReplies, "s 11")
+    #expect(login.at(.pageReplies, "s 11", known: false) == 4)
+  }
+
   /// Google's own names, in the order its pages come. Seen on a real account on 2026-12-28: an ordinary app cannot be
   /// published any more without a website, and stops every 7 days until it is.
   @Test func youTubeStepsAreForAnAppOfOnesOwn() {
@@ -231,5 +249,10 @@ import Testing
     #expect(later.screen == .accounts && later.wantedForm == .install)
     await model.open(.facebook)
     #expect(model.screen == .accounts && model.wantedForm == .facebook)
+    await model.open(.pageSignals)
+    #expect(model.screen == .accounts && model.wantedForm == .pageSignals)
+    model.metaLogin.finish(1, of: .pageReplies, "s 11")
+    await model.open(.pageSignals)
+    #expect(model.metaLogin.at(.pageReplies, "s 11", known: false) == 2, "it goes on from where it stopped")
   }
 }

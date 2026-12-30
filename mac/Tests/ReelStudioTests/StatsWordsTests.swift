@@ -68,4 +68,19 @@ import Testing
     let expired = HealthLine.all(.working(status), page: .expired)
     #expect(expired.last?.level == .bad && expired.last?.fix == .facebook)
   }
+
+  /// The page can be connected and publish while nobody gets an answer there.
+  @Test func healthSaysWhenThePageDoesNotAnswer() throws {
+    let status = try JSONDecoder().decode(ReplyStatus.self, from: Data(#"{"version": 1, "connected": true, "reels": 0}"#.utf8))
+    func line(_ state: Replies.FacebookState) -> HealthLine? {
+      HealthLine.all(.working(status), page: .on, pageReplies: state).first { $0.title == "ردود فيسبوك" }
+    }
+    #expect(line(.off) == nil, "not turned on")
+    #expect(line(.on)?.level == .good && line(.offline)?.level == .unknown)
+    let fixes: [(Replies.FacebookState, Replies.State.Fix)] = [
+      (.unheard, .pageSignals), (.needsMessages, .pageSignals), (.needsPermission, .facebook), (.needsInstagram, .facebook), (.needsPage, .facebook),
+      (.expired, .facebook), (.needsService, .install),
+    ]
+    for (state, fix) in fixes { #expect(line(state)?.level == .bad && line(state)?.fix == fix, "\(state)") }
+  }
 }

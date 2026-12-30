@@ -136,14 +136,38 @@ test("what Facebook does not allow is said", async () => {
   answer = (c) => (c.name === "GET 888/comments" ? refusal(10, 403) : null);
   await sweepPage(env, at(10));
   assert.equal((await read("/status")).pageReplies.problem, "permission");
-  comments = { 888: [{ id: "555_1", message: "إضاءة", created_time: at(1).toISOString() }] };
   answer = () => null;
   await sweepPage(env, at(16));
-  assert.equal((await read("/status")).pageReplies.problem, "permission", "comments without who wrote them");
+  assert.equal((await read("/status")).pageReplies.problem, null);
   answer = (c) => (c.name === "POST 900/messages" ? refusal(10, 403) : null);
   await event(wrote("555_9"));
   assert.equal((await read("/status")).pageReplies.problem, "messages");
   assert.ok((await read("/status")).pageReplies.heard);
+});
+
+// Seen on 2026-12-30: asked, Facebook leaves out who wrote a comment. The message goes to the comment, so no name is needed.
+test("a comment found without its writer is answered too, once", async () => {
+  await on([reel(), reel({ id: REEL.replace("3F", "4F"), any: true, keyword: "", pageIds: ["889"] })], { messages: false, comments: true, commentReplies: ["نورتنا"], since: "2026-01-01T00:00:00.000Z" });
+  const nameless = (id, message) => ({ id, message, created_time: at(1).toISOString() });
+  comments = { 888: [nameless("555_1", "إضاءة"), nameless("555_2", "جميل")], 889: [nameless("556_3", "أ"), nameless("556_4", "ب")] };
+  await sweepPage(env, at(10));
+  await sweepPage(env, at(16));
+  assert.deepEqual(messages().map((m) => m.body.recipient.comment_id).sort(), ["555_1", "556_3", "556_4"]);
+  assert.equal(calls.filter((c) => c.name === "POST 555_2/comments").length, 0, "without a word it may be anybody, us too");
+  assert.equal((await read("/status")).pageReplies.problem, null, "nothing is missing");
+  await event(tap(`R:${REEL}`));
+  assert.equal(messages().length, 4, "the button still says who it is");
+});
+
+test("a page that moves to another app has not been heard there yet", async () => {
+  await send("PUT", "/facebook", { token: "U", pageId: "900", appSecret: "one" });
+  await on();
+  await event({ entry: [] }, "one");
+  assert.ok((await read("/status")).pageReplies.heard);
+  await send("PUT", "/facebook", { token: "U", pageId: "900", appSecret: "one" });
+  assert.ok((await read("/status")).pageReplies.heard, "the same app");
+  await send("PUT", "/facebook", { token: "U", pageId: "900", appSecret: "two" });
+  assert.equal((await read("/status")).pageReplies.heard, null);
 });
 
 test("another page has to be turned on by itself", async () => {

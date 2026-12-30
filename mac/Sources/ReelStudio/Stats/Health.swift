@@ -18,7 +18,7 @@ struct HealthLine: Equatable {
   }
 
   /// Everything between a comment and its file, and between a reel and the people, in the order it breaks.
-  static func all(_ state: Replies.State, page: Publisher.Page?) -> [HealthLine] {
+  static func all(_ state: Replies.State, page: Publisher.Page?, pageReplies: Replies.FacebookState = .off) -> [HealthLine] {
     let service = "خدمتك على Cloudflare"
     func after(_ first: HealthLine) -> [HealthLine] {
       [first] + ["إنستجرام", "إشعارات إنستجرام"].map { HealthLine(title: $0, detail: "هيبان بعد حل اللي فوق.", level: .unknown, fix: nil) }
@@ -60,6 +60,19 @@ struct HealthLine: Equatable {
       lines.append(HealthLine(title: "صفحة فيسبوك", detail: "الربط انتهى، فالريلز مش هتنزل عليها.", level: .bad, fix: .facebook))
     default: break  // not used, or not asked yet
     }
+    let answers: (String, Level, Replies.State.Fix?)? =
+      switch pageReplies {
+      case .off: nil
+      case .on: ("بتوصل، فزرار الملف شغال.", .good, nil)
+      case .offline: ("الخدمة مش قادرة توصل لفيسبوك. بتجرّب تاني لوحدها.", .unknown, nil)
+      case .unheard: ("مش بترد على حد لسه. ناقصها إشعارات الصفحة.", .bad, .pageSignals)
+      case .needsMessages: ("فيسبوك رافض يبعت رسايل من صفحتك.", .bad, .pageSignals)
+      case .needsPermission: ("ناقصها صلاحيات عند Meta.", .bad, .facebook)
+      case .needsInstagram, .needsPage: ("محتاجة الصفحة تتربط تاني.", .bad, .facebook)
+      case .expired: ("ربط الصفحة انتهى.", .bad, .facebook)
+      case .needsService: ("محتاجة آخر نسخة من الخدمة.", .bad, .install)
+      }
+    if let answers { lines.append(HealthLine(title: "ردود فيسبوك", detail: answers.0, level: answers.1, fix: answers.2)) }
     return lines
   }
 }
@@ -69,7 +82,7 @@ struct HealthCard: View {
 
   var body: some View {
     let words = model.replies.state.words(now: model.now)
-    let lines = HealthLine.all(model.replies.state, page: model.publisher.facebook)
+    let lines = HealthLine.all(model.replies.state, page: model.publisher.facebook, pageReplies: model.replies.facebook)
     Card("فحص الحالة", .check) {
       ForEach(lines, id: \.title) { line in
         HStack(spacing: 12) {

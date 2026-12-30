@@ -111,7 +111,7 @@ final class MetaLogin {
       failure = (place, Failure.login(error, place))
       // The screen itself is shown, not only named.
       if [ServiceError.refused("refused"), .refused("expired")].contains(error as? ServiceError) {
-        for guide in Guide.allCases where guide.place == place && guide != .replies {
+        for guide in Guide.allCases where guide.place == place && ![.replies, .pageReplies].contains(guide) {
           if !isTried && guide != .shared { goBack(to: .secret, guide) } else { shown[guide] = (guide.screens.firstIndex { $0.page == .configuration || $0.page == .page } ?? 0, true) }
         }
       }

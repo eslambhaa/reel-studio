@@ -3,7 +3,7 @@ import ReelStudioCore
 
 extension Replies.State {
   enum Fix {
-    case install, connect, signals, facebook
+    case install, connect, signals, facebook, pageSignals
 
     var title: String {
       switch self {
@@ -11,6 +11,7 @@ extension Replies.State {
       case .connect: "اربط إنستجرام"
       case .signals: "شغّل الردود"
       case .facebook: "اربط الصفحة"
+      case .pageSignals: "شغّل ردود فيسبوك"
       }
     }
   }
