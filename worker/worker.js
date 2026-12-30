@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 21;
+const VERSION = 22;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -140,6 +140,7 @@ const link = (title, url) => ({ type: "web_url", title, url });
 const fileMessage = (texts, reel) => button(texts.final, link(texts.finalButton, reel.link), ...(texts.extraButtons || []).map((b) => link(b.title, b.link)));
 async function say(env, account, recipient, message) {
   try { return await graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } }); } catch (error) {
+    console.log(`message: ${account.isPage ? "facebook" : "instagram"} ${error.status ?? "-"} ${error.code ?? "-"}/${error.subcode ?? "-"}`);
     // Numbers only, the last time only: Meta's own words can name the person.
     await setSetting(env, "lastFailure", { at: new Date().toISOString(), platform: account.isPage ? "facebook" : "instagram",
       status: error.status ?? null, code: error.code ?? null, subcode: error.subcode ?? null, comment: recipient.comment_id ?? null }).catch(() => {});
@@ -202,8 +203,11 @@ const under = (account, id, message) => graph(account, "POST", `${encodeURICompo
 // ---- Replies
 
 /// How long a comment that was turned away waits, and what the next no makes of it.
-const WAITS = { refused: HOUR, again1: 10 * MINUTE, again2: HOUR }, AGAIN = { new: "again1", refused: "again1", again1: "again2" };
+const WAITS = { refused: HOUR, again1: 10 * MINUTE, again2: HOUR, again3: 3 * HOUR, again4: 8 * HOUR };
+const AGAIN = { new: "again1", refused: "again1", again1: "again2", again2: "again3", again3: "again4" };
 const NEVER = 2534025;  // Meta: this comment cannot have a message
+/// Under the comment of someone whose message Meta keeps turning away. In the messages the word works too.
+const elsewhere = (word) => `معلش، الرسالة ما وصلتش. ابعتلنا كلمة ${word} في رسالة، والملف هيوصلك على طول.`;
 const isDue = (claim, now) => !!WAITS[claim.state] && claim.at < new Date(+now - WAITS[claim.state]).toISOString();
 
 /// What happened, or null when there is nothing to answer.
@@ -252,13 +256,18 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
       return "refused";
     }
     // Meta answered, and it was no. A comment can have only one message, so a try too many brings nobody a second one.
-    const next = error.code && error.subcode !== NEVER && AGAIN[before?.state ?? "new"];
+    const was = before?.state ?? "new", written = new Date(comment.timestamp || now);
+    let next = error.code && error.subcode !== NEVER && AGAIN[was];
+    if (next && +now + WAITS[next] + 2 * CHECK_EVERY - written > DAY) next = null;  // nobody looks at a comment that old
+    // Told once: at the second no, or at the last when it comes sooner. The tries go on.
+    const isTold = ["again2", "again3", "again4"].includes(was);
+    if (error.code && !isTold && (next === "again2" || !next) && rules.auto?.messages && texts.publicReplies.length && plain(reel.keyword)) await under(account, id, elsewhere(reel.keyword.trim())).catch(() => {});
     if (next) {
       if (person) await giveBack(db, person);
       await db.prepare("UPDATE claims SET state = ?, about = NULL WHERE comment_id = ?").bind(next, key).run();
       return "later";
     }
-    result = "failed";  // three times no, or no answer at all: then it may have arrived, and is never sent again
+    result = "failed";  // five times no, or no answer at all: then it may have arrived, and is never sent again
   }
   if (result === "sent" && texts.publicReplies.length) {
     const message = texts.publicReplies[Math.floor(Math.random() * texts.publicReplies.length)];
