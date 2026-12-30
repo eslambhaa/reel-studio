@@ -206,6 +206,57 @@ test("nobody is sent to a word that brings another file, and Meta's \"already an
   assert.deepEqual([messages().length, notices().length], [2, 0]);
 });
 
+const goOn = async (from, to) => { for (let minutes = from; minutes <= to; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000)); };
+
+test("those waiting on a reel that was turned off keep nobody else waiting", async () => {
+  await turnedAway(99, { until: 0 });
+  const auto = { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" };
+  const claim = env.DB.sqlite.prepare("SELECT * FROM claims WHERE comment_id = 'c1'").get();
+  for (let n = 0; n < 6; n++) env.DB.sqlite.prepare("INSERT INTO claims VALUES (?, 'again1', ?, ?)").run(`off${n}`, new Date(+now - 60_000).toISOString(), claim.about.replace('"media":"17900000000000001"', '"media":"2"'));
+  await send("PUT", "/rules", { texts, reels: [reel(), reel({ id: ID2, on: false, mediaIds: ["2"] })], auto });
+  await goOn(15, 25);
+  assert.deepEqual(messages().map((c) => c.body.recipient.comment_id), ["c1", "c1"]);
+});
+
+test("a limit does not cost hours, and the line is not written again when nobody knows whether it was", async () => {
+  await turnedAway(99, { until: 15 });
+  assert.equal(notices().length, 1);
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(613) : null);
+  await goOn(20, 80);
+  ig.answer = () => null;
+  await goOn(85, 95);
+  assert.deepEqual(await results(), ["sent"]);
+
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(99, { until: 10 });
+  const no = ig.answer;
+  ig.answer = (c) => { if (c.path.endsWith("/replies")) throw new TypeError("network"); return no(c); };
+  await goOn(15, 100);
+  assert.equal(notices().length, 1);
+});
+
+test("a long comment is tried again too, and so is one an older service left waiting", async () => {
+  await turnedAway(1, { until: -1 });
+  ig.comments["17900000000000001"] = [written("c1", 5, `${"كلام ".repeat(200)} إضاءة`)];
+  await goOn(0, 15);
+  assert.deepEqual(await results(), ["sent"]);
+  assert.ok((await read("GET", "/log?after=0")).rows[0].text.length <= 500);
+
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(1, { until: 0 });
+  env.DB.sqlite.exec("UPDATE claims SET about = NULL; DELETE FROM settings WHERE key = 'check'");  // it had not counted the reel as read
+  await goOn(5, 15);
+  assert.deepEqual(await results(), ["sent"]);
+});
+
+test("whoever asks to be forgotten is not tried again", async () => {
+  await turnedAway(1, { until: 0 });
+  await send("DELETE", "/person?username=fan");
+  await goOn(5, 60);
+  assert.equal(messages().length, 1);
+  assert.ok(!env.DB.dump().includes("fan"));
+});
+
 test("nobody is sent to the messages when the word does nothing there", async () => {
   await turnedAway(99, { auto: { messages: false, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" } });
   assert.deepEqual([await results(), notices().length], [["failed"], 0]);

@@ -12,6 +12,7 @@ and the person heard nothing. Why it said no is not known: the reason is kept in
   go on. Not when the word would bring another file or nothing in the messages, and not when the user wants nothing
   written under comments.
 - Whoever got the file in the messages meanwhile is left alone. So is a comment Meta says is answered already (10900).
-- A limit or a permission in between is not one of the five tries.
+- A limit or a permission in between is not one of the five tries, and costs ten minutes or an hour, not the whole wait.
+- Who waits on a reel that was turned off is let go, or four of them would hold up everybody else.
 - No answer at all from Meta is not a no: the message may have arrived, so it is not sent again, and nothing is written.
 - Every no is in Cloudflare's own log with its numbers, and no names. VERSION 22.

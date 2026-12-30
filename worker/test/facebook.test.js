@@ -404,3 +404,14 @@ test("someone Facebook gives no name for, whose message is turned away, is told 
   assert.deepEqual(calls.filter((c) => c.name === "POST 555_1/comments").map((c) => c.body.message), ["معلش، الرسالة ما وصلتش. ابعتلنا كلمة إضاءة في رسالة، والملف هيوصلك على طول."]);
   assert.deepEqual(await log(), [["", "failed"]]);
 });
+
+test("a comment told without a name is not told again when Facebook names its writer", async () => {
+  await on([reel()], { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" });
+  comments["888"] = [{ id: "555_1", message: "إضاءة", created_time: at(1).toISOString() }];
+  answer = (c) => (c.name === "POST 900/messages" ? refusal(-1, 400, 2534023) : null);
+  for (const minutes of [5, 20]) await sweepPage(env, at(minutes));
+  await env.DB.prepare("UPDATE claims SET at = ? WHERE comment_id = 'p:1'").bind(at(-120).toISOString()).run();
+  await event(wrote("555_1"));
+  assert.equal(messages().length, 3);
+  assert.equal(calls.filter((c) => c.name === "POST 555_1/comments").length, 1);
+});
