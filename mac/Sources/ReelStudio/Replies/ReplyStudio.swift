@@ -217,7 +217,7 @@ struct ReplyStudio: View {
         .frame(width: isBig ? 42 : 34, height: isBig ? 58 : 46)
       VStack(alignment: .leading, spacing: 0) {
         Text(rule.title).font(.plex(isBig ? 18 : 15, isBig ? .semibold : .regular)).lineLimit(1)
-        Text(rule.answersAll ? "أي كومنت يوصّل الملف" : "اللي يكتب «\(rule.keyword)» يوصله الملف").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(1)
+        Text(rule.answersAll ? "أي كومنت يوصّل الملف" : "اللي يكتب «\(rule.keyword)»\(rule.answers == .similar ? " أو شبهها" : "") يوصله الملف").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(1)
       }
       Spacer(minLength: 0)
       end()

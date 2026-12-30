@@ -111,6 +111,18 @@ test("any comment, and an answer without a word, work on Facebook too", async ()
   assert.deepEqual(calls.filter((c) => c.name === "POST 555_4/comments").map((c) => c.body.message), ["نورتنا"]);
 });
 
+test("a word like the reel's is enough where that was chosen, and not in a private message", async () => {
+  await on([reel({ keyword: "موقع" })], { messages: true, comments: false, commentReplies: ["أ"], since: "2026-01-01T00:00:00.000Z" });
+  await event(wrote("555_1", { message: "موقغ" }));
+  assert.equal(messages().length, 0);
+  await on([reel({ keyword: "موقع", like: true })], { messages: true, comments: false, commentReplies: ["أ"], since: "2026-01-01T00:00:00.000Z" });
+  await event(wrote("555_2", { message: "موقغ" }));
+  assert.equal(messages().length, 1);
+  await event({ entry: [{ id: "900", messaging: [{ sender: { id: "7" }, message: { mid: "x", text: "موقغ" } }] }] });
+  assert.equal(messages().length, 1);
+  assert.deepEqual((await (await send("PUT", "/rules", { texts, reels: [reel({ like: "yes" })] })).json()).bad, [REEL]);
+});
+
 test("comments nobody told us about are found, once", async () => {
   await on();
   comments = { 888: [written("555_1", 1), written("555_2", -60), written("555_3", 1, { from: { id: "900", name: "صفحتي" } })] };

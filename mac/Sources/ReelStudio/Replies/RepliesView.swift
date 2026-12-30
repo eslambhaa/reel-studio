@@ -86,8 +86,8 @@ struct RepliesView: View {
       rowControls(rule, entry)
       if entry == nil, let platform = rule.onlyPlatform, platform == .youtube ? replies.youTube == .off : replies.facebook == .off {
         WarningRow(text: "ردود \(platform.title) مقفولة. افتحها من مميزات زيادة في الإعدادات.")
-      } else if rule.answersAll && replies.knowsOnlyWords {
-        WarningRow(text: "خدمتك أقدم من «أي كومنت». شغّلها تاني من صفحة الحسابات.")
+      } else if replies.serviceVersion < rule.answers.neededService {
+        WarningRow(text: "خدمتك أقدم من «\(rule.answers.title)». حدّثها من صفحة الحسابات.")
       } else if replies.refused.contains(rule.id) {
         WarningRow(text: "الخدمة مش قابلة الكلمة أو الرابط، فالرد ده مش شغال. عدّلهم.", isBad: true)
       }
@@ -167,7 +167,7 @@ struct RepliesView: View {
         } else {
           if replies.asksToFollow { SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: bound.followersOnly) }
         }
-        EveryCommentRow(isOn: bound.answersAll)
+        AnswersRow(answers: bound.answers, keyword: form.keyword)
         HStack(spacing: 12) {
           Button("احفظ") {
             guard let rule = form.rule else { return }

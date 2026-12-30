@@ -192,6 +192,9 @@ private func answer(_ post: Post, _ state: RemotePost.State, attempt: Int? = nil
       #expect(facebook.firstComment == nil)
       #expect(reel.neededService(on: [.instagram, .facebook]) == 8 && reel.neededService(on: [.facebook]) == 0)
       #expect(entry.reel.neededService(on: [.instagram]) == 0)
+      var like = entry.reel
+      like.answers = .similar
+      #expect(like.neededService(on: [.instagram]) == 20)
     }
   }
 

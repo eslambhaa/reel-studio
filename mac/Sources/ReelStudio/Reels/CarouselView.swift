@@ -18,7 +18,6 @@ final class CarouselForm {
 
   init(defaults: UserDefaults = .standard) {
     opened = [:]
-    draft.reel.answersAll = Extra.everyComment.isOn(defaults)
   }
 
   /// One that is saved, to change anything in it.
@@ -69,7 +68,7 @@ final class CarouselForm {
       let keyword = reel.replyKeyword?.trimmingCharacters(in: .whitespacesAndNewlines)
       (reel.replyKeyword, reel.replyLink) = (keyword?.isEmpty == false ? keyword : nil, link)
       if reel.firstComment?.allSatisfy(\.isWhitespace) == true { reel.firstComment = nil }
-      reel.answersAll = reel.answersAll && link != nil
+      if link == nil { reel.answers = .word }
       reel.slides = []
       for image in images {
         number += 1
@@ -135,7 +134,7 @@ struct CarouselView: View {
             LabeledField(title: "الكلمة اللي هيكتبوها", text: $form.draft.reel.replyKeyword.orEmpty, prompt: "اختياري")
             LabeledField(title: "رابط الملف", text: $form.linkText, prompt: "اختياري", isLatin: true)
             SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: $form.draft.reel.followersOnly)
-            EveryCommentRow(isOn: $form.draft.reel.answersAll)
+            AnswersRow(answers: $form.draft.reel.answers, keyword: form.draft.reel.replyKeyword ?? "")
           }
         }
       }

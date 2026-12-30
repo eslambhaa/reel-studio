@@ -74,8 +74,8 @@ final class Replies {
   private(set) var hasNewerService = false
   /// Something saved here has not reached it.
   private(set) var isBehind = false
-  /// It knows only words, and would say nothing about a rule for any comment.
-  private(set) var knowsOnlyWords = false
+  /// An old one takes a rule it does not know, and says nothing.
+  private(set) var serviceVersion = Int.max
   enum YouTubeState: Equatable {
     case off, needsService, needsSignIn, on, quota, offline, refused
   }
@@ -189,7 +189,7 @@ final class Replies {
       }
       let status = try await service.status()
       hasNewerService = status.version < bundledVersion ?? 0
-      knowsOnlyWords = status.version < 8
+      serviceVersion = status.version
       (apps, instagramApp) = (status.apps, status.instagramApp)
       if let now = try? await youTube(status, service) { youTube = now }  // else as it was, and again in a minute
       if let now = try? await facebook(status, service) { facebook = now }

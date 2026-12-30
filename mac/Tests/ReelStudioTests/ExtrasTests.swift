@@ -17,10 +17,10 @@ import Testing
     try withDefaults { defaults in
       #expect(Extra.allCases.allSatisfy { !$0.isOn(defaults) })
       let plain = NewReel(defaults: defaults).draft.reel
-      #expect(!plain.answersAll && !CarouselForm(defaults: defaults).draft.reel.answersAll)
+      #expect(plain.answers == .word && CarouselForm(defaults: defaults).draft.reel.answers == .word)
       for extra in Extra.allCases { defaults.set(true, forKey: extra.key) }
       let reel = NewReel(defaults: defaults).draft.reel
-      #expect(reel.answersAll && CarouselForm(defaults: defaults).draft.reel.answersAll)
+      #expect(reel.answers == .word, "chosen for each reel, beside its word")
       #expect(NewReel(defaults: defaults).isUntouched, "a switch in the settings is not something typed")
     }
   }
@@ -29,10 +29,14 @@ import Testing
     var form = RuleForm()
     (form.post, form.link) = (("179", "ريل"), "example.com/a")
     #expect(form.rule == nil)
-    form.answersAll = true
+    form.answers = .similar
+    #expect(form.rule == nil, "like what?")
+    form.answers = .any
     #expect(form.rule?.answersAll == true && form.rule?.name == "أي كومنت")
     form.keyword = "دليل"
     #expect(form.rule?.name == "«دليل» وأي كومنت")
+    form.answers = .similar
+    #expect(form.rule?.answers == .similar && form.rule?.name == "«دليل» وشبهها")
   }
 
   @Test func whatFailedAfterTheReelIsSaid() {

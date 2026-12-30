@@ -171,7 +171,7 @@ struct ApproveSheet: View {
         }
         if platforms.contains(.instagram), let comment = reel.firstComment { Text("أول كومنت: \(comment)").font(.plex(13)).foregroundStyle(.token(.muted)).lineLimit(2) }
         if reel.replyKeyword != nil || reel.answersAll, let link = reel.replyLink {
-          Text("\(ReplyRule(title: "", keyword: reel.replyKeyword ?? "", answersAll: reel.answersAll, link: link, mediaIDs: []).name) يوصّل: \(link.host() ?? "")").font(.plex(13)).foregroundStyle(.token(.muted))
+          Text("\(ReplyRule(title: "", keyword: reel.replyKeyword ?? "", answers: reel.answers, link: link, mediaIDs: []).name) يوصّل: \(link.host() ?? "")").font(.plex(13)).foregroundStyle(.token(.muted))
         }
       }
       Spacer(minLength: 0)

@@ -56,10 +56,25 @@ private func rule(
   @Test func aRuleCanBeForEveryComment() throws {
     var everyone = rule("")
     #expect(RulesPayload(texts: ReplyTexts(), rules: [everyone]).reels.isEmpty)
-    everyone.answersAll = true
+    everyone.answers = .any
     let line = try #require(RulesPayload(texts: ReplyTexts(), rules: [everyone]).reels.first)
     #expect(line.any == true && line.keyword == "")
     #expect(RulesPayload(texts: ReplyTexts(), rules: [rule()]).reels.first?.any == nil, "an older service knows nothing of it")
+    var like = rule("موقع")
+    like.answers = .similar
+    let sent = try #require(RulesPayload(texts: ReplyTexts(), rules: [like]).reels.first)
+    #expect(sent.like == true && sent.any == nil && line.like == nil)
+  }
+
+  /// The service is held to the same file.
+  @Test func theAppAnswersAsTheServiceDoes() throws {
+    struct Case: Decodable { let keyword, text: String, exact, similar: Bool }
+    for word in try JSONDecoder().decode([Case].self, from: Data(contentsOf: repoRoot.appending(path: "shared/cases/words.json"))) {
+      #expect(WordMatch.answers(.word, keyword: word.keyword, text: word.text) == word.exact, "\(word.keyword) | \(word.text)")
+      #expect(WordMatch.answers(.similar, keyword: word.keyword, text: word.text) == word.similar, "like \(word.keyword) | \(word.text)")
+      #expect(WordMatch.answers(.any, keyword: word.keyword, text: word.text))
+    }
+    #expect(!WordMatch.answers(.similar, keyword: "", text: "موقع"))
   }
 
   /// The service refuses the whole list for one bad line, and that would stop every other reel.

@@ -211,14 +211,18 @@ extension ReelStore {
     try await withTemporaryDirectory { directory in
       let store = try ReelStore(directory: directory)
       var reel = Reel(title: "ر", videoPath: "v", replyLink: URL(string: "https://example.com/a"))
-      (reel.answersAll, reel.firstComment) = (true, "أول كومنت")
+      (reel.answers, reel.firstComment) = (.any, "أول كومنت")
       _ = try await store.save(ReelDraft(reel: reel, platforms: [.instagram]), at: .now)
       let read = try #require(try await store.reels().first)
       #expect(read.answersAll && read.firstComment == "أول كومنت")
       let rule = try #require(try await store.replyRules().first)
       #expect(rule.answersAll && rule.keyword.isEmpty)
-      try await store.save(ReplyRule(title: "قديم", keyword: "", answersAll: true, link: rule.link, mediaIDs: ["179"]))
+      try await store.save(ReplyRule(title: "قديم", keyword: "", answers: .any, link: rule.link, mediaIDs: ["179"]))
       #expect(try await store.replyRules().map(\.answersAll) == [true, true])
+      var like = try #require(try await store.replyRules().first { $0.title == "قديم" })
+      (like.keyword, like.answers) = ("موقع", .similar)
+      try await store.save(like)
+      #expect(try await store.replyRules().first { $0.id == like.id }?.answers == .similar)
     }
   }
 
