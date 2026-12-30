@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 18;
+const VERSION = 19;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -171,13 +171,13 @@ const isDue = (claim, now) => !!WAITS[claim.state] && claim.at < new Date(+now -
 async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   const id = String(comment.id || "");
   const username = comment.from?.username || comment.username || "";
-  if (!id || id.length > 256 || !(comment.from?.id || username)) return null;
+  if (!id || id.length > 256 || !(comment.from?.id || username || comment.isNameless)) return null;
   // Our own public reply comes back as a comment. Answering it would never end.
   if (String(comment.from?.id) === account.userId || username === account.username) return null;
   // An answer to somebody else is not a comment for us, unless it has the word.
   const isFor = (r) => r.mediaIds.includes(mediaId) && (matches(r.keyword, comment.text) || (r.any && !comment.parent_id));
   const reel = rules.reels.find((r) => r.on && isFor(r) && !(comment.timestamp && new Date(comment.timestamp) < new Date(r.since)));
-  if (!reel) return rules.reels.some(isFor) ? null : thank(env, account, rules, comment, mediaId, username, now);
+  if (!reel) return comment.isNameless || rules.reels.some(isFor) ? null : thank(env, account, rules, comment, mediaId, username, now);
 
   const db = await database(env), at = now.toISOString(), key = claimOf(account, id);
   const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
@@ -189,7 +189,7 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   }
   if (claim.meta.changes !== 1) return null;
   // Whoever writes three comments under such a reel gets one message.
-  const person = reel.any && `a:${comment.from?.id || username}:${reel.id}`;
+  const person = reel.any && `a:${comment.from?.id || username || id}:${reel.id}`;
   if (person && !(await turn(db, person, now, "", username))) {
     await db.prepare("UPDATE claims SET state = 'answered', about = NULL WHERE comment_id = ?").bind(key).run();
     return null;
@@ -362,15 +362,14 @@ export async function sweepPage(env, now = new Date()) {
         if (post) state.posts[String(post).split("_").pop()] = id;
       }
       const { data = [] } = await graph(account, "GET", `${id}/comments`, { query: { fields: "id,message,from,created_time", filter: "toplevel", order: "reverse_chronological", limit: "50" } });
-      if (data.length && !data.some((c) => c.from)) problem = "permission";  // without who wrote them nobody can be answered
-      const recent = data.filter((c) => c.from && now - new Date(c.created_time) < DAY && String(c.from.id) !== account.userId);
+      const recent = data.filter((c) => now - new Date(c.created_time) < DAY && String(c.from?.id) !== account.userId);
       const { results: known } = await db.prepare("SELECT comment_id, state, at FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))")
         .bind(JSON.stringify(recent.map((c) => claimOf(account, String(c.id))))).all();
       const done = new Set(known.filter((k) => !isDue(k, now)).map((k) => k.comment_id));
       for (const c of recent) {
         if (sends <= 0) break;
         if (done.has(claimOf(account, String(c.id)))) continue;
-        const result = await answer(env, account, rules, fromPage(c), id, now);
+        const result = await answer(env, account, rules, { ...fromPage(c), isNameless: !c.from }, id, now);  // asked, Facebook can leave out who wrote it
         if (result) { sends--; await tellPage(env, result); }
       }
     } catch (error) {
@@ -1452,7 +1451,9 @@ async function connectPage(env, { token: given, pageId, appSecret: secret }) {
     await saveSealed(env, "facebook", { token, pageId, name, ...(appSecret ? { appSecret } : {}) });
     await setSetting(env, "facebookExpired", false);
     // It may be on another app now, which was never asked to tell us about the comments.
-    const [replies] = await settings(env, "pageReplies");
+    const [replies, login, connection] = await Promise.all((await settings(env, "pageReplies", "loginFacebook", "connection")).map((s, i) => (i ? unseal(env, s) : s)));
+    const was = old?.appSecret ?? login?.appSecret ?? connection?.appSecret;
+    if (was !== (appSecret ?? connection?.appSecret)) await (await database(env)).prepare("DELETE FROM settings WHERE key = 'pageHeard'").run();
     if (replies?.page === pageId) await graph(page({ token, pageId }), "POST", `${pageId}/subscribed_apps`, { query: { subscribed_fields: "feed,messages,messaging_postbacks" } }).catch(() => {});
     return { name };
   } catch (error) { return { error: whyNot(error) }; }

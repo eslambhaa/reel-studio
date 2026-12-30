@@ -59,7 +59,7 @@ struct ConnectGuide: View {
     }
     .selectionMotion(at)
     .onChange(of: at) { (text, failure, login.opened) = ("", nil, nil) }
-    .onChange(of: model.replies.facebook) { if isPageReplies, model.replies.facebook == .on { finish() } }
+    .onChange(of: model.replies.facebook) { if isPageReplies, !model.needsPageSignals, model.replies.facebook != .offline { finish() } }  // it works, or something else is in the way
   }
 
   private func stages(_ at: Int, of count: Int) -> some View {
@@ -203,7 +203,7 @@ struct ConnectGuide: View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 2) {
         Text("جرّب بكومنت من حساب تاني").font(.plex(isFloating ? 18 : 22, .semibold)).accessibilityAddTraits(.isHeader)
-        Text("على أي ريل في صفحتك. أول ما يوصل، الشاشة دي هتقفل لوحدها.").font(.plex(15)).foregroundStyle(.token(.muted))
+        Text("اكتب كلمة أي ريل من صفحتك. أول ما توصل، الشاشة دي هتقفل لوحدها.").font(.plex(15)).foregroundStyle(.token(.muted))
       }
       .fixedSize(horizontal: false, vertical: true)
       if model.replies.facebook != .unheard, let text = model.replies.facebook.text { WarningRow(text: text) }
@@ -219,7 +219,7 @@ struct ConnectGuide: View {
       }
     }
     .task {
-      while !Task.isCancelled {
+      while !Task.isCancelled, !isFloating || GuideWindow.shared.panel?.isVisible == true {
         try? await Task.sleep(for: .seconds(10))
         if !Task.isCancelled { await model.replies.refresh(in: store) }
       }

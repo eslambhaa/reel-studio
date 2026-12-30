@@ -113,6 +113,7 @@ struct AccountsView: View {
         if wanted == .connect, replies.state == .stopped(.wrongSecret) { model.metaLogin.goBack(to: .secret, .instagram) }
         model.wantedForm = nil
       }
+      .onChange(of: model.needsPageSignals) { if !model.needsPageSignals, open == .pageSignals { open = nil } }
       .confirmationDialog(
         "تفصل \(dropping?.title ?? "")؟", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }), presenting: dropping
       ) { platform in

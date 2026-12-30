@@ -176,7 +176,7 @@ import Testing
     for index in Guide.replies.screens.indices { login.finish(index, of: .replies, "s 11") }
     login.repliesAsked = "s 11"
     #expect(login.at(.replies, "s 11", known: false) == 4 && login.at(.replies, "s 12", known: false) == 0, "another app has its own")
-    login.restart(.replies)
+    login.restartReplies()
     #expect(login.at(.replies, "s 11", known: false) == 0 && login.repliesAsked == nil)
   }
 
@@ -189,9 +189,6 @@ import Testing
     #expect(!login.isKnown(.pageReplies, apps: [.facebook: "11"], instagrams: "11"), "a known app says nothing about its signals")
     for index in Guide.pageReplies.screens.indices { login.finish(index, of: .pageReplies, "s 11") }
     #expect(login.at(.pageReplies, "s 11", known: false) == 4 && login.at(.pageReplies, "s 12", known: false) == 0)
-    login.repliesAsked = "s 11"
-    login.restart(.pageReplies)
-    #expect(login.at(.pageReplies, "s 11", known: false) == 0 && login.repliesAsked == "s 11", "Instagram's are left alone")
     login.goBack(to: "pageMessages", .pageReplies)
     #expect(login.at(.pageReplies, "s 11", known: false) == 3)
     login.finish(3, of: .pageReplies, "s 11")
@@ -254,5 +251,8 @@ import Testing
     #expect(model.screen == .accounts && model.wantedForm == .facebook)
     await model.open(.pageSignals)
     #expect(model.screen == .accounts && model.wantedForm == .pageSignals)
+    model.metaLogin.finish(1, of: .pageReplies, "s 11")
+    await model.open(.pageSignals)
+    #expect(model.metaLogin.at(.pageReplies, "s 11", known: false) == 2, "it goes on from where it stopped")
   }
 }

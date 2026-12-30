@@ -154,10 +154,10 @@ extension MetaLogin {
   }
 
   /// All of Meta's screens for the signals, from the first.
-  func restart(_ guide: Guide) {
-    if guide == .replies { repliesAsked = nil }
-    shown[guide] = nil
-    done = done.filter { !$0.key.hasPrefix("\(guide.rawValue) ") }
+  func restartReplies() {
+    repliesAsked = nil
+    shown[.replies] = nil
+    done = done.filter { !$0.key.hasPrefix(Guide.replies.rawValue) }
   }
 
   /// The screens after the address were done for another app.
