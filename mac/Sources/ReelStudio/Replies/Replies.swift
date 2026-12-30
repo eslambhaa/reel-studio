@@ -93,6 +93,8 @@ final class Replies {
   /// The answers to other comments, a line each.
   var typedAuto: String?
   var form: RuleForm?
+  /// Nothing on its page can be changed meanwhile, or it would be lost when the page closes.
+  private(set) var isSavingForm = false
   /// The Cloudflare key is in the Keychain, because the user asked for it. Written apart, so that asking does not open the
   /// Keychain.
   private(set) var keepsCloudflareKey = false
@@ -318,6 +320,16 @@ final class Replies {
     guard let rules = form.rules(over: rules) else { throw StoreError.changed }
     for rule in rules { try await store.save(rule) }
     try await changed(store)
+  }
+
+  /// The page of one reply: its texts and its words, and then it closes.
+  func saveOpenForm(in store: ReelStore) async throws {
+    guard let form, !isSavingForm else { return }
+    isSavingForm = true
+    defer { isSavingForm = false }
+    if let typed { try await save(typed, in: store) }
+    if form.isNew || form.isChanged { try await save(form, in: store) }
+    if self.form?.id == form.id { self.form = nil }  // else another was opened meanwhile
   }
 
   /// Older posts only. A reel's word goes from its own page.

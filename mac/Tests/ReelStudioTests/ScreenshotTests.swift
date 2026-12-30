@@ -100,7 +100,8 @@ import Testing
       case "replies", "replies-whole": await model.show(.replies)
       case "reply", "reply-new":
         await model.show(.replies)
-        model.replies.form = name == "reply" ? model.replies.rules.first.map { RuleForm($0) } : RuleForm(forNewest: true)
+        await model.replies.refresh(in: try #require(model.library?.store))
+        model.replies.form = name == "reply" ? RuleForm(try #require(model.replies.rules.first)) : RuleForm(forNewest: true)
       case "replies-news":
         await model.show(.replies)
         model.replies.typedAuto = "نورت"

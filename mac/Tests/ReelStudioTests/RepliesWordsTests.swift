@@ -132,6 +132,34 @@ import Testing
     #expect(!newest.isChanged && newest.title != RuleForm().title, "chosen by itself, so nothing is lost")
     newest.isPicked = true
     #expect(newest.isChanged)
+    for change in [{ $0.answers = .any }, { $0.followersOnly = false }] as [(inout RuleForm) -> Void] {
+      var form = RuleForm()
+      change(&form)
+      #expect(form.isChanged)
+    }
+  }
+
+  /// "stack" on Instagram and "Stack" on YouTube are one line on the page.
+  @Test func aWordNobodyChangedStaysAsItIs() {
+    var form = RuleForm([old("د", "stack"), old("د", "Stack", on: .youtube)])
+    form.link = "https://b.com"
+    #expect(form.rules(over: [])?.map(\.keyword) == ["stack", "Stack"])
+    form.keyword = "جديدة"
+    #expect(form.rules(over: [])?.map(\.keyword) == ["جديدة", "جديدة"])
+  }
+
+  @Test func onlyTheLastReelIsChosenByItself() {
+    let posts = ["new", "older"].map { AccountPost(id: $0, caption: $0, permalink: "") }
+    var form = RuleForm(forNewest: true)
+    form.chooseNewest(of: posts, answered: ["new"])
+    #expect(form.post == nil, "an older one is not what was asked for")
+    form.chooseNewest(of: posts, answered: ["older"])
+    #expect(form.post?.id == "new")
+    form.chooseNewest(of: [posts[1]], answered: [])
+    #expect(form.post?.id == "new", "what is chosen stays")
+    var other = RuleForm()
+    other.chooseNewest(of: posts, answered: [])
+    #expect(other.post == nil)
   }
 
   @Test func aReelIsFoundByAnyOfItsWords() {

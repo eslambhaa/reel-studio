@@ -474,6 +474,29 @@ extension FakeHTTP {
     }
   }
 
+  @Test func aReplyClosesOnlyItselfWhenItIsSaved() async throws {
+    try await withReplies(service()) { replies, store, _ in
+      let post = ReplyRule(title: "قديم", keyword: "كلمة", link: URL(string: "https://example.com/a")!, mediaIDs: ["555"])
+      try await replies.save(post, in: store)
+      @MainActor func open() { replies.form = RuleForm(post); replies.form?.link = "example.com/b" }
+      open()
+      let saving = Task { try await replies.saveOpenForm(in: store) }
+      await Task.yield()
+      #expect(replies.isSavingForm, "its page is closed to typing")
+      let other = RuleForm(forNewest: true)
+      replies.form = other  // from the home page, meanwhile
+      try await saving.value
+      #expect(replies.form?.id == other.id && !replies.isSavingForm)
+      open()
+      try await replies.saveOpenForm(in: store)
+      #expect(replies.form == nil && replies.rules.contains { $0.link.absoluteString == "https://example.com/b" })
+      replies.form = RuleForm(post)
+      replies.form?.link = "مش رابط"
+      await #expect(throws: (any Error).self) { try await replies.saveOpenForm(in: store) }
+      #expect(replies.form != nil && !replies.isSavingForm, "it can be put right")
+    }
+  }
+
   @Test func whatIsTypedDuringASaveIsKept() async throws {
     try await withReplies(service()) { replies, store, _ in
       var (first, second) = (ReplyTexts(), ReplyTexts())

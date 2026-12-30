@@ -121,7 +121,7 @@ struct RepliesView: View {
 
   private func row(_ reel: ReplyReel) -> some View {
     let (rule, entry) = (reel.first, model.entries.first { $0.id == reel.id })
-    let places = reel.platforms.isEmpty ? (entry?.posts.map(\.platform) ?? []).filter { $0 != .tiktok } : reel.platforms
+    let places = reel.platforms.isEmpty ? Platform.allCases.filter { place in place != .tiktok && entry?.posts.contains { $0.platform == place } == true } : reel.platforms
     return VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 14) {
         Button {
@@ -153,40 +153,36 @@ struct RepliesView: View {
 
   // MARK: One reply
 
-  @ViewBuilder private func editor(_ form: RuleForm) -> some View {
+  private func editor(_ form: RuleForm) -> some View {
     let bound = Binding(get: { self.form ?? form }, set: { if self.form != nil { self.form = $0 } })
-    HStack(spacing: 12) {
-      Button("رجوع") { close() }.buttonStyle(QuietButton())
-      PageHeader(form.title.fromTheRight, form.isNew ? nil : form.platforms.map(\.title).joined(separator: " و"))
-      Spacer(minLength: 0)
-    }
-    if let failure { WarningRow(text: failure, isBad: true) }
-    if form.isOnlyYouTube {
-      Card("الكلمة", .look) { RuleFields(model: model, store: store, form: bound) }
-    } else {
-      ReplyStudio(model: model, store: store, form: bound)
-    }
-    HStack(spacing: 12) {
-      Button("احفظ") { attempt { try await save() } }.buttonStyle(PrimaryButton()).disabled(!canSave)
-      Button("إلغاء") { close() }.buttonStyle(QuietButton())
-      Spacer(minLength: 0)
-      if !form.isNew, !model.entries.contains(where: { $0.id == form.id }) {
-        Button("امسح الرد") { removing = ReplyReel(rules: form.old) }.buttonStyle(QuietButton())
-          .disabled(form.isChanged || replies.typed != nil)  // what is typed here is not lost with it
+    return VStack(alignment: .leading, spacing: 16) {
+      HStack(spacing: 12) {
+        Button("رجوع") { close() }.buttonStyle(QuietButton())
+        PageHeader(form.title.fromTheRight, form.isNew ? nil : form.platforms.map(\.title).joined(separator: " و"))
+        Spacer(minLength: 0)
+      }
+      if let failure { WarningRow(text: failure, isBad: true) }
+      if form.isOnlyYouTube {
+        Card("الكلمة", .look) { RuleFields(model: model, store: store, form: bound) }
+      } else {
+        ReplyStudio(model: model, store: store, form: bound)
+      }
+      HStack(spacing: 12) {
+        Button("احفظ") { attempt { try await replies.saveOpenForm(in: store) } }.buttonStyle(PrimaryButton()).disabled(!canSave)
+        Button("إلغاء") { close() }.buttonStyle(QuietButton())
+        Spacer(minLength: 0)
+        if !form.isNew, !model.entries.contains(where: { $0.id == form.id }) {
+          Button("امسح الرد") { removing = ReplyReel(rules: form.old) }.buttonStyle(QuietButton())
+            .disabled(form.isChanged || replies.typed != nil)  // what is typed here is not lost with it
+        }
       }
     }
+    .disabled(replies.isSavingForm)
   }
 
   private var canSave: Bool {
     guard let form, replies.typed?.problems.isEmpty != false else { return false }
     return form.isNew || form.isChanged ? form.rule != nil : replies.typed != nil
-  }
-
-  private func save() async throws {
-    guard let form else { return }
-    if let typed = replies.typed { try await replies.save(typed, in: store) }
-    if form.isNew || form.isChanged { try await replies.save(form, in: store) }
-    self.form = nil
   }
 
   private func close() {
@@ -317,9 +313,7 @@ struct RuleFields: View {
         }
       guard platform == form.platform else { return }  // another list is on its way
       posts = found
-      // With an answer already, a second one would never be used.
-      let answered = Set(replies.rules.flatMap { $0.mediaIDs + $0.videoIDs + $0.pageIDs })
-      if form.isForNewest, form.post == nil { form.post = found.first { !answered.contains($0.id) }.map { ($0.id, $0.title) } }
+      form.chooseNewest(of: found, answered: Set(replies.rules.flatMap { $0.mediaIDs + $0.videoIDs + $0.pageIDs }))
     } catch {
       guard !Task.isCancelled, platform == form.platform else { return }
       failure = platform == .youtube ? "مش قادرين نجيب فيديوهات قناتك دلوقتي. جرّب تاني، ولو فضلت كده اربط القناة تاني." : Failure.setup(error)

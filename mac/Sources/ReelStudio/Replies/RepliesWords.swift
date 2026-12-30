@@ -185,7 +185,7 @@ struct RuleForm {
   /// There the answer is a comment with the link in it, and no message.
   var isOnlyYouTube: Bool { platforms == [.youtube] }
   var isChanged: Bool {
-    guard let first = old.first(where: { $0.id == id }) else { return isPicked || !keyword.isEmpty || !link.isEmpty }
+    guard let first = old.first(where: { $0.id == id }) else { return isPicked || !keyword.isEmpty || !link.isEmpty || !followersOnly || answers != .word }
     return keyword != first.keyword || link != first.link.absoluteString || followersOnly != first.followersOnly || answers != first.answers
   }
   var linkIsBad: Bool { !link.allSatisfy(\.isWhitespace) && ReplyLink.parse(link) == nil }
@@ -200,11 +200,18 @@ struct RuleForm {
     }
   }
 
+  /// The last reel, unless it has an answer already: a second one would never be used.
+  mutating func chooseNewest(of posts: [AccountPost], answered: Set<String>) {
+    if isForNewest, post == nil, let last = posts.first, !answered.contains(last.id) { post = (last.id, last.title) }
+  }
+
   private func filled(_ rule: ReplyRule, _ link: URL) -> ReplyRule {
     var rule = rule
-    (rule.keyword, rule.link, rule.answers) = (keyword, link, answers)
-    // Two platforms can differ in it, so it stays as each has it until it is changed here.
-    if followersOnly != old.first(where: { $0.id == id })?.followersOnly { rule.followersOnly = followersOnly }
+    (rule.link, rule.answers) = (link, answers)
+    // Two platforms can differ in these, so they stay as each has them until they are changed here.
+    let first = old.first { $0.id == id }
+    if keyword != first?.keyword { rule.keyword = keyword }
+    if followersOnly != first?.followersOnly { rule.followersOnly = followersOnly }
     return rule
   }
 
