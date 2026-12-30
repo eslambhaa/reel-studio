@@ -156,8 +156,12 @@ export function matches(keyword, text) {
 /// The word as people mistype it: letters written twice, one that is wrong, missing or in the other's place, and what is
 /// stuck to its front. The first letter has to be right, and a word with a number in it is never guessed. The app shows
 /// the same (WordMatch.swift), and shared/cases/words.json holds both to it.
+/// EVERYDAY: what people write anyway, one letter away from the words reels ask for. As `once` leaves them.
+const EVERYDAY = new Set("خلاص خاص خاصه كويس بديل ليك موقف متوقع توقع وقع hot most stuck sen sent end clause".split(" "));
 export function resembles(keyword, text) {
+  text = String(text || "").slice(0, 500);
   if (matches(keyword, text)) return true;
+  if (/[^\p{L}\p{N}_\s]/u.test(plain(keyword))) return false;  // c++ is not c
   const parts = (s) => plain(s).match(/[\p{L}\p{N}_]+/gu) || [], once = (s) => s.replace(/(\p{L})\1+/gu, "$1");
   const wanted = parts(keyword), found = parts(text), word = once(wanted.join(""));
   if (!word) return false;
@@ -165,7 +169,9 @@ export function resembles(keyword, text) {
   for (let n = Math.max(1, wanted.length - 1); n <= wanted.length + 1; n++) {
     for (let i = 0; i + n <= found.length; i++) {
       const whole = once(found.slice(i, i + n).join(""));
-      if ([whole, whole.replace(/^[وفبلك]?(?:ال|ل)/u, ""), whole.replace(/^[وفبلك]/u, "")].some((w) => w[0] === word[0] && isNear(word, w, room))) return true;
+      // One letter stuck to the front, and a mistake too, is another word: «بديل» is not «دليل».
+      const forms = [[whole, room], [whole.replace(/^(?:[وفبلك]?ال|لل)/u, ""), room], [whole.replace(/^[وفبلك]/u, ""), 0]];
+      if (forms.some(([w, room]) => w[0] === word[0] && !EVERYDAY.has(w) && isNear(word, w, room))) return true;
     }
   }
   return false;
@@ -183,8 +189,6 @@ function isNear(a, b, room) {
   }
   return last[b.length] <= room;
 }
-/// Under a post. In a private message it is the word itself: a wrong guess there is an answer to a person.
-const isAsked = (reel, text) => (reel.like ? resembles : matches)(reel.keyword, text);
 
 /// The Facebook page, in the shape of an Instagram account: what answers there answers here too.
 const page = (account) => ({ ...account, host: HOSTS[1], userId: account.pageId, isPage: true });
@@ -208,7 +212,9 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   // Our own public reply comes back as a comment. Answering it would never end.
   if (String(comment.from?.id) === account.userId || username === account.username) return null;
   // An answer to somebody else is not a comment for us, unless it has the word.
-  const isFor = (r) => r.mediaIds.includes(mediaId) && (isAsked(r, comment.text) || (r.any && !comment.parent_id));
+  const isFor = (r) => r.mediaIds.includes(mediaId) && (matches(r.keyword, comment.text)
+    // Not in an answer to somebody else, and only when we know who it is: there is one message for each person.
+    || (!comment.parent_id && !comment.isNameless && (r.any || (r.like && resembles(r.keyword, comment.text)))));
   const reel = rules.reels.find((r) => r.on && isFor(r) && !(comment.timestamp && new Date(comment.timestamp) < new Date(r.since)));
   if (!reel) return comment.isNameless || rules.reels.some(isFor) ? null : thank(env, account, rules, comment, mediaId, username, now);
 
@@ -222,8 +228,8 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   }
   if (claim.meta.changes !== 1) return null;
   // Whoever writes three comments under such a reel gets one message.
-  const person = reel.any && `a:${comment.from?.id || username || id}:${reel.id}`;
-  if (person && !(await turn(db, person, now, "", username))) {
+  const person = (reel.any || reel.like) && !comment.isNameless && `a:${comment.from?.id || username}:${reel.id}`;
+  if (person && !(await turn(db, person, now, "", username)) && !(reel.like && matches(reel.keyword, comment.text))) {
     await db.prepare("UPDATE claims SET state = 'answered', about = NULL WHERE comment_id = ?").bind(key).run();
     return null;
   }
@@ -359,8 +365,8 @@ async function pageWebhook(env, body, { account, replies }, all) {
     if (String(entry.id) !== account.pageId) continue;
     for (const { field, value: v } of entry.changes || []) {
       if (field !== "feed" || v?.item !== "comment" || v.verb !== "add" || left <= 0) continue;
-      // Not known yet which reel it is on: the look every five minutes finds out, and nothing is said before that.
-      const video = v.video_id || check?.posts?.[String(v.post_id || "").split("_").pop()];
+      const post = String(v.post_id || "").split("_").pop();
+      const video = v.video_id || check?.posts?.[post] || (post && await reelOf(env, account, rules, check, post));
       if (!video) continue;
       const result = await answer(env, account, rules, fromPage(v, v.parent_id && v.parent_id !== v.post_id ? v.parent_id : undefined), String(video));
       if (result) { left--; await tellPage(env, result); }
@@ -370,6 +376,20 @@ async function pageWebhook(env, body, { account, replies }, all) {
       if (event.postback ? await deliver(env, account, rules, event) : event.message && await hear(env, account, rules, event)) left--;
     }
   }
+}
+
+/// Which of our reels a post is, asked once for each. Not left to the look: Facebook may not tell it who wrote the comment.
+async function reelOf(env, account, rules, check, post) {
+  const state = check?.page === account.pageId ? check : { page: account.pageId, tried: 0, read: {}, posts: {}, problem: null };
+  const known = new Set(Object.values(state.posts)), reels = rules.reels.filter((r) => r.on).sort((a, b) => b.since.localeCompare(a.since));
+  const unknown = [...new Set(reels.flatMap((r) => r.mediaIds))].filter((id) => !known.has(id)).slice(0, REELS_READ);
+  if (!unknown.length) return null;
+  await Promise.all(unknown.map(async (id) => {
+    const { post_id: found } = await graph(account, "GET", id, { query: { fields: "post_id" } }).catch(() => ({}));
+    if (found) state.posts[String(found).split("_").pop()] = id;
+  }));
+  await setSetting(env, "pageCheck", state);
+  return state.posts[post] || null;
 }
 
 /// The same look for comments nobody told us about, on the page's reels. null: it is not time, or there is nothing to do.
@@ -601,7 +621,7 @@ export async function answerYouTube(env, now = new Date()) {
     for (const { snippet, replies } of found.sort((a, b) => when(a) - when(b))) {
       const { id, snippet: comment } = snippet.topLevelComment, author = comment.authorChannelId?.value, rule = videos.get(snippet.videoId);
       if (!rule || !author || author === account.channelId || snippet.canReply === false || Date.parse(comment.publishedAt) < Math.max(from, Date.parse(rule.since))) continue;
-      if (!rule.any && !isAsked(rule, comment.textDisplay)) continue;
+      if (!rule.any && !(rule.like ? resembles : matches)(rule.keyword, comment.textDisplay)) continue;
       const person = `y:${author}|${snippet.videoId}`, username = String(comment.authorDisplayName || author).slice(0, 100);
       const claim = async (as) => (await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, ?, ?, ?)")
         .bind(person, as, now.toISOString(), JSON.stringify({ reel: rule.id, username, text: String(comment.textDisplay).slice(0, 500) })).run()).meta.changes === 1;
@@ -1485,7 +1505,7 @@ async function connectPage(env, { token: given, pageId, appSecret: secret }) {
     await setSetting(env, "facebookExpired", false);
     // It may be on another app now, which was never asked to tell us about the comments.
     const [replies, login, connection] = await Promise.all((await settings(env, "pageReplies", "loginFacebook", "connection")).map((s, i) => (i ? unseal(env, s) : s)));
-    const was = old?.appSecret ?? login?.appSecret ?? connection?.appSecret;
+    const was = (old ? old.appSecret : login?.appSecret) ?? connection?.appSecret;
     if (was !== (appSecret ?? connection?.appSecret)) await (await database(env)).prepare("DELETE FROM settings WHERE key = 'pageHeard'").run();
     if (replies?.page === pageId) await graph(page({ token, pageId }), "POST", `${pageId}/subscribed_apps`, { query: { subscribed_fields: "feed,messages,messaging_postbacks" } }).catch(() => {});
     return { name };

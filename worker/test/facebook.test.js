@@ -123,6 +123,30 @@ test("a word like the reel's is enough where that was chosen, and not in a priva
   assert.deepEqual((await (await send("PUT", "/rules", { texts, reels: [reel({ like: "yes" })] })).json()).bad, [REEL]);
 });
 
+test("a word like it brings one message for each person, and none for an answer to somebody else", async () => {
+  await on([reel({ keyword: "موقع", like: true })]);
+  await event(wrote("555_1", { message: "موقغ", parent_id: "555_9" }));
+  assert.equal(messages().length, 0);
+  await event(wrote("555_2", { message: "موقع" }));
+  await event(wrote("555_3", { message: "موقغ" }));
+  assert.equal(messages().length, 1, "they have it");
+  await event(wrote("555_4", { message: "موقع" }));
+  assert.equal(messages().length, 2, "the word itself is always answered");
+  await event(wrote("555_5", { message: "موقغ", from: { id: "8", name: "علي" } }));
+  assert.equal(messages().length, 3);
+});
+
+// Seen on 2026-12-30: the first comment after the page was connected waited for the look, and nobody said who wrote it.
+test("the first comment is answered at once, though only its post is known", async () => {
+  await on();
+  await event(wrote("555_1", { video_id: undefined }));
+  assert.deepEqual(messages().map((m) => m.body.recipient.comment_id), ["555_1"]);
+  await event(wrote("555_2", { video_id: undefined, from: { id: "8", name: "علي" } }));
+  assert.equal(calls.filter((c) => c.name === "GET 888").length, 1, "asked once");
+  await event(wrote("555_3", { video_id: undefined, post_id: "900_999", from: { id: "9", name: "سارة" } }));
+  assert.equal(messages().length, 2, "another post of the page");
+});
+
 test("comments nobody told us about are found, once", async () => {
   await on();
   comments = { 888: [written("555_1", 1), written("555_2", -60), written("555_3", 1, { from: { id: "900", name: "صفحتي" } })] };
@@ -164,11 +188,11 @@ test("a comment found without its writer is answered too, once", async () => {
   comments = { 888: [nameless("555_1", "إضاءة"), nameless("555_2", "جميل")], 889: [nameless("556_3", "أ"), nameless("556_4", "ب")] };
   await sweepPage(env, at(10));
   await sweepPage(env, at(16));
-  assert.deepEqual(messages().map((m) => m.body.recipient.comment_id).sort(), ["555_1", "556_3", "556_4"]);
+  assert.deepEqual(messages().map((m) => m.body.recipient.comment_id).sort(), ["555_1"], "for any comment there is one message for each person, and nobody says who this is");
   assert.equal(calls.filter((c) => c.name === "POST 555_2/comments").length, 0, "without a word it may be anybody, us too");
   assert.equal((await read("/status")).pageReplies.problem, null, "nothing is missing");
   await event(tap(`R:${REEL}`));
-  assert.equal(messages().length, 4, "the button still says who it is");
+  assert.equal(messages().length, 2, "the button still says who it is");
 });
 
 test("a page that moves to another app has not been heard there yet", async () => {
@@ -213,8 +237,10 @@ test("a busy reel does not stop the others", async () => {
 
 test("a new reel's word is not lost to an automatic answer", async () => {
   await on([reel()], { messages: false, comments: true, commentReplies: ["نورتنا"], since: "2026-01-01T00:00:00.000Z" });
+  answer = (c) => (c.name === "GET 888" ? refusal(2, 500) : null);
   await event(wrote("555_1", { video_id: undefined }));
   assert.equal(calls.filter((c) => c.name === "POST 555_1/comments").length, 0, "nobody knows yet which reel it is on");
+  answer = () => null;
   comments = { 888: [written("555_1", 1)] };
   await sweepPage(env, at(10));
   assert.equal(messages().length, 1);

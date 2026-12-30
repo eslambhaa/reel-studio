@@ -24,8 +24,13 @@ public enum WordMatch {
     return plain(text).range(of: pattern, options: .regularExpression) != nil
   }
 
+  /// What people write anyway, one letter away from the words reels ask for. As `once` leaves them.
+  private static let everyday: Set = ["خلاص", "خاص", "خاصه", "كويس", "بديل", "ليك", "موقف", "متوقع", "توقع", "وقع", "hot", "most", "stuck", "sen", "sent", "end", "clause"]
+
   static func resembles(_ keyword: String, _ text: String) -> Bool {
+    let text = String(text.prefix(500))
     if has(keyword, in: text) { return true }
+    guard plain(keyword).range(of: "[^\\p{L}\\p{N}_\\s]", options: .regularExpression) == nil else { return false }  // c++ is not c
     let (wanted, found) = (parts(keyword), parts(text))
     let word = Array(once(wanted.joined()).unicodeScalars)
     guard let first = word.first else { return false }
@@ -34,8 +39,9 @@ public enum WordMatch {
     for n in max(1, wanted.count - 1)...(wanted.count + 1) where n <= found.count {
       for start in 0...(found.count - n) {
         let whole = once(found[start..<(start + n)].joined())
-        let forms = [whole] + ["^[وفبلك]?(?:ال|ل)", "^[وفبلك]"].map { whole.replacingOccurrences(of: $0, with: "", options: .regularExpression) }
-        if forms.contains(where: { $0.unicodeScalars.first == first && isNear(word, Array($0.unicodeScalars), room) }) { return true }
+        // One letter stuck to the front, and a mistake too, is another word: «بديل» is not «دليل».
+        let forms = [("^$", room), ("^(?:[وفبلك]?ال|لل)", room), ("^[وفبلك]", 0)].map { (whole.replacingOccurrences(of: $0.0, with: "", options: .regularExpression), $0.1) }
+        if forms.contains(where: { $0.0.unicodeScalars.first == first && !everyday.contains($0.0) && isNear(word, Array($0.0.unicodeScalars), $0.1) }) { return true }
       }
     }
     return false

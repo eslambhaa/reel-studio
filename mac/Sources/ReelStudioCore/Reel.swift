@@ -43,7 +43,7 @@ public struct Reel: Identifiable, Equatable, Sendable {
 extension Reel {
   /// An older service would leave something of it out, and say nothing.
   public func neededService(on platforms: Set<Platform>) -> Int {
-    max(isCarousel ? 5 : 0, platforms.contains(.instagram) ? max(firstComment == nil ? 0 : 8, answers.neededService) : 0)
+    max(isCarousel ? 5 : 0, platforms.contains(.instagram) ? max(firstComment == nil ? 0 : 8, replyLink == nil ? 0 : answers.neededService) : 0)
   }
 
   public func caption(for platform: Platform) -> String {
