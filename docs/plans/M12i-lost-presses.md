@@ -8,10 +8,13 @@ us, or the run died before it wrote. A lost comment is found by the sweep; a los
 
 **The change**
 - `lostPresses` in the worker. Only when somebody got a message with a button from us: a look 5 minutes, 30 minutes,
-  2 hours, 8 hours and 23 hours after it (`LOOKS`). Nobody waiting: no request to Instagram, and nothing written.
-- One request reads the newest 25 chats. A press is theirs, has the words of the button in our last message, came after
-  it, and is 3 minutes old at least (the webhook gets its chance) and less than 23 hours (Meta takes no message after 24).
-- The reel is the one we last wrote to that person about. The answer goes through `give`, like any press.
+  2, 8, 23 and 46 hours after it (`LOOKS`). Nobody waiting: no request to Instagram, and nothing written. The log has
+  an index on its time for this, so a look for who is waiting reads a few rows.
+- One request reads the newest 25 chats. A press is theirs, came after our last message, has the words of a button of
+  ours before it, and is 3 minutes old at least (the webhook gets its chance) and less than 23 hours (Meta takes no message after 24).
+- A button is ours, and for that reel, when the log has a line for that person at its time. The answer goes through
+  `give`, like any press. If Meta tells us within an hour after all, it is the same press and nothing is sent.
+- Three tries at most. Whatever fails in here, the comments go on as they did.
 - It never writes when the last message is ours: answered by the service, or by the user by hand.
 - What the service itself says about a failure is kept in Cloudflare's own log (`observability`), without requests and
   addresses: those can hold keys. No D1.
