@@ -223,7 +223,7 @@ test("the sweep finds what the webhook missed, ten at a time, and carries on nex
   assert.deepEqual(calls.map((c) => c.path), ["100/media"], "nothing changed, nothing read");
   calls.length = 0;
   await sweep(env, new Date(+now + 100 * 60_000));
-  assert.equal(calls.length, 3, "once an hour it looks anyway: one deleted and one new leave the same count");
+  assert.equal(calls.length - chats(), 3, "once an hour it looks anyway: one deleted and one new leave the same count");
 });
 
 test("between checks it asks Instagram nothing", async () => {
@@ -669,4 +669,74 @@ test("answers on other platforms do not hide that Instagram refuses", async () =
   ig.answer = () => null;
   await sweep(env, now);
   assert.equal((await read("GET", "/status")).problem, "permission");
+});
+
+// ---- Presses nobody told us about
+
+const at = (minutes) => new Date(+now + minutes * 60_000);
+const said = (who, minutes, message, title) => ({ id: `${who}${minutes}`, created_time: at(minutes).toISOString().replace(".000Z", "+0000"), from: who === "us" ? { id: "100", username: "creator" } : { id: "7", username: who },
+  message, ...(title ? { attachments: { data: [{ generic_template: { title: "x", cta: [{ title, type: title === texts.finalButton ? "web_url" : "postback" }] } }] } } : {}) });
+const chats = () => calls.filter((c) => c.path === "100/conversations").length;
+/// `list`: chats, each oldest first. Instagram gives the newest first.
+async function opened(...list) {
+  await ready();
+  ig.media = [{ id: "17900000000000001", comments_count: 1 }];
+  ig.comments["17900000000000001"] = [written("c1", 5)];
+  ig.answer = (c) => (c.path === "100/conversations" ? Response.json({ data: list.map((m) => ({ id: "t", updated_time: "x", messages: { data: [...m].reverse() } })) }) : null);
+  await sweep(env, now);
+  assert.deepEqual([messages().length, chats()], [1, 0]);
+}
+
+test("a press nobody told us about gets its answer, once", async () => {
+  const chat = [said("us", 0, "", texts.openingButton), said("fan", 1, texts.openingButton)];
+  await opened(chat);
+  ig.follows = true;
+  await sweep(env, at(5));
+  assert.equal(messages().length, 2);
+  assert.deepEqual(messages()[1].body.recipient, { id: "7" });
+  assert.ok(JSON.stringify(messages()[1].body).includes(LINK));
+  assert.deepEqual(await results(), ["sent", "file_sent"]);
+  chat.push(said("us", 5, "", texts.finalButton));
+  for (const minutes of [10, 30, 120, 480, 1380]) await sweep(env, at(minutes));
+  assert.equal(messages().length, 2);
+});
+
+test("a lost press of the second button counts too, and words after a press do not hide it", async () => {
+  await opened([said("us", 0, "", texts.openingButton), said("fan", 1, texts.openingButton), said("us", 1.1, "", texts.gateButton), said("fan", 2, texts.gateButton), said("fan", 3, "فين الملف؟")]);
+  await sweep(env, at(6));
+  assert.deepEqual(await results(), ["sent", "asked_to_follow"], "who does not follow is asked again");
+});
+
+test("nobody waiting costs nothing: a few looks after a message, then none", async () => {
+  await opened([said("us", 0, "", texts.openingButton)]);
+  const looks = [];
+  for (let minutes = 5; minutes <= 60 * 48; minutes += 5) { const before = chats(); await sweep(env, at(minutes)); if (chats() > before) looks.push(minutes); }
+  assert.deepEqual(looks, [5, 30, 120, 480, 1380]);
+  assert.equal(messages().length, 1);
+});
+
+test("only a press on our own button, that waited and is not too old, is answered", async () => {
+  const button = said("us", 0, "", texts.openingButton);
+  for (const chat of [
+    [button, said("fan", 1, "شكرا")],
+    [button, said("fan", 4, texts.openingButton)],  // the webhook gets its chance first
+    [button, said("fan", 1, texts.openingButton), said("us", 2, "اتفضل")],  // the user answered by hand
+    [said("us", 0, "", texts.finalButton), said("fan", 1, texts.openingButton)],
+    [said("fan", 1, texts.openingButton)],
+    [button, said("stranger", 1, texts.openingButton)],  // the service never wrote to them
+    [],
+  ]) {
+    env.DB = new D1();
+    await opened(chat);
+    await sweep(env, at(5));
+    assert.deepEqual([chats(), messages().length], [1, 1], JSON.stringify(chat.map((m) => m.id)));
+  }
+});
+
+test("a chat list that does not come does not stop the comments, and is no problem to show", async () => {
+  await opened([]);
+  ig.answer = (c) => (c.path === "100/conversations" ? refusal(10, 403) : null);
+  await sweep(env, at(5));
+  assert.equal((await read("GET", "/status")).problem, null);
+  assert.equal((await read("GET", "/status")).lastCheck, at(5).toISOString());
 });

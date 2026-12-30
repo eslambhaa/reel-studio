@@ -52,7 +52,7 @@ private func install(_ fake: FakeHTTP) async throws -> URL {
     let script = calls[7].body
     for part in [
       "the script", #""id":"db-1""#, #""namespace_id":"kv-1""#, "\"ADDRESS\"", "sync-secret", "token-secret", "verify-secret", #""main_module":"worker.js""#,
-      "application/javascript+module",
+      "application/javascript+module", #""invocation_logs":false"#,
     ] { #expect(script.contains(part), "\(part)") }
     #expect(calls[8].body.contains("* * * * *"))
     #expect(calls.dropLast().allSatisfy { $0.headers["Authorization"] == "Bearer \(token)" })

@@ -1,12 +1,13 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 20;
+const VERSION = 21;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const CHECK_EVERY = 5 * MINUTE;  // the clock ticks every minute; Instagram is asked only this often
 const SETTLED = 3 * MINUTE;  // the webhook gets its chance first
+const LOOKS = [5 * MINUTE, 30 * MINUTE, 2 * HOUR, 8 * HOUR, 23 * HOUR];  // after a message with a button: was it pressed, and nobody told us?
 const SENDS = 10;  // comments answered in one run, 2 requests each
 const PAGES = 4;  // of 50 comments, for one reel in one run. The next run goes on from there
 const REELS_READ = 5;
@@ -450,8 +451,35 @@ async function webhook(env, body, account, rules) {
   }
 }
 
-/// Meta does not always tell us about a comment, so this looks for the ones nobody answered. It cannot see who pressed
-/// a button: that comes by webhook only. null: it asked nothing, so the run is free for something else.
+/// Meta does not always tell us that a button was pressed either, and the person waits for a file that never comes. Asked
+/// only at LOOKS after a message of ours: with nobody waiting it costs one small read, and it never writes by itself.
+/// shortcut: Instagram only, and its newest 25 chats. Facebook, once it is seen how it lists a press.
+async function lostPresses(env, account, rules, since, now, room) {
+  const db = await database(env), iso = (t) => new Date(t).toISOString();
+  const due = await db.prepare(`SELECT 1 AS yes FROM claims WHERE (${LOOKS.map(() => "(at > ? AND at <= ?)").join(" OR ")})
+    AND ((state = 'sent' AND substr(comment_id, 1, 2) NOT IN ('p:', 'y:')) OR substr(comment_id, 1, 2) = 'm:') LIMIT 1`)
+    .bind(...LOOKS.flatMap((wait) => [iso(+since - wait), iso(+now - wait)])).first("yes");
+  if (!due) return;
+  const { data = [] } = await graph(account, "GET", `${account.userId}/conversations`,
+    { query: { platform: "instagram", fields: "messages.limit(6){created_time,from,message,attachments}", limit: "25" } });
+  const isOurs = (m) => String(m.from?.id) === account.userId || m.from?.username === account.username;
+  const presses = data.flatMap((chat) => {
+    const all = chat.messages?.data || [], last = all.findIndex(isOurs);  // newest first
+    const titles = (all[last]?.attachments?.data || []).flatMap((a) => a.generic_template?.cta || []).filter((b) => b.type === "postback").map((b) => b.title);
+    const press = all.slice(0, Math.max(last, 0)).find((m) => m.message && titles.includes(m.message)), age = now - new Date(press?.created_time);
+    return press?.from?.username && age >= SETTLED && age < 23 * HOUR ? [press] : [];
+  });
+  if (!presses.length) return;
+  const { results: sent } = await db.prepare("SELECT reel, username, at FROM log WHERE id > (SELECT MAX(id) FROM log) - 500 AND result IN ('sent', 'asked_to_follow') ORDER BY id DESC").all();
+  for (const { from, created_time: at } of presses.slice(0, Math.max(room, 2))) {
+    const about = sent.find((r) => r.username === from.username && new Date(r.at) <= new Date(at));
+    const reel = about && rules.reels.find((r) => r.id === about.reel);
+    if (reel) await give(env, account, rules, reel, String(from.id));
+  }
+}
+
+/// Meta does not always tell us about a comment, so this looks for the ones nobody answered, and then for the presses.
+/// null: it asked nothing, so the run is free for something else.
 export async function sweep(env, now = new Date(), sends = SENDS) {
   const [sealed, rules, saved, cleaned] = await settings(env, "connection", "rules", "check", "cleaned");
   // Every day, connected or not: the privacy page promises it.
@@ -461,6 +489,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
   const state = saved || { tried: null, lastCheck: null, problem: null, more: false, rules: null, counts: {}, read: {}, deep: {} };
   // A few seconds early is on time: the clock does not tick exactly.
   if (!state.more && state.tried && now - new Date(state.tried) < CHECK_EVERY - 10_000) return null;
+  const since = state.tried ? new Date(state.tried) : new Date(+now - CHECK_EVERY);
   [state.tried, state.more] = [now.toISOString(), false];
   if (state.rules !== (rules?.at ?? null)) [state.rules, state.counts, state.read, state.deep] = [rules?.at ?? null, {}, {}, {}];
   await tidy(env, now);
@@ -497,6 +526,12 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
   } catch (error) {
     if (!(error instanceof GraphError)) throw error;
     state.problem = error.expired ? "expired" : "unreachable";
+  }
+  if (rules && state.problem !== "expired") {
+    try { await lostPresses(env, account, rules, since, now, sends - results.length); } catch (error) {
+      if (!(error instanceof GraphError)) throw error;  // the next look is another chance, and the comments were read
+      console.log(`presses: ${error.message}`);
+    }
   }
   await setSetting(env, "check", state);
   return results;
