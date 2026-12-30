@@ -140,9 +140,70 @@ test("whoever the message does not reach is told under the comment how to get th
   assert.deepEqual([await results(), notices().length], [["failed"], 1]);
 });
 
-test("a comment about to be a day old gets its last word before nobody looks at it", async () => {
-  assert.deepEqual(await turnedAway(99, { minutesAgo: 23 * 60 }), [0, 15]);
-  assert.deepEqual([await results(), notices().length], [["failed"], 1]);
+test("a comment nobody reads again is still tried again", async () => {
+  await turnedAway(99, { minutesAgo: 23 * 60 });
+  assert.deepEqual([messages().length, await results(), notices().length], [5, ["failed"], 1], "past a day old");
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(99, { until: 0 });
+  ig.comments["17900000000000001"] = [];
+  calls.length = 0;
+  for (let minutes = 5; minutes <= 800; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.deepEqual([messages().length, await results()], [4, ["failed"]], "an answer to somebody else, or behind many others");
+  assert.ok(calls.filter((c) => c.path === "17900000000000001/comments").length < 20, "the reel is not read over and over for it");
+});
+
+test("whoever got the file meanwhile is left alone", async () => {
+  await turnedAway(2, { until: 20 });
+  assert.equal(notices().length, 1);
+  ig.follows = true;
+  await event({ entry: [{ id: "100", messaging: [{ sender: { id: "7" }, message: { mid: "m1", text: "إضاءة" } }] }] });
+  // The log is written at the real time, and this story is told in December.
+  env.DB.sqlite.prepare("UPDATE log SET at = ? WHERE result = 'file_sent'").run(new Date(+now + 25 * 60_000).toISOString());
+  const before = messages().length;
+  for (let minutes = 30; minutes <= 800; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.deepEqual([messages().length, await results()], [before, ["file_sent"]]);
+});
+
+test("told once, whatever Meta says in between, and however many comments they write", async () => {
+  await turnedAway(99, { until: 15 });
+  assert.equal(notices().length, 1);
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(613) : null);
+  await sweep(env, new Date(+now + 80 * 60_000));
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(-1, 400, 2534023) : null);
+  for (let minutes = 85; minutes <= 900; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.equal(notices().length, 1);
+
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(99, { until: 0, patch: { any: true } });
+  ig.comments["17900000000000001"] = ["c1", "c2", "c3"].map((id) => written(id, 5));
+  ig.media = [{ id: "17900000000000001", comments_count: 3 }];
+  for (let minutes = 5; minutes <= 900; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.equal(notices().length, 1);
+});
+
+test("a line that did not get written is written at the next no", async () => {
+  await turnedAway(99, { until: 10 });
+  const no = ig.answer; let broken = 1;
+  ig.answer = (c) => (c.path.endsWith("/replies") && broken-- > 0 ? refusal(2, 500) : no(c));
+  for (let minutes = 15; minutes <= 100; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.equal(notices().length, 2, "one that failed, and one that did not");
+});
+
+test("nobody is sent to a word that brings another file, and Meta's \"already answered\" is no refusal", async () => {
+  const auto = { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" };
+  const other = (link) => reel({ id: ID2, link, mediaIds: ["2"], since: "2026-12-20T00:00:00.000Z" });
+  for (const [link, told] of [["https://example.com/other", 0], [LINK, 1]]) {
+    env.DB = new D1(); calls.length = 0;
+    await turnedAway(99, { until: 0 });
+    await send("PUT", "/rules", { texts, reels: [reel(), other(link)], auto });
+    for (let minutes = 5; minutes <= 20; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+    assert.equal(notices().length, told, link);
+  }
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(1, { until: 10 });
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(10900) : null);
+  for (let minutes = 15; minutes <= 900; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.deepEqual([messages().length, notices().length], [2, 0]);
 });
 
 test("nobody is sent to the messages when the word does nothing there", async () => {
