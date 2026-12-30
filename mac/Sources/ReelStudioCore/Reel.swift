@@ -18,8 +18,8 @@ public struct Reel: Identifiable, Equatable, Sendable {
   public var replyKeyword: String?
   public var replyLink: URL?
   public var followersOnly: Bool
-  /// Any comment brings the file, and not only the word.
-  public var answersAll = false
+  public var answers = ReplyRule.Answers.word
+  public var answersAll: Bool { answers == .any }
   /// Written under it on Instagram once it is out.
   public var firstComment: String?
   public let createdAt: Date
@@ -43,8 +43,7 @@ public struct Reel: Identifiable, Equatable, Sendable {
 extension Reel {
   /// An older service would leave something of it out, and say nothing.
   public func neededService(on platforms: Set<Platform>) -> Int {
-    if platforms.contains(.instagram), firstComment != nil || answersAll { return 8 }
-    return isCarousel ? 5 : 0
+    max(isCarousel ? 5 : 0, platforms.contains(.instagram) ? max(firstComment == nil ? 0 : 8, replyLink == nil ? 0 : answers.neededService) : 0)
   }
 
   public func caption(for platform: Platform) -> String {

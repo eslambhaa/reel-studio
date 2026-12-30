@@ -176,7 +176,7 @@ public actor ReelStore {
         .integer(reel.followersOnly ? 1 : 0), .text(StoredDate.text(reel.createdAt)),
         SQLValue(reel.captions.isEmpty ? nil : try Self.json(reel.captions)),
         SQLValue(reel.slides.isEmpty ? nil : String(decoding: try JSONEncoder().encode(reel.slides), as: UTF8.self)),
-        .integer(reel.answersAll ? 1 : 0), SQLValue(reel.firstComment),
+        .integer(Int64(reel.answers.rawValue)), SQLValue(reel.firstComment),
       ])
   }
 
@@ -222,7 +222,7 @@ public actor ReelStore {
         createdAt: StoredDate.date(row.requiredText(8)))
       else { return nil }
       reel.captions = Self.captions(row.text(9))
-      (reel.answersAll, reel.firstComment) = (row.integer(11) != 0, row.text(12))
+      (reel.answers, reel.firstComment) = (.init(stored: row.integer(11)), row.text(12))
       if let slides = row.text(10) {
         // Without its pictures it would look like a video that is missing.
         guard let paths = try? JSONDecoder().decode([String].self, from: Data(slides.utf8)) else { return nil }

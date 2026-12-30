@@ -4,12 +4,25 @@ import Foundation
 public struct ReplyRule: Identifiable, Equatable, Sendable {
   public static let longestKeyword = 50
 
+  /// The numbers are in the database.
+  public enum Answers: Int, CaseIterable, Sendable {
+    case word = 0, any = 1
+    /// The word, or one like it. See `WordMatch`.
+    case similar = 2
+
+    init(stored: Int64) { self = Answers(rawValue: Int(stored)) ?? .word }
+    /// An older service would take it for the word alone.
+    public var neededService: Int { switch self { case .word: 0; case .any: 8; case .similar: 20 } }
+  }
+
   /// The reel's own, when it is a reel of the app.
   public let id: UUID
   public var title: String
   /// Can be empty when every comment is answered.
   public var keyword: String
-  public var answersAll: Bool
+  /// What a comment has to say.
+  public var answers: Answers
+  public var answersAll: Bool { answers == .any }
   public var link: URL
   public var followersOnly: Bool
   public var isOn: Bool
@@ -23,11 +36,11 @@ public struct ReplyRule: Identifiable, Equatable, Sendable {
   public var pageIDs: [String]
 
   public init(
-    id: UUID = UUID(), title: String, keyword: String, answersAll: Bool = false, link: URL, followersOnly: Bool = true, isOn: Bool = true,
+    id: UUID = UUID(), title: String, keyword: String, answers: Answers = .word, link: URL, followersOnly: Bool = true, isOn: Bool = true,
     since: Date = .now, mediaIDs: [String], videoIDs: [String] = [], pageIDs: [String] = []
   ) {
     (self.id, self.title, self.keyword, self.link) = (id, title, keyword, link)
-    self.answersAll = answersAll
+    self.answers = answers
     (self.followersOnly, self.isOn, self.mediaIDs, self.videoIDs, self.pageIDs) = (followersOnly, isOn, mediaIDs, videoIDs, pageIDs)
     self.since = since.wholeMilliseconds
   }
@@ -186,6 +199,8 @@ public struct RulesPayload: Codable, Equatable, Sendable {
     public let keyword: String
     /// Every comment. Not said when it is not so.
     public var any: Bool?
+    /// A word like it too. Not said when it is not so.
+    public var like: Bool?
     public let link: String
     public let followersOnly: Bool
     public let since: String
@@ -212,7 +227,7 @@ public struct RulesPayload: Codable, Equatable, Sendable {
       }
       return Line(
         id: rule.id, on: rule.isOn, keyword: rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
-        any: rule.answersAll ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly && asksToFollow, since: StoredDate.text(rule.since),
+        any: rule.answersAll ? true : nil, like: rule.answers == .similar ? true : nil, link: link.absoluteString, followersOnly: rule.followersOnly && asksToFollow, since: StoredDate.text(rule.since),
         mediaIds: rule.mediaIDs, videoIds: rule.videoIDs.isEmpty ? nil : rule.videoIDs,
         pageIds: rule.pageIDs.isEmpty ? nil : rule.pageIDs)
     }.prefix(Self.most).map(\.self)
@@ -295,7 +310,7 @@ extension ReelStore {
       let platform = row.text(9).flatMap(Platform.init(rawValue:)) ?? .instagram
       guard platform != .instagram, let rule else { return rule }
       return ReplyRule(
-        id: rule.id, title: rule.title, keyword: rule.keyword, answersAll: rule.answersAll, link: rule.link, followersOnly: rule.followersOnly,
+        id: rule.id, title: rule.title, keyword: rule.keyword, answers: rule.answers, link: rule.link, followersOnly: rule.followersOnly,
         isOn: rule.isOn, since: rule.since, mediaIDs: [], videoIDs: platform == .youtube ? rule.mediaIDs : [],
         pageIDs: platform == .facebook ? rule.mediaIDs : [])
     }
@@ -316,7 +331,7 @@ extension ReelStore {
   private static func rule(_ row: Database.Row) -> ReplyRule? {
     guard let link = row.text(3).flatMap(URL.init(string:)) else { return nil }
     return try? ReplyRule(
-      id: StoredID.uuid(row.requiredText(0)), title: row.requiredText(1), keyword: row.requiredText(2), answersAll: row.integer(8) != 0, link: link,
+      id: StoredID.uuid(row.requiredText(0)), title: row.requiredText(1), keyword: row.requiredText(2), answers: .init(stored: row.integer(8)), link: link,
       followersOnly: row.integer(4) != 0, isOn: row.integer(5) != 0, since: StoredDate.date(row.requiredText(6)),
       mediaIDs: row.text(7).map { [$0] } ?? [])
   }
@@ -342,7 +357,7 @@ extension ReelStore {
           "UPDATE reels SET reply_keyword = ?, reply_link = ?, followers_only = ?, replies_on = ?, answers_all = ? WHERE id = ?",
           [
             SQLValue(keyword.isEmpty ? nil : keyword), .text(rule.link.absoluteString), .integer(rule.followersOnly ? 1 : 0),
-            .integer(rule.isOn ? 1 : 0), .integer(rule.answersAll ? 1 : 0), .text(rule.id.uuidString),
+            .integer(rule.isOn ? 1 : 0), .integer(Int64(rule.answers.rawValue)), .text(rule.id.uuidString),
           ])
         return
       }
@@ -357,7 +372,7 @@ extension ReelStore {
         [
           .text(rule.id.uuidString), .text(media), .text(rule.title), .text(keyword), .text(rule.link.absoluteString),
           .integer(rule.followersOnly ? 1 : 0), .integer(rule.isOn ? 1 : 0), .text(StoredDate.text(rule.since)),
-          .integer(rule.answersAll ? 1 : 0), .text((rule.onlyPlatform ?? .instagram).rawValue),
+          .integer(Int64(rule.answers.rawValue)), .text((rule.onlyPlatform ?? .instagram).rawValue),
         ])
     }
   }

@@ -4,14 +4,13 @@ import SwiftUI
 /// What not everybody needs. Each is off until it is turned on in the settings, and until then nothing of it is shown.
 /// Once on, new reels start with it, and one reel can still go without.
 enum Extra: String, CaseIterable {
-  case everyComment, firstComment, story, folder, facebook, youTube
+  case firstComment, story, folder, facebook, youTube
 
   var key: String { "extra.\(rawValue)" }
   func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
 
   var title: String {
     switch self {
-    case .everyComment: "الملف لأي كومنت"
     case .firstComment: "أول كومنت"
     case .story: "تذكير بالاستوري"
     case .folder: "الكلام من مجلد الفيديو"
@@ -22,7 +21,6 @@ enum Extra: String, CaseIterable {
 
   var detail: String {
     switch self {
-    case .everyComment: "أي حد يكتب أي حاجة توصله الرسالة، مش الكلمة بس. مرة واحدة لكل شخص على كل ريل."
     case .firstComment: "تكتب كومنت مع الريل، وينزل باسمك تحته على إنستجرام أول ما يتنشر."
     case .story: "لما ريل ينزل على إنستجرام، نفكّرك تشاركه ستوري من موبايلك. دي الطريقة الوحيدة اللي الضغط عليها يفتح الريل."
     case .folder: "لما تختار فيديو بالزرار (مش بالسحب)، بنقرا caption.txt وyoutube.txt وcover.png اللي جنبه، ونملا الفاضي بس."
@@ -116,13 +114,55 @@ extension Replies.YouTubeState {
   }
 }
 
-/// Under the word.
-struct EveryCommentRow: View {
-  @Binding var isOn: Bool
-  @AppStorage(Extra.everyComment.key) private var isOffered = false
+extension ReplyRule.Answers {
+  /// From the strictest.
+  static let inOrder = [Self.word, .similar, .any]
+
+  var title: String {
+    switch self {
+    case .word: "الكلمة بالظبط"
+    case .similar: "كلمة شبهها"
+    case .any: "أي كومنت"
+    }
+  }
+
+  var detail: String {
+    switch self {
+    case .word: "لازم الكلمة نفسها. الهمزات والحروف الكبيرة مش بتفرق."
+    case .similar: "بيعدّي غلطات الكتابة، برسالة واحدة لكل شخص. ممكن يمسك كلمة قريبة منها قصدها حاجة تانية."
+    case .any: "أي حد يكتب أي حاجة. رسالة واحدة لكل شخص على كل ريل."
+    }
+  }
+}
+
+/// Under the word: what a comment has to say, and a place to try one.
+struct AnswersRow: View {
+  @Binding var answers: ReplyRule.Answers
+  let keyword: String
+  @State private var comment = ""
+  @Environment(\.isEnabled) private var isEnabled
 
   var body: some View {
-    if isOffered || isOn { SwitchRow(title: "لأي كومنت", detail: "مش الكلمة بس. رسالة واحدة لكل شخص.", isOn: $isOn) }
+    VStack(alignment: .leading, spacing: 6) {
+      Text("يرد على").font(.plex(15, .semibold))
+      if isEnabled {
+        Choices(options: ReplyRule.Answers.inOrder, choice: $answers, title: \.title, isSmall: true)
+        Text(answers.detail).font(.plex(13)).foregroundStyle(.token(.muted)).fixedSize(horizontal: false, vertical: true)
+        if answers != .any, ReplyRule.isGood(keyword: keyword) {
+          LabeledField(title: "جرّب كومنت", text: $comment, prompt: "اكتب زي ما الناس بتكتب").padding(.top, 8)
+          if !comment.allSatisfy(\.isWhitespace) {
+            let isAnswered = WordMatch.answers(answers, keyword: keyword, text: comment)
+            HStack(spacing: 8) {
+              IconView(isAnswered ? .check : .close, size: 16)
+              Text(isAnswered ? "هيرد عليه" : "مش هيرد عليه").font(.plex(13))
+            }
+            .foregroundStyle(.token(isAnswered ? .goodInk : .muted)).accessibilityElement(children: .combine)
+          }
+        }
+      } else {
+        Text(answers.title).font(.plex(15)).frame(minHeight: 44)
+      }
+    }
   }
 }
 
@@ -142,7 +182,7 @@ struct PublishExtras: View {
 
 extension ReplyRule {
   /// What it answers.
-  var name: String { keyword.isEmpty ? "أي كومنت" : answersAll ? "«\(keyword)» وأي كومنت" : "«\(keyword)»" }
+  var name: String { keyword.isEmpty ? "أي كومنت" : answersAll ? "«\(keyword)» وأي كومنت" : answers == .similar ? "«\(keyword)» وشبهها" : "«\(keyword)»" }
 }
 
 extension Post {

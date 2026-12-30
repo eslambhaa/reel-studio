@@ -161,14 +161,14 @@ struct RuleForm {
   var keyword = ""
   var link = ""
   var followersOnly = true
-  var answersAll = false
+  var answers = ReplyRule.Answers.word
 
   init() { id = UUID() }
 
   init(_ rule: ReplyRule) {
     (id, old) = (rule.id, rule)
     (keyword, link, followersOnly) = (rule.keyword, rule.link.absoluteString, rule.followersOnly)
-    answersAll = rule.answersAll
+    answers = rule.answers
     platform = rule.onlyPlatform ?? .instagram
   }
 
@@ -178,14 +178,14 @@ struct RuleForm {
 
   /// nil until it can be saved.
   var rule: ReplyRule? {
-    guard ReplyRule.isGood(keyword: keyword, answersAll: answersAll), let link = ReplyLink.parse(link) else { return nil }
+    guard ReplyRule.isGood(keyword: keyword, answersAll: answers == .any), let link = ReplyLink.parse(link) else { return nil }
     if var rule = old {
       (rule.keyword, rule.link, rule.followersOnly) = (keyword, link, followersOnly)
-      rule.answersAll = answersAll
+      rule.answers = answers
       return rule
     }
     return post.map {
-      ReplyRule(id: id, title: $0.title, keyword: keyword, answersAll: answersAll, link: link, followersOnly: followersOnly, mediaIDs: platform == .instagram ? [$0.id] : [],
+      ReplyRule(id: id, title: $0.title, keyword: keyword, answers: answers, link: link, followersOnly: followersOnly, mediaIDs: platform == .instagram ? [$0.id] : [],
         videoIDs: platform == .youtube ? [$0.id] : [], pageIDs: platform == .facebook ? [$0.id] : [])
     }
   }

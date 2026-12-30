@@ -84,7 +84,7 @@ struct ReelView: View {
             SwitchRow(
               title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول",
               isOn: $editor.draft.reel.followersOnly)
-            EveryCommentRow(isOn: $editor.draft.reel.answersAll)
+            AnswersRow(answers: $editor.draft.reel.answers, keyword: editor.draft.reel.replyKeyword ?? "")
           }
           }
           .disabled(editor.isLocked)

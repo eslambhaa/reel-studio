@@ -36,7 +36,7 @@ struct NewReelView: View {
             SwitchRow(
               title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول",
               isOn: $new.draft.reel.followersOnly)
-            EveryCommentRow(isOn: $new.draft.reel.answersAll)
+            AnswersRow(answers: $new.draft.reel.answers, keyword: new.draft.reel.replyKeyword ?? "")
           }
           Card("ينزل فين وإمتى", .calendar) {
             TimeField(date: $new.draft.scheduledAt, now: model.now, best: model.bestTime.next(after: model.now))

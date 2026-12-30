@@ -175,5 +175,10 @@ enum Schema {
     ) STRICT;
 
     """#,
+    #"""
+    -- `answers_all` can be 2: a word like the reel's. Nothing changes in the file, and still an app that does not know this must
+    -- not open it: it would take the 2 for any comment, and answer everybody.
+
+    """#,
   ]
 }

@@ -48,7 +48,7 @@ private func sharedCases() throws -> [Case] {
       var reel = Reel(
         title: item.title ?? "ر", videoPath: "v", caption: item.caption, replyKeyword: item.keyword,
         replyLink: item.link)
-      reel.answersAll = item.answersAll ?? false
+      reel.answers = item.answersAll == true ? .any : .word
       reel.firstComment = item.firstCommentLength.map { String(repeating: "س", count: $0) }
       let draft = ReelDraft(
         reel: reel, platforms: item.platforms, scheduledAt: item.minutesFromNow.map { now.addingTimeInterval($0 * 60) })

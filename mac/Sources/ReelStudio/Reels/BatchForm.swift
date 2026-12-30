@@ -67,7 +67,7 @@ final class BatchForm {
     draft.reel.replyKeyword = shared.reel.replyKeyword
     draft.reel.replyLink = ReplyLink.parse(linkText)
     draft.reel.followersOnly = shared.reel.followersOnly
-    draft.reel.answersAll = shared.reel.answersAll && draft.reel.replyLink != nil
+    draft.reel.answers = draft.reel.replyLink == nil ? .word : shared.reel.answers
     (draft.platforms, draft.scheduledAt) = (shared.platforms, date)
     return draft
   }

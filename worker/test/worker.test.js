@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
-import service, { matches, sweep } from "../worker.js";
+import service, { matches, resembles, sweep } from "../worker.js";
 import { D1, refusal } from "./cloudflare.js";
 
 const ID = "3F2504E0-4F89-41D3-9A0C-0305E82C3301", ID2 = "3F2504E0-4F89-41D3-9A0C-0305E82C3302";
@@ -620,6 +620,15 @@ test("whoever is forgotten leaves nothing behind, not even their number", async 
   await send("DELETE", "/person?username=fan");
   assert.equal(theirs(), 0);
   assert.ok(!env.DB.dump().includes('"fan"'));
+});
+
+test("the shared examples of a word and of one like it", () => {
+  for (const { keyword, text, exact, similar } of JSON.parse(readFileSync(new URL("../../shared/cases/words.json", import.meta.url)))) {
+    assert.equal(matches(keyword, text), exact, `${keyword} | ${text}`);
+    assert.equal(resembles(keyword, text), similar, `like ${keyword} | ${text}`);
+  }
+  assert.equal(resembles("", "موقع"), false);
+  assert.equal(resembles("موقع", "م".repeat(2200)), false);
 });
 
 test("a reel can answer any comment, once for each person", async () => {

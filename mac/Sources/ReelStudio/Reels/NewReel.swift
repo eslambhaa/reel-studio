@@ -33,7 +33,6 @@ final class NewReel {
     draft = ReelDraft(
       reel: Reel(title: idea?.title ?? "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
       platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
-    draft.reel.answersAll = Extra.everyComment.isOn(defaults)
   }
 
   /// One that is saved, to change anything in it.
@@ -107,8 +106,7 @@ final class NewReel {
       (reel.coverPath, reel.captions) = (draft.reel.coverPath, draft.reel.captions)
       let comment = draft.reel.firstComment
       reel.firstComment = comment?.allSatisfy(\.isWhitespace) == false ? comment : nil
-      // Turned on for every reel, and this one has no file to send or does not go there.
-      reel.answersAll = draft.reel.answersAll && link != nil
+      reel.answers = link == nil ? .word : draft.reel.answers  // without a file there is nothing to answer with
       // One that cannot be read is only a missing cover.
       if reel.coverPath == nil, let cover { reel.coverPath = try? await library.media.setCover(cover, of: id) }
       do {
