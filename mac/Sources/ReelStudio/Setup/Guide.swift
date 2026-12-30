@@ -6,6 +6,8 @@ enum Guide: String, CaseIterable {
   case instagram, replies
   /// The page on Instagram's app, and on one of its own.
   case shared, facebook
+  /// The page's signals, which have an address of their own at Meta.
+  case pageReplies
 
   var place: Platform { self == .instagram || self == .replies ? .instagram : .facebook }
 
@@ -20,7 +22,7 @@ enum Guide: String, CaseIterable {
     /// Chosen or turned on at Meta, by its own names, for who cannot see the picture.
     var names: [String] = []
   }
-  enum Page { case creation, basic, roles, invites, configuration, login, useCases, page, messages, back, publish }
+  enum Page { case creation, basic, roles, invites, configuration, login, useCases, page, messages, back, publish, messenger, pageSettings }
   enum Copy { case connected, webhook, word, privacy }
   enum End: Equatable { case done(String), address, secret, link }
 
@@ -29,12 +31,14 @@ enum Guide: String, CaseIterable {
     let path: String
     switch page {
     case .invites: return URL(string: "https://www.instagram.com/accounts/manage_access/")!
+    case .pageSettings: return URL(string: "https://www.facebook.com/settings/?tab=how_people_find_and_contact_you")!
     case .creation: return URL(string: "https://developers.facebook.com/apps/creation/")!
     case .basic: path = "settings/basic/"
     case .roles: path = "roles/roles/"
     case .configuration: path = "create-login-configuration/"
     case .page: path = "use_cases/customize/?use_case_enum=PAGES_API"
     case .messages: path = "use_cases/customize/?use_case_enum=FACEBOOK_MESSAGING"
+    case .messenger: path = "use_cases/customize/messenger_api_settings/?use_case_enum=FACEBOOK_MESSAGING"
     case .login: path = "use_cases/customize/Unified-Login-API-Setup/?use_case_enum=INSTAGRAM_BUSINESS"
     case .useCases: path = "use_cases/"
     case .back: path = "business-login/settings/"
@@ -82,6 +86,14 @@ enum Guide: String, CaseIterable {
         Screen(id: "fields", title: "افتح الزرار قدام التلاتة دول", detail: "من الجدول اللي تحت، لحد ما يتكتب Subscribed.", end: .done("فتحتهم"), names: ["comments", "messages", "messaging_postbacks"]),
         publish,
       ]
+    case .pageReplies:
+      return [
+        Screen(id: "pageWebhook", title: "افتح السهم، والصق العنوان في أول خانة", detail: "لو فيها عنوان قديم، امسحه. الجديد بيتنسخ لوحده.", page: .messenger, copy: .webhook, end: .done("لصقته")),
+        Screen(id: "pageWord", title: "الصق كلمة التأكيد في اللي تحتها", detail: "وبعدها دوس Verify and save.", copy: .word, end: .done("حفظتهم")),
+        Screen(id: "pageFields", title: "افتح الزرار قدام التلاتة دول", detail: "من الجدول اللي تحت في نفس الصفحة، لحد ما يتكتب Subscribed.", end: .done("فتحتهم"), names: ["feed", "messages", "messaging_postbacks"]),
+        Screen(id: "pageMessages", title: "اسمح للناس تبعت رسايل لصفحتك", detail: "ادخل بصفحتك الأول من صورتك اللي فوق. من غيره فيسبوك بيرفض يوصّل الملف.", page: .pageSettings, end: .done("مفتوح"),
+          names: ["Allow people to message your Page"]),
+      ]
     case .shared:
       return [
         Screen(id: "add", title: "دوس Add use cases", detail: "عشان نضيف فيسبوك لنفس تطبيقك.", page: .useCases, end: .done("فتحتها")),
@@ -102,7 +114,7 @@ extension MetaLogin {
 
   /// The service has this very app from the last time, so only the button is needed.
   func isKnown(_ guide: Guide, apps: [Platform: String], instagrams: String?) -> Bool {
-    guard guide != .replies, let known = apps[guide.place] else { return false }
+    guard guide != .replies, guide != .pageReplies, let known = apps[guide.place] else { return false }
     if guide == .shared { return known == instagrams }
     if guide == .facebook && hasOwnApp == true && known == instagrams { return false }  // it moves to another
     return numbers["\(guide.place.rawValue) app"] ?? known == known
@@ -142,10 +154,10 @@ extension MetaLogin {
   }
 
   /// All of Meta's screens for the signals, from the first.
-  func restartReplies() {
-    repliesAsked = nil
-    shown[.replies] = nil
-    done = done.filter { !$0.key.hasPrefix(Guide.replies.rawValue) }
+  func restart(_ guide: Guide) {
+    if guide == .replies { repliesAsked = nil }
+    shown[guide] = nil
+    done = done.filter { !$0.key.hasPrefix("\(guide.rawValue) ") }
   }
 
   /// The screens after the address were done for another app.
@@ -168,6 +180,9 @@ extension MetaLogin {
 
   /// To where a refusal is put right.
   func goBack(to end: Guide.End, _ guide: Guide) { shown[guide] = guide.screens.firstIndex { $0.end == end }.map { ($0, false) } }
+
+  /// Only that screen, and then on from where it was.
+  func goBack(to id: String, _ guide: Guide) { shown[guide] = guide.screens.firstIndex { $0.id == id }.map { ($0, false) } }
 
   /// Checked at once. nil: taken. `known`: the app the service has, when only the secret is typed again.
   func paste(_ text: String, for end: Guide.End, _ place: Platform, known: String?, _ service: ReplyService?) async -> String? {

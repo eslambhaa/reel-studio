@@ -50,7 +50,7 @@ struct ExtrasCard: View {
           Text(text).font(.plex(13)).foregroundStyle(.token(.muted))
         } else {
           WarningRow(text: text)
-          if [.needsPermission, .needsMessages, .unheard].contains(model.replies.facebook) { FacebookReplySteps(model: model) }
+          if model.needsPageSignals { Button(Replies.State.Fix.pageSignals.title) { Task { await model.open(.pageSignals) } }.buttonStyle(QuietButton()) }
           if [.needsService, .needsInstagram, .needsPage, .needsPermission, .expired].contains(model.replies.facebook) {
             Button("افتح الحسابات") { Task { await model.show(.accounts) } }.buttonStyle(QuietButton())
           }
@@ -85,31 +85,6 @@ private struct ExtraSwitch: View {
   var body: some View { SwitchRow(title: extra.title, detail: extra.detail, isOn: $isOn) }
 }
 
-/// What Meta wants before it tells the service about a page's comments. On the app the user already made for Instagram.
-struct FacebookReplySteps: View {
-  let model: AppModel
-
-  var body: some View {
-    Steps(Self.steps)
-    if let forMeta = model.replies.forMeta {
-      CopyRow(title: "عنوان الإشعارات", value: forMeta.webhook)
-      CopyRow(title: "كلمة التأكيد", value: forMeta.word, isSecret: true)
-      CopyRow(title: "عنوان سياسة الخصوصية", value: forMeta.privacy)
-    }
-    Button("افتح تطبيقاتك") { NSWorkspace.shared.open(SetupLinks.meta) }.buttonStyle(QuietButton())
-  }
-
-  static let steps = [
-    "افتح تطبيقك عند Meta. من Use cases ضيف Engage with customers on Messenger from Meta، ودوس Customize.",
-    "ضيف الصلاحيات دي: pages_messaging وpages_manage_metadata. ومن Manage everything on your Page ضيف pages_manage_engagement وpages_read_user_content.",
-    "من Webhooks اختار Page، والصق العنوان وكلمة التأكيد اللي تحت، ودوس Verify and save. وبعدها دوس Subscribe قدام feed وmessages وmessaging_postbacks.",
-    "من App settings ثم Basic الصق عنوان سياسة الخصوصية اللي تحت واحفظ. وبعدها من Publish انشر التطبيق. من غير النشر فيسبوك مش بيبلّغ بالكومنت أول ما يتكتب.",
-    "من إعدادات صفحتك على فيسبوك افتح How people find and contact you، وشغّل Allow people to message your Page.",
-    "من صفحة الحسابات دوس «اربطه تاني» قدام فيسبوك، ووافق. كده الصلاحيات الجديدة بتوصل.",
-    "اكتب كومنت تجربة على ريل في الصفحة من حساب غير حسابك. أول ما يوصل، السطر ده هيتغيّر لـ «شغالة».",
-  ]
-}
-
 extension Replies.FacebookState {
   var text: String? {
     switch self {
@@ -117,11 +92,11 @@ extension Replies.FacebookState {
     case .needsService: "ردود فيسبوك محتاجة خدمتك تكون شغالة وآخر نسخة. شغّلها من صفحة الحسابات."
     case .needsInstagram: "ردود فيسبوك محتاجة المفتاح السري لتطبيق الصفحة. اربط إنستجرام على نفس التطبيق، أو اربط الصفحة تاني من صفحة الحسابات."
     case .needsPage: "ردود فيسبوك محتاجة صفحتك تكون مربوطة. اربطها من صفحة الحسابات."
-    case .needsPermission: "ردود فيسبوك ناقصها صلاحيات عند Meta. اعمل الخطوات دي:"
-    case .needsMessages: "فيسبوك رافض يبعت رسايل للي بيكتبوا. من إعدادات صفحتك افتح How people find and contact you، وشغّل Allow people to message your Page. ولو شغالة، راجع صلاحية pages_messaging:"
+    case .needsPermission: "ردود فيسبوك ناقصها صلاحيات عند Meta. اربط الصفحة تاني من صفحة الحسابات، ووافق على كل الصلاحيات."
+    case .needsMessages: "فيسبوك رافض يبعت رسايل للي بيكتبوا. اسمح برسايل صفحتك. ولو مسموح بيها، اربط الصفحة تاني من صفحة الحسابات."
     case .expired: "ربط الصفحة انتهى. اربطها تاني من صفحة الحسابات."
     case .offline: "خدمتك مش قادرة توصل لفيسبوك. بتجرّب تاني لوحدها."
-    case .unheard: "فيسبوك لسه ما بلّغش خدمتك بأي كومنت، فالزراير مش هتشتغل ومش هنرد على حد. راجع الخطوات دي:"
+    case .unheard: "فيسبوك لسه ما بلّغش خدمتك بأي كومنت، فالزراير مش هتشتغل ومش هنرد على حد."
     case .on: "ردود فيسبوك شغالة."
     }
   }

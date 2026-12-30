@@ -78,7 +78,7 @@ struct AccountsView: View {
   @State private var dropping: Platform?
   @State private var failure: String?
 
-  private enum Form { case service, instagram, signals, facebook, youtube }
+  private enum Form { case service, instagram, signals, facebook, pageSignals, youtube }
   private var replies: Replies { model.replies }
   private var needsService: Bool { [.notInstalled, .stopped(.keys), .stopped(.notOurs)].contains(replies.state) }
 
@@ -92,7 +92,8 @@ struct AccountsView: View {
         if line.platform != .instagram { Rectangle().fill(.token(.border)).frame(height: 1) }
         row(line.platform.icon, line.platform.title, line.detail, line.badge) { actions(line) }
         form(line.platform)
-        if line.platform == .instagram, model.needsSignals, open != .instagram { signals }
+        if line.platform == .instagram, model.needsSignals, open != .instagram { signals(.instagram) }
+        if line.platform == .facebook, model.needsPageSignals, open != .facebook { signals(.facebook) }
       }
     }
     .disabled(isWorking)
@@ -108,7 +109,7 @@ struct AccountsView: View {
       .onChange(of: model.wantedForm, initial: true) {
         guard let wanted = model.wantedForm else { return }
         serviceFor = nil
-        open = switch wanted { case .install: .service; case .connect: .instagram; case .signals: .signals; case .facebook: .facebook }
+        open = switch wanted { case .install: .service; case .connect: .instagram; case .signals: .signals; case .facebook: .facebook; case .pageSignals: .pageSignals }
         if wanted == .connect, replies.state == .stopped(.wrongSecret) { model.metaLogin.goBack(to: .secret, .instagram) }
         model.wantedForm = nil
       }
@@ -164,18 +165,19 @@ struct AccountsView: View {
     }
   }
 
-  @ViewBuilder private var signals: some View {
-    if open == .signals {
-      ConnectGuide(model: model, store: store, place: .instagram, isReplies: true, onCancel: { open = nil }) { open = nil }
+  @ViewBuilder private func signals(_ platform: Platform) -> some View {
+    let form = platform == .instagram ? Form.signals : .pageSignals
+    if open == form {
+      ConnectGuide(model: model, store: store, place: platform, isReplies: true, onCancel: { open = nil }) { open = nil }
     } else {
       HStack(spacing: 14) {
         VStack(alignment: .leading, spacing: 0) {
-          Text("شغّل الردود التلقائية").font(.plex(15, .semibold))
-          Text("كام خطوة كمان، وقت ما تحب. النشر شغال من غيرهم.").font(.plex(13)).foregroundStyle(.token(.muted))
+          Text(platform == .instagram ? "شغّل الردود التلقائية" : "شغّل ردود فيسبوك").font(.plex(15, .semibold))
+          Text(platform == .instagram ? "كام خطوة كمان، وقت ما تحب. النشر شغال من غيرهم." : "4 شاشات وتجربة. النشر شغال من غيرها.").font(.plex(13)).foregroundStyle(.token(.muted))
         }
         .accessibilityElement(children: .combine)
         Spacer(minLength: 0)
-        Button("شغّلها") { toggle(.signals) }.buttonStyle(PrimaryButton())
+        Button("شغّلها") { Task { platform == .instagram ? toggle(.signals) : await model.open(.pageSignals) } }.buttonStyle(PrimaryButton())
       }
       .padding(.vertical, 8)
     }

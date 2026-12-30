@@ -304,9 +304,16 @@ final class AppModel {
     return !isSubscribed || metaLogin.repliesAsked != replies.signalsKey
   }
 
+  /// The same for the page, where answering is turned on apart.
+  var needsPageSignals: Bool { [.unheard, .needsMessages].contains(replies.facebook) }
+
   /// To where something is put right: the guide until Instagram was connected once, and then the accounts page.
   func open(_ fix: Replies.State.Fix) async {
-    if fix == .signals { metaLogin.restartReplies() }  // nothing has come since, so they are gone through again
+    if fix == .signals { metaLogin.restart(.replies) }  // nothing has come since, so they are gone through again
+    if fix == .pageSignals {
+      metaLogin.restart(.pageReplies)
+      if replies.facebook == .needsMessages { metaLogin.goBack(to: "pageMessages", .pageReplies) }
+    }
     // Only while the guide stands at that very step: it never goes back to one that is over.
     let isInGuide =
       switch (fix, setup.current) {

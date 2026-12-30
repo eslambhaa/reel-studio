@@ -18,20 +18,25 @@ struct ConnectGuide: View {
   @State private var isOldService = false
 
   private var login: MetaLogin { model.metaLogin }
-  private var connected: String { isReplies ? model.replies.signalsKey : model.replies.forMeta?.connected ?? "" }
+  private var isPageReplies: Bool { isReplies && place == .facebook }
+  /// The page may be on an app of its own.
+  private var pageApp: String? { model.replies.apps[.facebook] ?? instagrams }
+  private var connected: String {
+    isPageReplies ? "\(model.replies.forMeta?.connected ?? "") \(pageApp ?? "")" : isReplies ? model.replies.signalsKey : model.replies.forMeta?.connected ?? ""
+  }
   private var instagrams: String? { model.replies.instagramApp }
-  private var guide: Guide { isReplies ? .replies : login.guide(place, apps: model.replies.apps, instagrams: instagrams) }
+  private var guide: Guide { isPageReplies ? .pageReplies : isReplies ? .replies : login.guide(place, apps: model.replies.apps, instagrams: instagrams) }
   private var isShared: Bool { guide == .shared }
   private var isKnown: Bool { login.isKnown(guide, apps: model.replies.apps, instagrams: instagrams) }
   /// What the service has from the last time. Not Instagram's, for a page that moves to an app of its own.
   private var known: String? { guide == .facebook && login.hasOwnApp == true && model.replies.apps[.facebook] == instagrams ? nil : model.replies.apps[place] }
-  private var number: String? { isReplies || isShared ? instagrams : login.numbers["\(place.rawValue) app"] ?? known }
+  private var number: String? { isPageReplies ? pageApp : isReplies || isShared ? instagrams : login.numbers["\(place.rawValue) app"] ?? known }
   private var at: Int { login.at(guide, connected, known: isKnown) }
 
   var body: some View {
     let (screens, at) = (guide.screens, at)
     VStack(alignment: .leading, spacing: 16) {
-      if !isFloating, place == .facebook, instagrams != nil {
+      if !isFloating, !isReplies, place == .facebook, instagrams != nil {
         HStack(spacing: 12) {
           Text("التطبيق عند Meta:").font(.plex(13)).foregroundStyle(.token(.muted))
           Choices(options: [false, true], choice: Binding(get: { !isShared }, set: { login.hasOwnApp = $0 }), title: { $0 ? "تطبيق تاني" : "نفس تطبيق إنستجرام" }, isSmall: true)
@@ -39,7 +44,7 @@ struct ConnectGuide: View {
       }
       stages(at, of: screens.count)
       Group {
-        if at < screens.count { screen(screens[at], at) } else { last }
+        if at < screens.count { screen(screens[at], at) } else if isPageReplies { trial } else { last }
       }
       .id("\(guide.rawValue) \(at)").transition(.opacity)
       if !isReplies { ConnectStatus(model: model, store: store, place: place, onDone: finish) }
@@ -54,6 +59,7 @@ struct ConnectGuide: View {
     }
     .selectionMotion(at)
     .onChange(of: at) { (text, failure, login.opened) = ("", nil, nil) }
+    .onChange(of: model.replies.facebook) { if isPageReplies, model.replies.facebook == .on { finish() } }
   }
 
   private func stages(_ at: Int, of count: Int) -> some View {
@@ -192,6 +198,34 @@ struct ConnectGuide: View {
     }
   }
 
+  /// Facebook is heard only when somebody writes, so the last thing is a comment. It closes by itself then.
+  private var trial: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text("جرّب بكومنت من حساب تاني").font(.plex(isFloating ? 18 : 22, .semibold)).accessibilityAddTraits(.isHeader)
+        Text("على أي ريل في صفحتك. أول ما يوصل، الشاشة دي هتقفل لوحدها.").font(.plex(15)).foregroundStyle(.token(.muted))
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      if model.replies.facebook != .unheard, let text = model.replies.facebook.text { WarningRow(text: text) }
+      HStack(spacing: 10) {
+        ProgressView().controlSize(.small)
+        Text("مستنيين أول كومنت").font(.plex(15)).foregroundStyle(.token(.muted))
+      }
+      .accessibilityElement(children: .combine)
+      HStack(spacing: 12) {
+        Button("افتح فيسبوك") { login.open(URL(string: "https://www.facebook.com/")!) }.buttonStyle(QuietButton())
+        Spacer(minLength: 0)
+        Button("ارجع") { login.walk(from: guide.screens.count - 1, guide, connected) }.buttonStyle(QuietButton())
+      }
+    }
+    .task {
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(10))
+        if !Task.isCancelled { await model.replies.refresh(in: store) }
+      }
+    }
+  }
+
   private func listen() {
     isWorking = true
     Task {
@@ -219,6 +253,7 @@ extension Guide {
     case .instagram, .facebook: [("تطبيقك", 0, 5), ("بياناته", 5, count - 5), ("الموافقة", count, 0)]
     case .shared: [("صلاحياته", 0, 4), ("النشر", 4, count - 4), ("الموافقة", count, 0)]
     case .replies: [("الإشعارات", 0, 3), ("النشر", 3, count - 3)]
+    case .pageReplies: [("الإشعارات", 0, 3), ("الرسايل", 3, count - 3), ("التجربة", count, 0)]
     }
   }
 }
