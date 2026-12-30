@@ -223,7 +223,7 @@ test("the sweep finds what the webhook missed, ten at a time, and carries on nex
   assert.deepEqual(calls.map((c) => c.path), ["100/media"], "nothing changed, nothing read");
   calls.length = 0;
   await sweep(env, new Date(+now + 100 * 60_000));
-  assert.equal(calls.length, 3, "once an hour it looks anyway: one deleted and one new leave the same count");
+  assert.equal(calls.length - chats(), 3, "once an hour it looks anyway: one deleted and one new leave the same count");
 });
 
 test("between checks it asks Instagram nothing", async () => {
@@ -669,4 +669,135 @@ test("answers on other platforms do not hide that Instagram refuses", async () =
   ig.answer = () => null;
   await sweep(env, now);
   assert.equal((await read("GET", "/status")).problem, "permission");
+});
+
+// ---- Presses nobody told us about
+
+const at = (minutes) => new Date(+now + minutes * 60_000);
+const said = (who, minutes, message, title) => ({ id: `${who}${minutes}`, created_time: at(minutes).toISOString().replace(".000Z", "+0000"), from: who === "us" ? { id: "100", username: "creator" } : { id: who === "fan" ? "7" : "8", username: who },
+  message, ...(title ? { attachments: { data: [{ generic_template: { title: "x", cta: [{ title, type: title === texts.finalButton ? "web_url" : "postback" }] } }] } } : {}) });
+const opening = (minutes) => said("us", minutes, "", texts.openingButton), press = (minutes, who = "fan") => said(who, minutes, texts.openingButton);
+const chats = () => calls.filter((c) => c.path === "100/conversations").length;
+const files = () => messages().filter((c) => JSON.stringify(c.body).includes(LINK)).map((c) => c.body.recipient.id);
+const logs = (username, result, minutes, reel = ID) => env.DB.sqlite.prepare("INSERT INTO log (reel, username, text, result, at) VALUES (?, ?, '', ?, ?)").run(reel, username, result, at(minutes).toISOString());
+/// `list`: chats, each oldest first. Instagram gives the newest first. The service has just answered the fan's comment.
+async function opened(list, patch) {
+  await ready(undefined, patch);
+  ig.media = [{ id: "17900000000000001", comments_count: 1 }];
+  ig.comments["17900000000000001"] = [written("c1", 5)];
+  ig.follows = true;
+  ig.answer = (c) => (c.path === "100/conversations" ? Response.json({ data: list.map((m) => ({ id: "t", messages: { data: [...m].reverse() } })) }) : null);
+  await sweep(env, now);
+  assert.deepEqual([messages().length, chats()], [1, 0]);
+}
+
+for (const host of ["graph.instagram.com", "graph.facebook.com"]) {
+  test(`a press nobody told us about gets its answer, once: ${host}`, async () => {
+    const chat = [opening(0), press(1)];
+    await opened([chat], { host });
+    await sweep(env, at(5));
+    assert.deepEqual(files(), ["7"]);
+    assert.deepEqual(await results(), ["sent", "file_sent"]);
+    assert.equal(calls.find((c) => c.path === "100/conversations").host, host);
+    chat.push(said("us", 5, "", texts.finalButton));
+    for (const minutes of [10, 30, 120, 480, 1380]) await sweep(env, at(minutes));
+    assert.equal(messages().length, 2);
+  });
+}
+
+test("Meta tells us after all, when it was answered already: no second file", async () => {
+  await opened([[opening(0), press(1)]]);
+  await sweep(env, at(5));
+  const claim = env.DB.sqlite.prepare("SELECT comment_id, at FROM claims WHERE comment_id LIKE 'f:%'").get();  // two minutes go by
+  env.DB.sqlite.prepare("UPDATE claims SET at = ? WHERE comment_id = ?").run(new Date(new Date(claim.at) - 120_000).toISOString(), claim.comment_id);
+  await event(tap());
+  assert.deepEqual(files(), ["7"]);
+});
+
+test("any button of ours counts, whatever they or the user wrote around it", async () => {
+  const gate = said("us", 1.1, "", texts.gateButton), again = said("fan", 2, texts.gateButton);
+  for (const [chat, minutes] of [
+    [[opening(0), press(1), gate, again], 6],
+    [[opening(0), press(1), said("fan", 2, "فين الملف؟")], 6],
+    [[opening(0), press(1), gate, press(2)], 6],  // the first button again
+    [[opening(0), said("us", 1, "أهلا"), press(2)], 6],  // the user wrote something before the press
+  ]) {
+    env.DB = new D1();
+    await opened([chat]);
+    logs("fan", "asked_to_follow", 1.1);
+    await sweep(env, at(minutes));
+    assert.deepEqual(files(), ["7"], JSON.stringify(chat.map((m) => m.id)));
+  }
+});
+
+test("a request to follow is waited for on its own time", async () => {
+  await opened([[opening(0), press(540), said("us", 540.1, "", texts.gateButton), said("fan", 541, texts.gateButton)]]);
+  logs("fan", "asked_to_follow", 540.1);
+  for (let minutes = 5; minutes <= 550; minutes += 5) await sweep(env, at(minutes));
+  assert.deepEqual(files(), ["7"], "not at the next look after the first message, hours later");
+});
+
+test("nobody waiting costs nothing: a few looks after a message, then none, and no look writes", async () => {
+  await opened([[opening(0)]]);
+  const looks = [], claims = () => env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM claims").get().n, before = claims();
+  for (let minutes = 5; minutes <= 60 * 72; minutes += 5) { const n = chats(); await sweep(env, at(minutes)); if (chats() > n) looks.push(minutes); }
+  assert.deepEqual(looks, [5, 30, 120, 480, 1380, 2760]);
+  assert.deepEqual([messages().length, claims(), (await results()).length], [1, before, 1]);
+});
+
+test("only a press on our own button, that waited and is not too old, is answered", async () => {
+  for (const [chat, minutes = 5] of [
+    [[opening(0), said("fan", 1, "شكرا")]],
+    [[opening(0), press(4)]],  // the webhook gets its chance first
+    [[opening(0), press(1), said("us", 2, "اتفضل")]],  // the user answered by hand
+    [[said("us", 0, "", texts.finalButton), press(1)]],
+    [[press(1)]],
+    [[opening(0), press(1, "stranger")]],  // the service never wrote to them
+    [[opening(-60), press(1)]],  // the same words, sent by another tool
+    [[opening(0), press(1)], 1385],  // Meta takes nothing a day later
+    [[]],
+  ]) {
+    env.DB = new D1();
+    await opened([chat]);
+    await sweep(env, at(minutes));
+    assert.deepEqual([chats(), messages().length], [1, 1], JSON.stringify(chat.map((m) => m.id)));
+  }
+});
+
+test("the reel is the one the button was for", async () => {
+  const OTHER = "https://example.com/other";
+  await opened([[said("us", -30, "", "زرار قديم"), opening(0), said("fan", 1, "زرار قديم")]]);
+  await send("PUT", "/rules", { texts, reels: [reel(), reel({ id: ID2, link: OTHER, mediaIds: ["2"] })] });
+  logs("fan", "sent", -30, ID2);
+  await sweep(env, at(5));
+  assert.equal(messages().length, 2);
+  assert.ok(JSON.stringify(messages()[1].body).includes(OTHER));
+});
+
+test("who cannot be answered is tried three times, and keeps nobody else waiting", async () => {
+  const blocked = ["a", "b", "c", "d", "e"].map((n) => [opening(0), said(n, 1, texts.openingButton)]);
+  for (const c of blocked) c[1].from.id = String(20 + blocked.indexOf(c));
+  await opened([...blocked, [opening(0), press(1)]]);
+  for (const c of blocked) logs(c[1].from.username, "sent", 0);
+  const list = ig.answer;
+  ig.answer = (c) => (c.path.endsWith("/messages") && c.body.recipient.id !== "7" ? refusal(551) : c.query.get("fields")?.includes("is_user_follow") && c.path !== "7" ? refusal(100) : list(c));
+  for (let minutes = 5; minutes <= 300; minutes += 5) { logs(`new${minutes}`, "sent", minutes - 5); await sweep(env, at(minutes), 4); }
+  assert.ok(files().includes("7"));
+  assert.equal((await results()).filter((r) => r === "failed").length, 15);
+});
+
+test("whatever goes wrong with the chats, the comments go on, and the look is made again if it may work", async () => {
+  await opened([[opening(0), press(1)]]);
+  const list = ig.answer;
+  for (const [minutes, broken] of [[5, () => refusal(10, 403)], [30, () => Response.json({ data: null })], [120, () => Response.json({ data: [null] })]]) {
+    ig.answer = (c) => (c.path === "100/conversations" ? broken() : null);
+    await sweep(env, at(minutes));
+    const status = await read("GET", "/status");
+    assert.deepEqual([status.problem, status.lastCheck], [null, at(minutes).toISOString()]);
+  }
+  ig.answer = (c) => (c.path === "100/conversations" ? refusal(2, 500) : null);
+  await sweep(env, at(480));
+  ig.answer = list;
+  await sweep(env, at(485));
+  assert.deepEqual(files(), ["7"]);
 });

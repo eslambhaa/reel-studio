@@ -1,12 +1,13 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 20;
+const VERSION = 21;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const CHECK_EVERY = 5 * MINUTE;  // the clock ticks every minute; Instagram is asked only this often
 const SETTLED = 3 * MINUTE;  // the webhook gets its chance first
+const LOOKS = [5 * MINUTE, 30 * MINUTE, 2 * HOUR, 8 * HOUR, 23 * HOUR, 46 * HOUR];  // after a message with a button: was it pressed, and nobody told us?
 const SENDS = 10;  // comments answered in one run, 2 requests each
 const PAGES = 4;  // of 50 comments, for one reel in one run. The next run goes on from there
 const REELS_READ = 5;
@@ -27,6 +28,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS claims (comment_id TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL, about TEXT)",
   "CREATE INDEX IF NOT EXISTS claims_at ON claims (at)",
   "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, reel TEXT NOT NULL, username TEXT NOT NULL, text TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS log_at ON log (at)",
   "CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, reel TEXT NOT NULL, platform TEXT NOT NULL, attempt INTEGER NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, touched TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', video TEXT, cover TEXT, tries INTEGER NOT NULL DEFAULT 0, container TEXT, external_id TEXT, url TEXT, error TEXT, published_at TEXT, looked INTEGER NOT NULL DEFAULT 0, account TEXT, images TEXT, first_comment TEXT, commenting TEXT)",
   "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, platform TEXT NOT NULL, caption TEXT NOT NULL, permalink TEXT NOT NULL, at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS numbers (day TEXT NOT NULL, media TEXT NOT NULL, views INTEGER, reach INTEGER, saves INTEGER, shares INTEGER, likes INTEGER, comments INTEGER, PRIMARY KEY (day, media))",
@@ -318,22 +320,24 @@ async function deliver(env, account, rules, event) {
 
 /// The file, or the request to follow first. Whoever presses always gets an answer; only a double press is one press.
 /// `wrote`: they did not press, so both come once an hour: another account's automatic answer would go on forever.
-async function give(env, account, rules, reel, userId, wrote = false, saysSo = false) {
+/// `holds`: how long a press after this one is still the same one. `name`: known already, for when Instagram says nothing.
+async function give(env, account, rules, reel, userId, wrote = false, saysSo = false, { holds = 0, name = "" } = {}) {
   if (!/^\d{1,40}$/.test(userId)) return null;
-  let follows = !reel.followersOnly || saysSo, username = "";
+  let follows = !reel.followersOnly || saysSo, username = name;
   try {
     // The name also when the file is for everyone: the numbers count people, and someone can ask to be forgotten.
     const person = await graph(account, "GET", userId, { query: { fields: account.isPage ? "name" : "username,is_user_follow_business" } });
-    [follows, username] = [follows || person.is_user_follow_business === true, person.username || person.name || ""];
+    [follows, username] = [follows || person.is_user_follow_business === true, person.username || person.name || name];
   } catch { /* counted as not following: asked again, and the link stays safe */ }
   const db = await database(env), now = new Date(), again = new Date(+now - (wrote ? HOUR : 10_000)).toISOString(), key = `${follows ? "f" : "g"}:${userId}:${reel.id}`;
-  if ((follows || wrote) && !(await turn(db, key, now, again, username))) return null;
+  if ((follows || wrote) && !(await turn(db, key, new Date(+now + holds), again, username))) return null;
   let result = follows ? "file_sent" : "asked_to_follow";
   try {
     await say(env, account, { id: userId }, follows ? fileMessage(rules.texts, reel) : ask(rules.texts.gate, rules.texts.gateButton, reel, account.isPage ? "F" : "R"));
   } catch (error) {
     result = "failed";
-    if (error.notSent || error.forbidden || error.expired) await giveBack(db, key);  // it did not arrive, so they may ask again
+    // It did not arrive, so they may ask again. With `holds` the chat itself says whether it did.
+    if (error.notSent || error.forbidden || error.expired || holds) await giveBack(db, key);
   }
   await logged(db, reel.id, username, "", result).run();
   return result;
@@ -450,8 +454,41 @@ async function webhook(env, body, account, rules) {
   }
 }
 
-/// Meta does not always tell us about a comment, so this looks for the ones nobody answered. It cannot see who pressed
-/// a button: that comes by webhook only. null: it asked nothing, so the run is free for something else.
+/// Meta does not always tell us that a button was pressed either, and the person waits for a file that never comes. Asked
+/// only at LOOKS after a message of ours: with nobody waiting it costs one small read, and it writes nothing itself.
+/// The messages it answers are ours by their time in the log: the same account can have another tool.
+/// Returns whether that is done, or worth another try at the next check.
+/// shortcut: Instagram only, and its newest 25 chats. Facebook, once it is seen how it lists a press.
+async function lostPresses(env, account, rules, since, now, room) {
+  const db = await database(env), iso = (t) => new Date(t).toISOString();
+  const due = await db.prepare(`SELECT 1 AS yes FROM log WHERE result IN ('sent', 'asked_to_follow') AND (${LOOKS.map(() => "(at > ? AND at <= ?)").join(" OR ")}) LIMIT 1`)
+    .bind(...LOOKS.flatMap((wait) => [iso(since - wait), iso(+now - wait)])).first("yes");
+  if (!due) return true;
+  if (room < 1) return false;
+  const { data = [] } = await graph(account, "GET", `${account.userId}/conversations`,
+    { query: { platform: "instagram", fields: "messages.limit(8){created_time,from,message,attachments}", limit: "25" } });
+  const { results: rows } = await db.prepare("SELECT reel, username, result, at FROM log WHERE at > ? AND result IN ('sent', 'asked_to_follow', 'failed')").bind(iso(+now - 2 * DAY)).all();
+  const time = (m) => +new Date(m.created_time), isOurs = (m) => String(m.from?.id) === account.userId || m.from?.username === account.username;
+  const waiting = data.flatMap((chat) => {
+    const all = chat.messages?.data || [], last = all.findIndex(isOurs);  // newest first
+    for (const [i, press] of all.slice(0, Math.max(last, 0)).entries()) {
+      const own = rows.filter((r) => r.username && r.username === press.from?.username);
+      const buttons = all.slice(i).filter((m) => isOurs(m) && (m.attachments?.data || []).some((a) => (a.generic_template?.cta || []).some((b) => b.type === "postback" && b.title === press.message)));
+      const near = (m) => own.filter((r) => r.result !== "failed" && Math.abs(new Date(r.at) - time(m)) < 2 * MINUTE).sort((a, b) => Math.abs(new Date(a.at) - time(m)) - Math.abs(new Date(b.at) - time(m)))[0];
+      const about = buttons.map(near).find(Boolean), reel = about && rules.reels.find((r) => r.id === about.reel);
+      if (!reel) continue;
+      const age = now - time(press), tries = own.filter((r) => r.result === "failed" && new Date(r.at) > time(press)).length;
+      return age >= SETTLED && age < 23 * HOUR && tries < 3 ? [{ reel, id: String(press.from.id), name: press.from.username }] : [];
+    }
+    return [];
+  });
+  // Meta may still tell us, and the file is there already: for an hour that press is this one.
+  for (const { reel, id, name } of waiting.slice(0, room)) await give(env, account, rules, reel, id, false, false, { holds: HOUR, name });
+  return waiting.length <= room;
+}
+
+/// Meta does not always tell us about a comment, so this looks for the ones nobody answered, and then for the presses.
+/// null: it asked nothing, so the run is free for something else.
 export async function sweep(env, now = new Date(), sends = SENDS) {
   const [sealed, rules, saved, cleaned] = await settings(env, "connection", "rules", "check", "cleaned");
   // Every day, connected or not: the privacy page promises it.
@@ -497,6 +534,13 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
   } catch (error) {
     if (!(error instanceof GraphError)) throw error;
     state.problem = error.expired ? "expired" : "unreachable";
+  }
+  if (rules && state.problem !== "expired") {
+    // Whatever goes wrong here, the comments were read and that is kept.
+    try { if (await lostPresses(env, account, rules, new Date(state.looked || +now - DAY), now, sends - results.length)) state.looked = now.toISOString(); } catch (error) {
+      console.log(`presses: ${error.message}`);
+      if (!error.temporary && !error.expired) state.looked = now.toISOString();
+    }
   }
   await setSetting(env, "check", state);
   return results;

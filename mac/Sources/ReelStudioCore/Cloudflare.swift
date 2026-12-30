@@ -150,6 +150,12 @@ public struct Cloudflare: Sendable {
     }
     let main_module = "worker.js"
     let compatibility_date = "2026-12-01"
+    /// What the service says about its own failures, kept by Cloudflare. Without the requests: an address can hold a key.
+    struct Observability: Encodable {
+      struct Logs: Encodable { let enabled = true, invocation_logs = false }
+      let enabled = true, logs = Logs()
+    }
+    let observability = Observability()
     let bindings: [Binding]
   }
 
