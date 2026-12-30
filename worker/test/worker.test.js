@@ -105,26 +105,168 @@ test("an uncertain send is logged as failed and never repeated", async () => {
   assert.deepEqual(await results(), ["failed"]);
 });
 
-test("a message Meta turned away is tried again after a while, three times at most", async () => {
+const notices = () => calls.filter((c) => /\/(replies|comments)$/.test(c.path) && c.method === "POST" && c.body.message.includes("ما وصلتش"));
+/// One comment, turned away `times` times. Returns when the messages were tried, in minutes.
+async function turnedAway(times, { subcode = 2534023, auto = { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" }, minutesAgo = 5, patch, until = 26 * 60 } = {}) {
   await ready();
+  assert.equal((await send("PUT", "/rules", { texts, reels: [reel(patch)], auto })).status, 200);
   ig.media = [{ id: "17900000000000001", comments_count: 1 }];
-  ig.comments["17900000000000001"] = [written("c1", 5)];
-  let left = 1;
-  ig.answer = (c) => (c.path.endsWith("/messages") && left-- > 0 ? refusal(-1, 400, 2534023) : null);
-  const at = (minutes) => sweep(env, new Date(+now + minutes * 60_000));
-  await at(0); await at(5);
-  assert.equal(messages().length, 1, "not before ten minutes");
-  assert.deepEqual(await results(), [], "nothing is said while it is still being tried");
-  await at(15);
-  assert.deepEqual([messages().length, await results()], [2, ["sent"]]);
-  await at(120);
-  assert.equal(messages().length, 2);
+  ig.comments["17900000000000001"] = [written("c1", minutesAgo)];
+  const tries = []; let left = times, minutes = 0;
+  ig.answer = (c) => { if (!c.path.endsWith("/messages")) return null; tries.push(minutes); return left-- > 0 ? refusal(-1, 400, subcode) : null; };
+  for (; minutes <= until; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  return tries;
+}
 
-  ig.comments["17900000000000001"] = [written("c2", 5, "إضاءة", { id: "8", username: "other" })];
-  left = 99;
-  for (const minutes of [130, 145, 160, 215, 280, 400]) await at(minutes);
-  assert.equal(messages().length, 5, "three tries for c2");
-  assert.deepEqual(await results(), ["sent", "failed"]);
+test("a message Meta turned away is tried again, for half a day", async () => {
+  assert.deepEqual(await turnedAway(1), [0, 15], "not before ten minutes");
+  assert.deepEqual([await results(), notices().length], [["sent"], 0], "nothing is said while it may still work");
+  env.DB = new D1(); calls.length = 0;
+  assert.deepEqual(await turnedAway(4), [0, 15, 80, 265, 750]);
+  assert.deepEqual([await results(), notices().length], [["sent"], 1]);
+  env.DB = new D1(); calls.length = 0;
+  assert.equal((await turnedAway(99)).length, 5);
+  assert.deepEqual([await results(), notices().length], [["failed"], 1]);
+});
+
+test("whoever the message does not reach is told under the comment how to get the file, once", async () => {
+  await turnedAway(99, { until: 10 });
+  assert.equal(notices().length, 0);
+  env.DB = new D1();
+  await turnedAway(99, { until: 15 });
+  assert.deepEqual(notices().map((c) => [c.path, c.body.message]), [["c1/replies", "معلش، الرسالة ما وصلتش. ابعتلنا كلمة إضاءة في رسالة، والملف هيوصلك على طول."]]);
+  env.DB = new D1(); calls.length = 0;
+  assert.deepEqual(await turnedAway(99, { subcode: 2534025 }), [0], "Meta: this comment cannot have a message");
+  assert.deepEqual([await results(), notices().length], [["failed"], 1]);
+});
+
+test("a comment nobody reads again is still tried again", async () => {
+  await turnedAway(99, { minutesAgo: 23 * 60 });
+  assert.deepEqual([messages().length, await results(), notices().length], [5, ["failed"], 1], "past a day old");
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(99, { until: 0 });
+  ig.comments["17900000000000001"] = [];
+  calls.length = 0;
+  for (let minutes = 5; minutes <= 800; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.deepEqual([messages().length, await results()], [4, ["failed"]], "an answer to somebody else, or behind many others");
+  assert.ok(calls.filter((c) => c.path === "17900000000000001/comments").length < 20, "the reel is not read over and over for it");
+});
+
+test("whoever got the file meanwhile is left alone", async () => {
+  await turnedAway(2, { until: 20 });
+  assert.equal(notices().length, 1);
+  ig.follows = true;
+  await event({ entry: [{ id: "100", messaging: [{ sender: { id: "7" }, message: { mid: "m1", text: "إضاءة" } }] }] });
+  // The log is written at the real time, and this story is told in December.
+  env.DB.sqlite.prepare("UPDATE log SET at = ? WHERE result = 'file_sent'").run(new Date(+now + 25 * 60_000).toISOString());
+  const before = messages().length;
+  for (let minutes = 30; minutes <= 800; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.deepEqual([messages().length, await results()], [before, ["file_sent"]]);
+});
+
+test("told once, whatever Meta says in between, and however many comments they write", async () => {
+  await turnedAway(99, { until: 15 });
+  assert.equal(notices().length, 1);
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(613) : null);
+  await sweep(env, new Date(+now + 80 * 60_000));
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(-1, 400, 2534023) : null);
+  for (let minutes = 85; minutes <= 900; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.equal(notices().length, 1);
+
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(99, { until: 0, patch: { any: true } });
+  ig.comments["17900000000000001"] = ["c1", "c2", "c3"].map((id) => written(id, 5));
+  ig.media = [{ id: "17900000000000001", comments_count: 3 }];
+  for (let minutes = 5; minutes <= 900; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.equal(notices().length, 1);
+});
+
+test("a line that did not get written is written at the next no", async () => {
+  await turnedAway(99, { until: 10 });
+  const no = ig.answer; let broken = 1;
+  ig.answer = (c) => (c.path.endsWith("/replies") && broken-- > 0 ? refusal(2, 500) : no(c));
+  for (let minutes = 15; minutes <= 100; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.equal(notices().length, 2, "one that failed, and one that did not");
+});
+
+test("nobody is sent to a word that brings another file, and Meta's \"already answered\" is no refusal", async () => {
+  const auto = { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" };
+  const other = (link) => reel({ id: ID2, link, mediaIds: ["2"], since: "2026-12-20T00:00:00.000Z" });
+  for (const [link, told] of [["https://example.com/other", 0], [LINK, 1]]) {
+    env.DB = new D1(); calls.length = 0;
+    await turnedAway(99, { until: 0 });
+    await send("PUT", "/rules", { texts, reels: [reel(), other(link)], auto });
+    for (let minutes = 5; minutes <= 20; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+    assert.equal(notices().length, told, link);
+  }
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(1, { until: 10 });
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(10900) : null);
+  for (let minutes = 15; minutes <= 900; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000));
+  assert.deepEqual([messages().length, notices().length], [2, 0]);
+});
+
+const goOn = async (from, to) => { for (let minutes = from; minutes <= to; minutes += 5) await sweep(env, new Date(+now + minutes * 60_000)); };
+
+test("those waiting on a reel that was turned off keep nobody else waiting", async () => {
+  await turnedAway(99, { until: 0 });
+  const auto = { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" };
+  const claim = env.DB.sqlite.prepare("SELECT * FROM claims WHERE comment_id = 'c1'").get();
+  for (let n = 0; n < 6; n++) env.DB.sqlite.prepare("INSERT INTO claims VALUES (?, 'again1', ?, ?)").run(`off${n}`, new Date(+now - 60_000).toISOString(), claim.about.replace('"media":"17900000000000001"', '"media":"2"'));
+  await send("PUT", "/rules", { texts, reels: [reel(), reel({ id: ID2, on: false, mediaIds: ["2"] })], auto });
+  await goOn(15, 25);
+  assert.deepEqual(messages().map((c) => c.body.recipient.comment_id), ["c1", "c1"]);
+});
+
+test("a limit does not cost hours, and the line is not written again when nobody knows whether it was", async () => {
+  await turnedAway(99, { until: 15 });
+  assert.equal(notices().length, 1);
+  ig.answer = (c) => (c.path.endsWith("/messages") ? refusal(613) : null);
+  await goOn(20, 80);
+  ig.answer = () => null;
+  await goOn(85, 95);
+  assert.deepEqual(await results(), ["sent"]);
+
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(99, { until: 10 });
+  const no = ig.answer;
+  ig.answer = (c) => { if (c.path.endsWith("/replies")) throw new TypeError("network"); return no(c); };
+  await goOn(15, 100);
+  assert.equal(notices().length, 1);
+});
+
+test("a long comment is tried again too, and so is one an older service left waiting", async () => {
+  await turnedAway(1, { until: -1 });
+  ig.comments["17900000000000001"] = [written("c1", 5, `${"كلام ".repeat(200)} إضاءة`)];
+  await goOn(0, 15);
+  assert.deepEqual(await results(), ["sent"]);
+  assert.ok((await read("GET", "/log?after=0")).rows[0].text.length <= 500);
+
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(1, { until: 0 });
+  env.DB.sqlite.exec("UPDATE claims SET about = NULL; DELETE FROM settings WHERE key = 'check'");  // it had not counted the reel as read
+  await goOn(5, 15);
+  assert.deepEqual(await results(), ["sent"]);
+});
+
+test("whoever asks to be forgotten is not tried again", async () => {
+  await turnedAway(1, { until: 0 });
+  await send("DELETE", "/person?username=fan");
+  await goOn(5, 60);
+  assert.equal(messages().length, 1);
+  assert.ok(!env.DB.dump().includes("fan"));
+});
+
+test("nobody is sent to the messages when the word does nothing there", async () => {
+  await turnedAway(99, { auto: { messages: false, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" } });
+  assert.deepEqual([await results(), notices().length], [["failed"], 0]);
+  env.DB = new D1(); calls.length = 0;
+  await turnedAway(99, { patch: { any: true, keyword: "" } });
+  assert.deepEqual([await results(), notices().length], [["failed"], 0]);
+  env.DB = new D1(); calls.length = 0;
+  const written = texts.publicReplies;
+  try { texts.publicReplies = []; await turnedAway(99); } finally { texts.publicReplies = written; }
+  assert.deepEqual([await results(), notices().length], [["failed"], 0], "the user wants nothing under the comments");
 });
 
 test("a send refused for its limit or its token is tried again later", async () => {

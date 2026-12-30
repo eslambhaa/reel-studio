@@ -1,7 +1,7 @@
 // Reel Studio's service. It runs on the customer's own free Cloudflare account, so replies work while their computer is
 // off. The app uploads this file as it is: no packages, no build. Limits it lives within: 10 ms of processor time and
 // 50 outside requests a run.
-const VERSION = 21;
+const VERSION = 22;
 const GRAPH = "v27.0";
 const HOSTS = ["graph.instagram.com", "graph.facebook.com"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -9,6 +9,7 @@ const CHECK_EVERY = 5 * MINUTE;  // the clock ticks every minute; Instagram is a
 const SETTLED = 3 * MINUTE;  // the webhook gets its chance first
 const LOOKS = [5 * MINUTE, 30 * MINUTE, 2 * HOUR, 8 * HOUR, 23 * HOUR, 46 * HOUR];  // after a message with a button: was it pressed, and nobody told us?
 const SENDS = 10;  // comments answered in one run, 2 requests each
+const RETRIES = 4;  // comments tried again in one run
 const PAGES = 4;  // of 50 comments, for one reel in one run. The next run goes on from there
 const REELS_READ = 5;
 const KEEP = 90 * DAY;  // what people wrote, and what they were sent
@@ -140,6 +141,7 @@ const link = (title, url) => ({ type: "web_url", title, url });
 const fileMessage = (texts, reel) => button(texts.final, link(texts.finalButton, reel.link), ...(texts.extraButtons || []).map((b) => link(b.title, b.link)));
 async function say(env, account, recipient, message) {
   try { return await graph(account, "POST", `${account.userId}/messages`, { body: { recipient, message } }); } catch (error) {
+    console.log(`message: ${account.isPage ? "facebook" : "instagram"} ${error.status ?? "-"} ${error.code ?? "-"}/${error.subcode ?? "-"}`);
     // Numbers only, the last time only: Meta's own words can name the person.
     await setSetting(env, "lastFailure", { at: new Date().toISOString(), platform: account.isPage ? "facebook" : "instagram",
       status: error.status ?? null, code: error.code ?? null, subcode: error.subcode ?? null, comment: recipient.comment_id ?? null }).catch(() => {});
@@ -202,9 +204,13 @@ const under = (account, id, message) => graph(account, "POST", `${encodeURICompo
 // ---- Replies
 
 /// How long a comment that was turned away waits, and what the next no makes of it.
-const WAITS = { refused: HOUR, again1: 10 * MINUTE, again2: HOUR }, AGAIN = { new: "again1", refused: "again1", again1: "again2" };
-const NEVER = 2534025;  // Meta: this comment cannot have a message
+const WAITS = { refused: HOUR, again1: 10 * MINUTE, again2: HOUR, again3: 3 * HOUR, again4: 8 * HOUR };
+const AGAIN = { new: "again1", refused: "again1", again1: "again2", again2: "again3", again3: "again4" };
+const NEVER = 2534025, REPLIED = 10900;  // Meta: this comment cannot have a message, or it has one already
+/// Under the comment of someone whose message Meta keeps turning away. In the messages the word works too.
+const elsewhere = (word) => `معلش، الرسالة ما وصلتش. ابعتلنا كلمة ${word} في رسالة، والملف هيوصلك على طول.`;
 const isDue = (claim, now) => !!WAITS[claim.state] && claim.at < new Date(+now - WAITS[claim.state]).toISOString();
+const isWaiting = (state) => /^again/.test(state || "");  // `retry` has it: nobody has to find the comment again
 
 /// What happened, or null when there is nothing to answer.
 async function answer(env, account, rules, comment, mediaId, now = new Date()) {
@@ -221,11 +227,17 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
   if (!reel) return comment.isNameless || rules.reels.some(isFor) ? null : thank(env, account, rules, comment, mediaId, username, now);
 
   const db = await database(env), at = now.toISOString(), key = claimOf(account, id);
-  const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 500) });
+  const about = JSON.stringify({ reel: reel.id, username, text: String(comment.text || "").slice(0, 5000), media: mediaId, from: comment.from?.id, parent: comment.parent_id, isNameless: comment.isNameless, written: comment.timestamp, id });
   let claim = await db.prepare("INSERT OR IGNORE INTO claims (comment_id, state, at, about) VALUES (?, 'sending', ?, ?)").bind(key, at, about).run(), before;
   if (claim.meta.changes !== 1) {
     before = await db.prepare("SELECT state, at FROM claims WHERE comment_id = ?").bind(key).first();
     if (!isDue(before, now)) return null;
+    // They wrote the word in a message meanwhile, as the line under their comment says.
+    if (isWaiting(before.state) && username && await db.prepare("SELECT 1 AS yes FROM log WHERE at > ? AND username = ? AND result IN ('file_sent', 'asked_to_follow') AND reel IN (SELECT value FROM json_each(?)) LIMIT 1")
+      .bind(new Date(+now - DAY).toISOString(), username, JSON.stringify(rules.reels.filter((r) => r.link === reel.link).map((r) => r.id))).first("yes")) {
+      await db.prepare("UPDATE claims SET state = 'answered', about = NULL WHERE comment_id = ?").bind(key).run();
+      return null;
+    }
     claim = await db.prepare("UPDATE claims SET state = 'sending', at = ?, about = ? WHERE comment_id = ? AND state = ? AND at = ?").bind(at, about, key, before.state, before.at).run();
   }
   if (claim.meta.changes !== 1) return null;
@@ -242,6 +254,13 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
     if (!sent.message_id) throw new GraphError(200);
   } catch (error) {
     if (person && (error.notSent || error.forbidden)) await giveBack(db, person);
+    if (isWaiting(before?.state) && (error.notSent || error.forbidden)) {
+      // This was no try: again in ten minutes, or in an hour when it is a permission.
+      const due = new Date(+now - WAITS[before.state] + (error.forbidden ? HOUR : 10 * MINUTE)).toISOString();
+      await db.prepare("UPDATE claims SET state = ?, at = ? WHERE comment_id = ?").bind(before.state, due, key).run();
+      if (error.forbidden) return "refused";
+      throw error;
+    }
     if (error.notSent) {
       await db.prepare("DELETE FROM claims WHERE comment_id = ?").bind(key).run();
       throw error;
@@ -252,13 +271,19 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
       return "refused";
     }
     // Meta answered, and it was no. A comment can have only one message, so a try too many brings nobody a second one.
+    if (error.code === REPLIED) {
+      await db.prepare("UPDATE claims SET state = 'answered', about = NULL WHERE comment_id = ?").bind(key).run();
+      return null;
+    }
     const next = error.code && error.subcode !== NEVER && AGAIN[before?.state ?? "new"];
+    // From the second no on, or when there is no other try. The tries go on.
+    if (error.code && next !== "again1") await pointTo(db, account, rules, reel, comment, username, now);
     if (next) {
       if (person) await giveBack(db, person);
-      await db.prepare("UPDATE claims SET state = ?, about = NULL WHERE comment_id = ?").bind(next, key).run();
+      await db.prepare("UPDATE claims SET state = ? WHERE comment_id = ?").bind(next, key).run();
       return "later";
     }
-    result = "failed";  // three times no, or no answer at all: then it may have arrived, and is never sent again
+    result = "failed";  // five times no, or no answer at all: then it may have arrived, and is never sent again
   }
   if (result === "sent" && texts.publicReplies.length) {
     const message = texts.publicReplies[Math.floor(Math.random() * texts.publicReplies.length)];
@@ -269,6 +294,30 @@ async function answer(env, account, rules, comment, mediaId, now = new Date()) {
     logged(db, reel.id, username, comment.text || "", result, now),
   ]);
   return result;
+}
+
+/// Once for each person on each reel. Only when it is true: the word has to bring this file in the messages too.
+async function pointTo(db, account, rules, reel, comment, username, now) {
+  if (!rules.texts.publicReplies.length || !rules.auto?.messages || reelFor(rules, reel.keyword)?.link !== reel.link) return;
+  const id = String(comment.id), keys = [`n:${claimOf(account, id)}`, ...(comment.isNameless ? [] : [`n:${comment.from?.id || username}:${reel.id}`])];
+  for (const key of keys) if (!(await turn(db, key, now, "", username))) return;
+  await under(account, id, elsewhere(reel.keyword.trim())).catch((error) => error.code && giveBack(db, ...keys));  // without a code it may be there
+}
+
+/// The comments whose message was turned away, when their time comes. Returns what happened to each.
+async function retry(env, account, rules, now, room) {
+  const waits = Object.entries(WAITS).filter(([state]) => isWaiting(state)), results = [];
+  const { results: due } = await (await database(env)).prepare(`SELECT comment_id, about FROM claims WHERE at > ? AND about IS NOT NULL AND (substr(comment_id, 1, 2) = 'p:') = ?
+    AND (${waits.map(() => "(state = ? AND at < ?)").join(" OR ")}) ORDER BY at LIMIT ?`)
+    .bind(new Date(+now - DAY).toISOString(), account.isPage ? 1 : 0, ...waits.flatMap(([state, wait]) => [state, new Date(+now - wait).toISOString()]), room).all();
+  for (const { comment_id: key, about } of due) {
+    const { username, text, media, from, parent, isNameless, written, id = key } = JSON.parse(about);
+    const result = await answer(env, account, rules, { id, text, from: { id: from, username }, parent_id: parent, isNameless, timestamp: written }, media, now);
+    if (result) results.push(result);
+    // Its reel is off or gone. Left as it is, it would take the place of somebody else every time.
+    else await (await database(env)).prepare("UPDATE claims SET state = 'answered', about = NULL WHERE comment_id = ? AND substr(state, 1, 5) = 'again'").bind(key).run();
+  }
+  return results;
 }
 
 const NO_REEL = "00000000-0000-0000-0000-000000000000";
@@ -300,12 +349,15 @@ async function thank(env, account, { auto }, comment, mediaId, username, now) {
   return "answered";
 }
 
+/// The reel that a word in the messages brings.
+const reelFor = (rules, text) => rules.reels.filter((r) => r.on && r.mediaIds.length && matches(r.keyword, text)).sort((a, b) => b.since.localeCompare(a.since))[0];
+
 /// Someone wrote the word in a private message: the same as pressing the button. Only for a reel that is out: the file
 /// of one still being prepared was approved by nobody.
 async function hear(env, account, rules, event) {
   const { mid, text, is_echo: isEcho, is_deleted: isDeleted } = event.message;
   if (!rules.auto?.messages || !mid || isEcho || isDeleted || String(event.sender?.id) === account.userId) return null;
-  const reel = rules.reels.filter((r) => r.on && r.mediaIds.length && matches(r.keyword, text)).sort((a, b) => b.since.localeCompare(a.since))[0];
+  const reel = reelFor(rules, text);
   if (!reel || !(await turn(await database(env), `m:${String(mid).slice(0, 250)}`, new Date(), "", ""))) return null;
   return give(env, account, rules, reel, String(event.sender?.id || ""), true);
 }
@@ -409,6 +461,13 @@ export async function sweepPage(env, now = new Date()) {
   const turn = wanted.sort((a, b) => (state.read[a] || 0) - (state.read[b] || 0)).slice(0, REELS_READ);
   const db = await database(env);
   let problem = null, sends = 4;
+  try {
+    for (const result of await retry(env, account, rules, now, sends)) { sends--; await tellPage(env, result); }
+  } catch (error) {
+    if (!(error instanceof GraphError)) throw error;
+    problem = error.expired ? "expired" : "unreachable";
+    sends = 0;  // the same would happen to the rest
+  }
   for (const id of turn) {
     if (sends <= 0) break;  // the others go first the next time
     state.read[id] = +now;
@@ -420,9 +479,9 @@ export async function sweepPage(env, now = new Date()) {
       }
       const { data = [] } = await graph(account, "GET", `${id}/comments`, { query: { fields: "id,message,from,created_time", filter: "toplevel", order: "reverse_chronological", limit: "50" } });
       const recent = data.filter((c) => now - new Date(c.created_time) < DAY && String(c.from?.id) !== account.userId);
-      const { results: known } = await db.prepare("SELECT comment_id, state, at FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))")
+      const { results: known } = await db.prepare("SELECT comment_id, state, at, about IS NOT NULL AS isKept FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))")
         .bind(JSON.stringify(recent.map((c) => claimOf(account, String(c.id))))).all();
-      const done = new Set(known.filter((k) => !isDue(k, now)).map((k) => k.comment_id));
+      const done = new Set(known.filter((k) => !isDue(k, now) || (isWaiting(k.state) && k.isKept)).map((k) => k.comment_id));
       for (const c of recent) {
         if (sends <= 0) break;
         if (done.has(claimOf(account, String(c.id)))) continue;
@@ -504,6 +563,7 @@ export async function sweep(env, now = new Date(), sends = SENDS) {
   const results = [];
   try {
     account = await renewed(env, account, sealed, now);
+    if (rules) results.push(...await retry(env, account, rules, now, Math.min(sends, RETRIES)));
     const { data: media = [] } = await graph(account, "GET", `${account.userId}/media`, { query: { fields: "id,comments_count", limit: "50" } });
     const counts = new Map(media.map((m) => [String(m.id), m.comments_count]));
     const wanted = [...new Set((rules?.reels || []).filter((r) => r.on).flatMap((r) => r.mediaIds))];
@@ -555,17 +615,16 @@ async function sweepReel(env, account, rules, mediaId, start, now, results, send
     const { data = [], paging } = await graph(account, "GET", `${mediaId}/comments`,
       { query: { fields: "id,text,timestamp,username,from{id,username}", limit: "50", ...(after ? { after } : {}) } });
     const recent = data.filter((c) => now - new Date(c.timestamp) < DAY);
-    const { results: known } = await db.prepare("SELECT comment_id, state, at FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))")
+    const { results: known } = await db.prepare("SELECT comment_id, state, at, about IS NOT NULL AS isKept FROM claims WHERE comment_id IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(recent.map((c) => String(c.id)))).all();
     const seen = new Map(known.map((k) => [k.comment_id, k]));
     for (const c of recent) {
       const before = seen.get(String(c.id));
-      if (before && !WAITS[before.state]) continue;
+      if (before && (!WAITS[before.state] || (isWaiting(before.state) && before.isKept))) continue;
       if ((before && !isDue(before, now)) || now - new Date(c.timestamp) < SETTLED) { done = false; continue; }
       if (results.length >= sends) return { done: false, deep: here, full: true };
       const result = await answer(env, account, rules, c, mediaId, now);
       if (result) results.push(result);
-      if (result === "later") done = false;
       if (result === "refused") {
         done = false;
         if (++refused === 3) return { done, deep: here };  // it is not these people
@@ -581,7 +640,7 @@ async function sweepReel(env, account, rules, mediaId, start, now, results, send
 async function tidy(env, now) {
   const db = await database(env), ago = (ms) => new Date(+now - ms).toISOString();
   await db.batch([
-    db.prepare(`INSERT INTO log (reel, username, text, result, at) SELECT json_extract(about, '$.reel'), json_extract(about, '$.username'), json_extract(about, '$.text'), 'failed', at
+    db.prepare(`INSERT INTO log (reel, username, text, result, at) SELECT json_extract(about, '$.reel'), json_extract(about, '$.username'), substr(json_extract(about, '$.text'), 1, 500), 'failed', at
       FROM claims WHERE state = 'sending' AND at < ? AND about IS NOT NULL`).bind(ago(10 * MINUTE)),
     db.prepare("UPDATE claims SET state = 'failed', about = NULL WHERE state = 'sending' AND at < ?").bind(ago(10 * MINUTE)),
   ]);
@@ -1520,8 +1579,8 @@ const routes = {
     const db = await database(env);
     await db.batch([db.prepare("DELETE FROM log WHERE username = ?").bind(username), 
       // Those with a person's number in them go whole. The rest only lose the name: a comment is not answered twice.
-      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('a:', 'f:', 'g:', 't:', 'y:')").bind(username),
-      db.prepare("UPDATE claims SET about = NULL WHERE json_extract(about, '$.username') = ?").bind(username)]);
+      db.prepare("DELETE FROM claims WHERE json_extract(about, '$.username') = ? AND substr(comment_id, 1, 2) IN ('a:', 'f:', 'g:', 'n:', 't:', 'y:')").bind(username),
+      db.prepare("UPDATE claims SET about = NULL, state = CASE WHEN substr(state, 1, 5) = 'again' THEN 'answered' ELSE state END WHERE json_extract(about, '$.username') = ?").bind(username)]);
     return json({ ok: true });
   },
   async "GET /media"(env) {

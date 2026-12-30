@@ -394,3 +394,24 @@ test("says why a reel was not deleted", async () => {
   answer = (c) => { if (c.name === "DELETE 888") throw new TypeError("net"); return null; };
   assert.deepEqual(await remove(), { ok: false, error: "unreachable" });
 });
+
+test("someone Facebook gives no name for, whose message is turned away, is told under the comment and tried for half a day", async () => {
+  await on([reel()], { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" });
+  comments["888"] = [{ id: "555_1", message: "إضاءة", created_time: at(1).toISOString() }];
+  answer = (c) => (c.name === "POST 900/messages" ? refusal(-1, 400, 2534023) : null);
+  for (let minutes = 5; minutes <= 800; minutes += 5) { await sweepPage(env, at(minutes)); if (minutes === 5) comments["888"] = []; }  // fifty newer ones hide it
+  assert.equal(messages().length, 5);
+  assert.deepEqual(calls.filter((c) => c.name === "POST 555_1/comments").map((c) => c.body.message), ["معلش، الرسالة ما وصلتش. ابعتلنا كلمة إضاءة في رسالة، والملف هيوصلك على طول."]);
+  assert.deepEqual(await log(), [["", "failed"]]);
+});
+
+test("a comment told without a name is not told again when Facebook names its writer", async () => {
+  await on([reel()], { messages: true, comments: false, commentReplies: [], since: "2026-12-01T00:00:00.000Z" });
+  comments["888"] = [{ id: "555_1", message: "إضاءة", created_time: at(1).toISOString() }];
+  answer = (c) => (c.name === "POST 900/messages" ? refusal(-1, 400, 2534023) : null);
+  for (const minutes of [5, 20]) await sweepPage(env, at(minutes));
+  await env.DB.prepare("UPDATE claims SET at = ? WHERE comment_id = 'p:1'").bind(at(-120).toISOString()).run();
+  await event(wrote("555_1"));
+  assert.equal(messages().length, 3);
+  assert.equal(calls.filter((c) => c.name === "POST 555_1/comments").length, 1);
+});

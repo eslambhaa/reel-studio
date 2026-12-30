@@ -32,7 +32,7 @@ export class D1 {
   }
 }
 
-export const refusal = (code, status = 400) => Response.json({ error: { code, message: "refused" } }, { status });
+export const refusal = (code, status = 400, subcode) => Response.json({ error: { code, error_subcode: subcode, message: "refused" } }, { status });
 
 export class KV {
   map = new Map();
