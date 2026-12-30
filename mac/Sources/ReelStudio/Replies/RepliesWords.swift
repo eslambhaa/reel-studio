@@ -154,7 +154,8 @@ extension Failure {
 struct RuleForm {
   /// The same however many times it is saved.
   let id: UUID
-  private var old: ReplyRule?
+  /// What it was opened from: one reel can have a rule for each platform.
+  let old: [ReplyRule]
   /// Not TikTok.
   var platform = Platform.instagram { didSet { if platform != oldValue { post = nil } } }
   var post: (id: String, title: String)?
@@ -163,31 +164,79 @@ struct RuleForm {
   var followersOnly = true
   var answers = ReplyRule.Answers.word
 
-  init() { id = UUID() }
+  /// For the reel that went out last, which is chosen by itself.
+  let isForNewest: Bool
 
-  init(_ rule: ReplyRule) {
-    (id, old) = (rule.id, rule)
-    (keyword, link, followersOnly) = (rule.keyword, rule.link.absoluteString, rule.followersOnly)
-    answers = rule.answers
-    platform = rule.onlyPlatform ?? .instagram
+  init(forNewest isForNewest: Bool = false) { (id, old, self.isForNewest) = (UUID(), [], isForNewest) }
+  init(_ rule: ReplyRule) { self.init([rule]) }
+
+  init(_ rules: [ReplyRule]) {
+    let first = rules.first { $0.onlyPlatform != .youtube } ?? rules[0]  // YouTube asks nobody to follow
+    (id, old, isForNewest) = (first.id, rules, false)
+    (keyword, link, followersOnly, answers) = (first.keyword, first.link.absoluteString, first.followersOnly, first.answers)
+    platform = first.onlyPlatform ?? .instagram
   }
 
-  var title: String { old?.title ?? "رد لريل قديم" }
-  var isNew: Bool { old == nil }
+  var title: String { old.first?.title ?? (isForNewest ? "رد جديد" : "رد لريل قديم") }
+  var isNew: Bool { old.isEmpty }
+  var platforms: [Platform] { isNew ? [platform] : ReplyReel(rules: old).platforms }
+  /// There the answer is a comment with the link in it, and no message.
+  var isOnlyYouTube: Bool { platforms == [.youtube] }
+  var isChanged: Bool {
+    guard let first = old.first(where: { $0.id == id }) else { return (post != nil && !isForNewest) || !keyword.isEmpty || !link.isEmpty }
+    return keyword != first.keyword || link != first.link.absoluteString || followersOnly != first.followersOnly || answers != first.answers
+  }
   var linkIsBad: Bool { !link.allSatisfy(\.isWhitespace) && ReplyLink.parse(link) == nil }
 
   /// nil until it can be saved.
   var rule: ReplyRule? {
     guard ReplyRule.isGood(keyword: keyword, answersAll: answers == .any), let link = ReplyLink.parse(link) else { return nil }
-    if var rule = old {
-      (rule.keyword, rule.link, rule.followersOnly) = (keyword, link, followersOnly)
-      rule.answers = answers
-      return rule
-    }
+    if let first = old.first(where: { $0.id == id }) { return filled(first, link) }
     return post.map {
       ReplyRule(id: id, title: $0.title, keyword: keyword, answers: answers, link: link, followersOnly: followersOnly, mediaIDs: platform == .instagram ? [$0.id] : [],
         videoIDs: platform == .youtube ? [$0.id] : [], pageIDs: platform == .facebook ? [$0.id] : [])
     }
+  }
+
+  private func filled(_ rule: ReplyRule, _ link: URL) -> ReplyRule {
+    var rule = rule
+    (rule.keyword, rule.link, rule.followersOnly, rule.answers) = (keyword, link, followersOnly, answers)
+    return rule
+  }
+
+  /// All of it, for what is stored now: a switch may have been turned since it was opened. nil until it can be saved.
+  func rules(over stored: [ReplyRule]) -> [ReplyRule]? {
+    guard let rule else { return nil }
+    return isNew ? [rule] : old.map { was in filled(stored.first { $0.id == was.id } ?? was, rule.link) }
+  }
+}
+
+/// A line on the page. The same reel on two platforms is one line.
+struct ReplyReel: Identifiable {
+  let rules: [ReplyRule]
+  var first: ReplyRule { rules[0] }
+  var id: UUID { first.id }
+  var isOn: Bool { rules.allSatisfy(\.isOn) }
+
+  var platforms: [Platform] {
+    [(Platform.instagram, \ReplyRule.mediaIDs), (.facebook, \.pageIDs), (.youtube, \.videoIDs)].filter { _, ids in rules.contains { !$0[keyPath: ids].isEmpty } }.map(\.0)
+  }
+
+  func matches(_ words: String) -> Bool {
+    let words = words.trimmingCharacters(in: .whitespaces)
+    return words.isEmpty || [first.keyword, first.title].contains { $0.localizedCaseInsensitiveContains(words) }
+  }
+
+  /// `own`: reels of the app. Each has one rule for every platform already.
+  static func group(_ rules: [ReplyRule], own: Set<UUID>) -> [ReplyReel] {
+    var (keys, groups) = ([[String]](), [[String]: [ReplyRule]]())
+    for rule in rules {
+      let word = rule.keyword.trimmingCharacters(in: .whitespaces).lowercased()
+      let key = own.contains(rule.id) ? [rule.id.uuidString] : [rule.title, word, rule.link.absoluteString, "\(rule.answers)"]
+      if groups[key] == nil { keys.append(key) }
+      groups[key, default: []].append(rule)
+    }
+    return keys.compactMap { groups[$0].map(ReplyReel.init) }
   }
 }
 

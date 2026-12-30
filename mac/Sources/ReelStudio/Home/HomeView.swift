@@ -11,7 +11,7 @@ struct HomeView: View {
       Spacer()
       if model.replies.state.isConnected {
         Button("رد جديد") {
-          if model.replies.form == nil { model.replies.form = RuleForm() }
+          if model.replies.form == nil { model.replies.form = RuleForm(forNewest: true) }
           Task { await model.show(.replies) }
         }
         .buttonStyle(QuietButton())

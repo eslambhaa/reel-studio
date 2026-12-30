@@ -90,8 +90,6 @@ final class Replies {
 
   /// Typed and not saved. Here and not in the page, so closing the window loses nothing.
   var typed: ReplyTexts?
-  /// The same for the link of one reel.
-  var typedLink: (text: String, rule: UUID)?
   /// The answers to other comments, a line each.
   var typedAuto: String?
   var form: RuleForm?
@@ -305,8 +303,8 @@ final class Replies {
     await Task.yield()  // so `settle` waits for it
   }
 
-  func turn(_ isOn: Bool, _ rule: ReplyRule, in store: ReelStore) async throws {
-    try await store.setReplies(isOn, for: rule.id)
+  func turn(_ isOn: Bool, _ rules: [ReplyRule], in store: ReelStore) async throws {
+    for rule in rules { try await store.setReplies(isOn, for: rule.id) }
     try await changed(store)
   }
 
@@ -315,10 +313,16 @@ final class Replies {
     try await changed(store)
   }
 
-  /// An older post only. A reel's word goes from its own page.
-  func remove(_ rule: ReplyRule, in store: ReelStore) async throws {
-    try await store.deleteOldPost(rule.id)
-    if typedLink?.rule == rule.id { typedLink = nil }
+  func save(_ form: RuleForm, in store: ReelStore) async throws {
+    try await read(store)
+    guard let rules = form.rules(over: rules) else { throw StoreError.changed }
+    for rule in rules { try await store.save(rule) }
+    try await changed(store)
+  }
+
+  /// Older posts only. A reel's word goes from its own page.
+  func remove(_ rules: [ReplyRule], in store: ReelStore) async throws {
+    for rule in rules { try await store.deleteOldPost(rule.id) }
     try await changed(store)
   }
 
@@ -334,17 +338,7 @@ final class Replies {
     try await changed(store)
   }
 
-  func saveLink(in store: ReelStore) async throws {
-    let typedLink = typedLink
-    try await read(store)  // the whole rule is written, and its switch may have just been turned
-    guard let typedLink, var rule = rules.first(where: { $0.id == typedLink.rule }) else { return self.typedLink = nil }
-    guard let link = ReplyLink.parse(typedLink.text) else { throw StoreError.changed }
-    rule.link = link
-    try await save(rule, in: store)
-    if let now = self.typedLink, now == typedLink { self.typedLink = nil }  // else more was typed while it was saved
-  }
-
-  var hasTyped: Bool { typed != nil || typedLink != nil || typedAuto != nil }
+  var hasTyped: Bool { typed != nil || typedAuto != nil }
 
   var writtenAuto: AutoReplies {
     var auto = auto
@@ -355,7 +349,6 @@ final class Replies {
   /// Why what is typed cannot be saved as it is.
   var typedProblem: String? {
     if let problem = typed?.problems.first { return problem.text }
-    if let typedLink, ReplyLink.parse(typedLink.text) == nil { return Failure.badLink }
     return typedAuto != nil && !writtenAuto.isGood ? Failure.badAutoReplies : nil
   }
 
@@ -363,7 +356,6 @@ final class Replies {
   func saveTyped(in store: ReelStore) async throws {
     guard typedProblem == nil else { throw StoreError.changed }
     if let typed { try await save(typed, in: store) }
-    if typedLink != nil { try await saveLink(in: store) }
     if typedAuto != nil { try await saveTypedAuto(in: store) }
   }
 

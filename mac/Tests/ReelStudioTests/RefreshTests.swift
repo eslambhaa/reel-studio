@@ -73,21 +73,21 @@ import os
     }
   }
 
-  /// Not half of it: a good text beside a bad link would go out while the note says nothing did.
+  /// Not half of it: a good text beside bad answers would go out while the note says nothing did.
   @Test func somethingWrongSendsNothingAndSaysWhat() async throws {
     try await withModel { model, store, fake, _ in
       let before = await fake.calls.count
       var texts = model.replies.texts
       texts.finalButton = "حمّل الدليل"
       model.replies.typed = texts
-      model.replies.typedLink = ("مش لينك", model.replies.rules[0].id)
+      model.replies.typedAuto = " "
       await model.refresh()
-      #expect(model.news?.isBad == true && model.news?.detail == Failure.badLink)
+      #expect(model.news?.isBad == true && model.news?.detail == Failure.badAutoReplies)
       #expect(model.hasUnsent && model.replies.typed == texts)
       let saved3 = try await store.setting(.replyTexts, as: ReplyTexts.self)
       #expect(saved3 == nil)
       #expect(await fake.calls.count == before)
-      model.replies.typedLink = nil
+      model.replies.typedAuto = nil
       model.replies.typed?.finalButton = " "
       await model.refresh()
       #expect(model.news?.detail == model.replies.typed?.problems.first?.text)

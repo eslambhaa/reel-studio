@@ -88,6 +88,41 @@ import Testing
     #expect(form.rule == nil)
   }
 
+  private func old(_ title: String, _ keyword: String, link: String = "https://a.com", answers: ReplyRule.Answers = .any, on platform: Platform = .instagram, isOn: Bool = true) -> ReplyRule {
+    ReplyRule(title: title, keyword: keyword, answers: answers, link: URL(string: link)!, isOn: isOn, mediaIDs: platform == .instagram ? ["1"] : [],
+      videoIDs: platform == .youtube ? ["v"] : [], pageIDs: platform == .facebook ? ["2"] : [])
+  }
+
+  /// The same reel was added once for each platform.
+  @Test func aReelIsOneLineWhereverItIs() {
+    let reel = ReplyRule(title: "ريل", keyword: "ملف", link: URL(string: "https://a.com")!, mediaIDs: ["9"], pageIDs: ["8"])
+    let rules = [reel, old("دليل", "stack"), old("دليل", "Stack ", on: .youtube, isOn: false), old("دليل", "stack", link: "https://b.com"),
+      old("دليل", "stack", answers: .word), old("ريل", "ملف", answers: .word, on: .youtube)]
+    let lines = ReplyReel.group(rules, own: [reel.id])
+    #expect(lines.map(\.rules.count) == [1, 2, 1, 1, 1], "one of the app's reels is a line of its own")
+    #expect(lines[0].platforms == [.instagram, .facebook] && lines[1].platforms == [.instagram, .youtube])
+    #expect(!lines[1].isOn && lines[0].isOn, "on only when it answers everywhere")
+    #expect(lines.filter { $0.matches("STA") }.count == 3 && lines.filter { $0.matches(" ريل ") }.count == 2 && lines.allSatisfy { $0.matches("  ") })
+  }
+
+  @Test func aFormKnowsWhetherAnythingWasTyped() {
+    var form = RuleForm([old("د", "كلمة"), old("د", "كلمة", on: .youtube)])
+    #expect(!form.isNew && !form.isChanged && !form.isOnlyYouTube)
+    form.keyword = "تانية"
+    #expect(form.isChanged)
+    form.keyword = "كلمة"
+    form.answers = .similar
+    #expect(form.isChanged)
+    #expect(RuleForm([old("د", "ك", on: .youtube)]).isOnlyYouTube)
+    var new = RuleForm()
+    #expect(!new.isChanged)
+    new.link = "a.com"
+    #expect(new.isChanged)
+    var newest = RuleForm(forNewest: true)
+    newest.post = ("179", "آخر ريل")
+    #expect(!newest.isChanged && newest.title != RuleForm().title, "chosen by itself, so nothing is lost")
+  }
+
   @Test func aReelIsFoundByAnyOfItsWords() {
     let posts = [("1", "إزاي تشغّل AI Agents\nالتفاصيل في الكومنتات"), ("2", "5 سيرفرات مجانية"), ("3", "")].map {
       AccountPost(id: $0.0, caption: $0.1, permalink: "")
