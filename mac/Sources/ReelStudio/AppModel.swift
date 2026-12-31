@@ -561,6 +561,7 @@ final class AppModel {
       await show(batch.isUntouched ? .carousel : .batch)
       guard await ask(.unsavedBatch) == .discard else { return false }
     }
+    await site?.settle()
     while newReel.isSaving { try? await Task.sleep(for: .milliseconds(20)) }
     if newReel.video == nil && !newReel.isUntouched {
       return await ask(.unfinishedReel) == .discard

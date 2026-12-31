@@ -136,6 +136,7 @@ final class NewReel {
       let comment = draft.reel.firstComment
       reel.firstComment = comment?.allSatisfy(\.isWhitespace) == false ? comment : nil
       reel.answers = link == nil ? .word : draft.reel.answers  // without a file there is nothing to answer with
+      if site != nil, link != nil, !draft.hasKeyword, reel.answers == .word { reel.answers = .any }
       // One that cannot be read is only a missing cover.
       if reel.coverPath == nil, let cover { reel.coverPath = try? await library.media.setCover(cover, of: id) }
       do {

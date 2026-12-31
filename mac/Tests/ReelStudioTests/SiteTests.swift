@@ -133,6 +133,36 @@ import Testing
     }
   }
 
+  /// Taken back while the page is still being told about the approval.
+  @Test func theNewestChangeIsTheOneThatStays() async throws {
+    try await with { _, server, pdf in
+      let (defaults, secrets) = (UserDefaults(suiteName: suite)!, SecretStore(service: suite))
+      let (onItsWay, isOnItsWay) = AsyncStream<Void>.makeStream()
+      let slow: HTTP = { request in
+        if request.httpMethod == "PATCH" {
+          isOnItsWay.yield()
+          try await Task.sleep(for: .milliseconds(200))
+        }
+        return try await server.http(request)
+      }
+      let site = try #require(Site(defaults: defaults, secrets: secrets, http: slow))
+      try await site.connect("k")
+      var reel = Reel(title: "", videoPath: "")
+      reel.replyLink = try await site.upload(PickedFile(pdf, title: "x"), keyword: "")
+      func entries(_ status: PostStatus) -> [ReelEntry] {
+        ReelEntry.group([reel], [Post(reelID: reel.id, platform: .instagram, status: status, scheduledAt: .now.addingTimeInterval(900), approvedAt: nil)])
+      }
+      let (approved, back) = (entries(.scheduled), entries(.awaitingApproval))
+      Task { await site.follow(approved) }
+      for await _ in onItsWay { break }
+      Task { await site.follow(back) }
+      await Task.yield()
+      await site.settle()
+      let told = await server.calls.filter { $0.method == "PATCH" }.map(\.body)
+      #expect(told.count == 2 && told.last?.contains("9999-12-31") == true, "\(told)")
+    }
+  }
+
   @Test func aFileRemovedOnThePageIsForgotten() async throws {
     try await with({ call, _ in call.method == "PATCH" ? .json("", 404) : .json(#"{"ok":true}"#) }) { site, server, pdf in
       try await site.connect("k")
@@ -171,6 +201,12 @@ import Testing
         #expect(reel.replyLink?.absoluteString == "https://files.example.com/f/\(id).pdf" && reel.answers == .any)
         let paths = await server.calls.map(\.path)
         #expect(paths.count == 2 && Set(paths).count == 1)
+        // A saved one without a reply, that gets the page's link later.
+        let entry = try #require(ReelEntry.group([Reel(title: "x", videoPath: reel.videoPath)], []).first)
+        let opened = NewReel(opening: entry, video: library.media.url(reel.videoPath)!, site: new.site)
+        opened.linkText = "files.example.com"
+        _ = try #require(await opened.save(in: library, at: now))
+        #expect(try await library.store.reels().first { $0.id == entry.id }?.answers == .any)
       }
     }
   }

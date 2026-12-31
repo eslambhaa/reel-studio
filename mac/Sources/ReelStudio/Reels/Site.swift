@@ -12,7 +12,8 @@ final class Site {
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let secrets: SecretStore
   @ObservationIgnored private let http: HTTP
-  @ObservationIgnored private var isFollowing = false
+  @ObservationIgnored private var following: Task<Void, Never>?
+  @ObservationIgnored private var newest: (entries: [ReelEntry], now: Date)?
 
   init?(defaults: UserDefaults = .standard, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.httpWithoutRedirects) {
     // The demo has reels of its own, and would take the real files off the page.
@@ -57,9 +58,25 @@ final class Site {
 
   /// Each file shows on the page when its reel goes out, also while this Mac is off. What could not be told is told next time.
   func follow(_ entries: [ReelEntry], at now: Date = .now) async {
-    guard !isFollowing else { return }
-    isFollowing = true
-    defer { isFollowing = false }
+    newest = (entries, now)
+    if following == nil {
+      following = Task {
+        while let next = newest {
+          newest = nil
+          await tell(next.entries, at: next.now)
+        }
+        following = nil
+      }
+    }
+    await following?.value
+  }
+
+  /// Before the app closes: what was just approved or taken back. Not for long, the page may not answer.
+  func settle() async {
+    for _ in 0..<50 where following != nil { try? await Task.sleep(for: .milliseconds(100)) }
+  }
+
+  private func tell(_ entries: [ReelEntry], at now: Date) async {
     let reels = Dictionary(grouping: entries) { $0.reel.replyLink.flatMap { SiteFile.id(in: $0, on: page) } ?? "" }
     var changes: [(id: String, date: Date?, wanted: String)] = []
     for (id, told) in shown {
