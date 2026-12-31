@@ -75,11 +75,11 @@ import Testing
       let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
       defer { try? FileManager.default.removeItem(at: directory) }
       let licensing = name == "licence" ? Licensing(publicKey: Data(count: 32).base64EncodedString(), secrets: Self.secrets) : nil
-      let suite = "reelstudio-\(UUID())"
-      defer { UserDefaults.discard(suite) }
-      let defaults = UserDefaults(suiteName: suite)!
-      defaults.set("files.example.com", forKey: Site.addressKey)
-      let site = name.hasPrefix("site") ? Site(defaults: defaults, secrets: Self.secrets) : nil
+      let siteSuite = "reelstudio-\(UUID())"
+      defer { UserDefaults.discard(siteSuite) }
+      let siteDefaults = UserDefaults(suiteName: siteSuite)!
+      siteDefaults.set("files.example.com", forKey: Site.addressKey)
+      let site = name.hasPrefix("site") ? Site(defaults: siteDefaults, secrets: Self.secrets) : nil
       let model = AppModel(replies: name.hasSuffix("-working") ? Self.working : Replies(secrets: Self.secrets), licensing: licensing, site: site) {
         if name == "error" { throw DatabaseError.damaged }
         return try Library(directory: directory)
