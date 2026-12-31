@@ -7,6 +7,10 @@ import ReelStudioCore
 final class NewReel {
   var draft: ReelDraft
   var linkText = ""
+  /// Goes up to the owner's page with the save, and its link takes the place of `linkText`.
+  var file: PickedFile?
+  private(set) var isUploading = false
+  let site: Site?
   private(set) var video: URL?
   private(set) var info: VideoInfo?
   private(set) var failure: String?
@@ -26,18 +30,19 @@ final class NewReel {
   @ObservationIgnored private let opened: (reel: Reel, video: URL)?
   var isOpened: Bool { opened != nil }
 
-  init(from idea: Idea? = nil, defaults: UserDefaults = .standard, readsFolder: Bool = true) {
-    (self.idea, opened) = (idea, nil)
+  init(from idea: Idea? = nil, defaults: UserDefaults = .standard, readsFolder: Bool = true, site: Site? = nil) {
+    (self.idea, opened, self.site) = (idea, nil, site)
     self.readsFolder = readsFolder && Extra.folder.isOn(defaults)
     func isOn(_ key: String, at first: Bool) -> Bool { defaults.object(forKey: "newReel.\(key)") as? Bool ?? first }
     draft = ReelDraft(
       reel: Reel(title: idea?.title ?? "", videoPath: "", followersOnly: isOn("followersOnly", at: true)),
       platforms: Set(Platform.allCases.filter { isOn($0.rawValue, at: $0.isOnAtFirst) }))
+    if let site { (linkText, draft.reel.answers) = (site.link, .any) }
   }
 
   /// One that is saved, to change anything in it.
-  init(opening entry: ReelEntry, video: URL) {
-    (draft, opened, self.video, readsFolder) = (entry.draft, (entry.reel, video), video, false)
+  init(opening entry: ReelEntry, video: URL, site: Site? = nil) {
+    (draft, opened, self.video, readsFolder, self.site) = (entry.draft, (entry.reel, video), video, false, site)
     linkText = entry.reel.replyLink?.absoluteString ?? ""
   }
 
@@ -45,7 +50,19 @@ final class NewReel {
   func look() async { if let video { info = try? await MediaStore.info(of: video) } }
 
   var isUntouched: Bool {
-    video == nil && linkText.isEmpty && (draft.reel.replyKeyword ?? "").isEmpty && draft.scheduledAt == nil
+    video == nil && file == nil && linkText == (site?.link ?? "") && (draft.reel.replyKeyword ?? "").isEmpty && draft.scheduledAt == nil
+  }
+
+  func choose(pdf: URL) async {
+    guard !isSaving else { return }
+    let title = draft.reel.title
+    // Not on the main thread: iCloud may have to bring it first.
+    let read = await Task.detached { Result { () throws(SiteProblem) in try PickedFile(pdf, title: title) } }.value
+    guard !isSaving else { return }
+    switch read {
+    case .success(let new): (file, failure) = (file?.replaced(by: new) ?? new, nil)
+    case .failure(let problem): failure = problem.text
+    }
   }
 
   /// `file` may be the user's own file or one that `MediaStore.stage` copied from a drop.
@@ -87,14 +104,26 @@ final class NewReel {
   /// All or nothing: the reel is in the database with its own copy of the video, or everything stays as typed.
   func save(in library: Library, at now: Date) async -> UUID? {
     guard let video, !isSaving, !isChoosing else { return nil }
-    let link = ReplyLink.parse(linkText)
-    guard link != nil || linkText.allSatisfy(\.isWhitespace) else {
+    var link = ReplyLink.parse(linkText)
+    guard file != nil || link != nil || linkText.allSatisfy(\.isWhitespace) else {
       failure = Failure.badLink
       return nil
     }
     isSaving = true
     defer { isSaving = false }
     failure = nil
+    if let site, let file {
+      guard !file.file.title.allSatisfy(\.isWhitespace) else {
+        failure = "اكتب اسم الملف على الموقع الأول."
+        return nil
+      }
+      isUploading = true
+      defer { isUploading = false }
+      do { link = try await site.upload(file, keyword: draft.reel.replyKeyword ?? "") } catch {
+        failure = (error as? SiteProblem)?.text ?? "مش قادرين نوصل لمكان المفاتيح على الماك. جرّب تاني."
+        return nil
+      }
+    }
     let (id, draft) = (draft.reel.id, draft)  // as it was when the button was pressed
     do {
       let path = if let opened, opened.video == video { opened.reel.videoPath } else { try await library.media.addVideo(video, to: id) }
@@ -107,6 +136,7 @@ final class NewReel {
       let comment = draft.reel.firstComment
       reel.firstComment = comment?.allSatisfy(\.isWhitespace) == false ? comment : nil
       reel.answers = link == nil ? .word : draft.reel.answers  // without a file there is nothing to answer with
+      if site != nil, link != nil, !draft.hasKeyword, reel.answers == .word { reel.answers = .any }
       // One that cannot be read is only a missing cover.
       if reel.coverPath == nil, let cover { reel.coverPath = try? await library.media.setCover(cover, of: id) }
       do {

@@ -61,6 +61,7 @@ struct SettingsView: View {
         SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: $followersOnly)
       }
       ExtrasCard(model: model)
+      if let site = model.site { SiteCard(site: site) }
       Card("بياناتك", .folder) {
         row("مكان الملفات", "كل حاجة محفوظة على جهازك.") {
           Button("افتح الفولدر") { if let folder = try? AppModel.dataDirectory() { NSWorkspace.shared.open(folder) } }

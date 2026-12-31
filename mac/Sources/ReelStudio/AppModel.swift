@@ -49,10 +49,11 @@ final class AppModel {
   /// When the lists were read. "Today" and "tomorrow" on screen are counted from here.
   private(set) var now = Date.now
   /// Kept while the user looks at other pages, until it is saved.
-  private(set) var newReel = NewReel()
+  private(set) var newReel: NewReel
   /// The same for many at once.
-  private(set) var batch = BatchForm()
-  private(set) var carousel = CarouselForm()
+  private(set) var batch: BatchForm
+  private(set) var carousel: CarouselForm
+  let site: Site?
   /// Which side of the reels page is open.
   var reelsWay = ReelsView.Way.list
   let replies: Replies
@@ -66,7 +67,7 @@ final class AppModel {
   /// Kept while its reel is on screen, even if the window is closed and opened again.
   func editor(for entry: ReelEntry, in library: Library) -> ReelEditor {
     if let openEditor, openEditor.entry.id == entry.id { return openEditor }
-    let editor = ReelEditor(entry, in: library) { [publisher] in try await publisher.recall($0, in: library, forEditing: $1) }
+    let editor = ReelEditor(entry, in: library, hasSite: site != nil) { [publisher] in try await publisher.recall($0, in: library, forEditing: $1) }
     openEditor = editor
     return editor
   }
@@ -80,11 +81,14 @@ final class AppModel {
 
   init(
     replies: Replies = Replies(), publisher: Publisher? = nil, licensing: Licensing? = nil, defaults: UserDefaults = .standard,
+    site: Site? = nil,
     open: @escaping @Sendable () async throws -> Library
   ) {
     (self.replies, self.open, self.defaults) = (replies, open, defaults)
     self.publisher = publisher ?? Publisher(replies: replies)
     self.licensing = licensing ?? Licensing()
+    let site = site ?? Site(defaults: defaults)
+    (self.site, newReel, batch, carousel) = (site, NewReel(site: site), BatchForm(site: site), CarouselForm(site: site))
   }
 
   // MARK: Setup
@@ -377,6 +381,7 @@ final class AppModel {
       self.now = now
       (problem, isStale) = (nil, false)
       remindOfStories()
+      if let site { Task { await site.follow(entries) } }
       if case .reel(let id) = screen, !entries.contains(where: { $0.id == id }) {
         leave = nil
         openEditor = nil
@@ -421,7 +426,7 @@ final class AppModel {
     }
     leave = nil
     openEditor = nil
-    if next == .newReel && newReel.isUntouched { newReel = NewReel(from: startingIdea) }  // settings may have changed
+    if next == .newReel && newReel.isUntouched { newReel = NewReel(from: startingIdea, site: site) }  // settings may have changed
     if next == .newReel && publisher.channel == nil { newReel.draft.platforms.remove(.youtube) }
     screen = next
   }
@@ -445,9 +450,9 @@ final class AppModel {
     let files = (entry.reel.isCarousel ? entry.reel.slides : [entry.reel.videoPath]).compactMap(library.media.url)
     guard let first = files.first else { return false }
     if entry.reel.isCarousel {
-      carousel = CarouselForm(opening: entry, files: files)
+      carousel = CarouselForm(opening: entry, files: files, site: site)
     } else {
-      newReel = NewReel(opening: entry, video: first)
+      newReel = NewReel(opening: entry, video: first, site: site)
       await newReel.look()
     }
     await show(entry.reel.isCarousel ? .carousel : .newReel)
@@ -460,10 +465,10 @@ final class AppModel {
     guard let library else { return true }
     if screen == .newReel, newReel.isOpened {
       guard await newReel.save(in: library, at: .now) != nil else { return false }
-      newReel = NewReel()
+      newReel = NewReel(site: site)
     } else if screen == .carousel, carousel.isOpened {
       guard await carousel.save(in: library, at: .now) != nil else { return false }
-      carousel = CarouselForm()
+      carousel = CarouselForm(site: site)
     } else {
       return true
     }
@@ -473,7 +478,7 @@ final class AppModel {
 
   func saveNewReel(thenReview: Bool) async {
     guard let library, let id = await newReel.save(in: library, at: .now) else { return }
-    newReel = NewReel()
+    newReel = NewReel(site: site)
     await load()
     if thenReview {
       for post in posts where post.reelID == id { _ = try? await library.store.apply(.submit, to: post.id, at: .now) }
@@ -497,14 +502,14 @@ final class AppModel {
     await batch.save(in: library, at: .now)
     await load()
     guard batch.isUntouched else { return }  // what could not be saved stays, with its reason
-    batch = BatchForm()
+    batch = BatchForm(site: site)
     reelsWay = .list
     await show(.reels)
   }
 
   func saveCarousel() async {
     guard let library, let id = await carousel.save(in: library, at: .now) else { return }
-    carousel = CarouselForm()
+    carousel = CarouselForm(site: site)
     await load()
     await show(.reel(id))
   }
@@ -556,6 +561,7 @@ final class AppModel {
       await show(batch.isUntouched ? .carousel : .batch)
       guard await ask(.unsavedBatch) == .discard else { return false }
     }
+    await site?.settle()
     while newReel.isSaving { try? await Task.sleep(for: .milliseconds(20)) }
     if newReel.video == nil && !newReel.isUntouched {
       return await ask(.unfinishedReel) == .discard

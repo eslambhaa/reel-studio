@@ -28,11 +28,15 @@ struct NewReelView: View {
         VStack(spacing: 16) {
           Card("الرد على الكومنتات", .reply) {
             LabeledField(
-              title: "الكلمة اللي هيكتبوها", text: $new.draft.reel.replyKeyword.orEmpty, prompt: "مثلًا: إضاءة")
-            LabeledField(
-              title: "رابط الملف اللي هيوصلهم", text: $new.linkText, prompt: "الصق الرابط من Google Drive",
-              isLatin: true)
-            Text("لو مش عايز رد تلقائي، سيب الخانتين فاضيين.").font(.plex(13)).foregroundStyle(.token(.muted))
+              title: "الكلمة اللي هيكتبوها", text: $new.draft.keyword(on: model.site), prompt: "مثلًا: إضاءة")
+            if let site = model.site {
+              SiteFileField(new: new, site: site)
+            } else {
+              LabeledField(
+                title: "رابط الملف اللي هيوصلهم", text: $new.linkText, prompt: "الصق الرابط من Google Drive",
+                isLatin: true)
+              Text("لو مش عايز رد تلقائي، سيب الخانتين فاضيين.").font(.plex(13)).foregroundStyle(.token(.muted))
+            }
             SwitchRow(
               title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول",
               isOn: $new.draft.reel.followersOnly)
@@ -48,7 +52,7 @@ struct NewReelView: View {
     } bar: {
       if new.isSaving {
         ProgressView().controlSize(.small)
-        Text("بننسخ الفيديو...")
+        Text(new.isUploading ? "بنرفع الملف على موقعك..." : "بننسخ الفيديو...")
       } else if new.isChoosing {
         ProgressView().controlSize(.small)
         Text("بنقرا الفيديو...")
