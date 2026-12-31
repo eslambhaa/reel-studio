@@ -62,8 +62,8 @@ public struct PostOrder: Encodable, Equatable, Sendable {
 /// A reel's files on their way to the service. Kept, so closing the app halfway loses nothing.
 public struct Upload: Codable, Equatable, Sendable {
   public static let piece = 2 * 1024 * 1024
-  /// Meta takes 300 MB. Less, for the free space the service has.
-  public static let largest = 250_000_000
+  /// The free service has 1 GB, a thousand pieces a day, and clears up 200 pieces of a file at most.
+  public static let largest = 400_000_000
 
   /// The names of the files at the service. Long and random: whoever has one can watch the video.
   public let video: String

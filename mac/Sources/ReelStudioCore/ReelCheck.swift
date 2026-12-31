@@ -22,7 +22,8 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
   case noVideo, tooShort
   case tooLong(Platform)
   case notVertical
-  case tooWide, tooLarge, tooHeavy, badFormat, hiddenCut, badFacebookShape
+  case tooLarge(Platform)
+  case tooWide, badFormat, hiddenCut, badFacebookShape
   case badYouTubeTitle, badYouTubeCaption
   case captionTooLong, tooManyHashtags, tooManyMentions
   case keywordWithoutLink, linkWithoutKeyword, keywordTooLong
@@ -31,19 +32,22 @@ public enum ReelProblem: Hashable, CaseIterable, Sendable {
 
   public static let allCases: [ReelProblem] =
     [.noVideo, .tooShort] + Platform.allCases.map { .tooLong($0) } + [
-      .notVertical, .tooWide, .tooLarge, .tooHeavy, .badFormat, .hiddenCut, .badFacebookShape, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
+      .notVertical, .tooWide, .tooLarge(.instagram), .tooLarge(.facebook), .badFormat, .hiddenCut, .badFacebookShape, .badYouTubeTitle, .badYouTubeCaption, .captionTooLong, .tooManyHashtags, .tooManyMentions, .keywordWithoutLink,
       .linkWithoutKeyword, .keywordTooLong, .firstCommentTooLong,
       .noPlatform, .noTime, .timePassed,
     ]
 
-  /// A wide video can go out, cropped or with bars. For a heavy one Meta names a limit and no refusal.
-  /// Everything else would be refused or useless.
-  public var blocks: Bool { self != .notVertical && self != .tooHeavy }
+  /// A wide video can go out, cropped or with bars. Everything else would be refused or useless. Instagram also names 25
+  /// megabits a second, and no refusal: the user wants no word about it.
+  public var blocks: Bool { self != .notVertical }
 
   /// The name in the shared cases.
   var name: String {
-    if case .tooLong(let platform) = self { return "tooLong:\(platform.rawValue)" }
-    return "\(self)"
+    switch self {
+    case .tooLong(let platform): "tooLong:\(platform.rawValue)"
+    case .tooLarge(let platform): "tooLarge:\(platform.rawValue)"
+    default: "\(self)"
+    }
   }
 }
 
@@ -56,14 +60,22 @@ extension Platform {
     case .tiktok: 30 * 60  // from a computer; the phone app takes an hour
     }
   }
+
+  /// In bytes. Instagram's own for what comes from an app. Facebook names none: it is what the free service has room for.
+  /// nil: it does not go through the service.
+  public var largest: Int? {
+    switch self {
+    case .instagram: 300_000_000
+    case .facebook: Upload.largest
+    case .youtube, .tiktok: nil
+    }
+  }
 }
 
 extension ReelDraft {
   public static let captionLimit = 2200
   /// Instagram's, across: 2K goes out and 4K does not.
   static let widest = 1920
-  /// Instagram's, in bits a second.
-  static let heaviest = 25_000_000.0
 
   /// At least 540 by 960, and from 16:9 to 9:16. Exports are often a few points off, so one in a hundred is let through.
   static func isForFacebook(_ video: VideoInfo) -> Bool {
@@ -80,10 +92,9 @@ extension ReelDraft {
       for platform in platforms where video.seconds > platform.longestSeconds { found.insert(.tooLong(platform)) }
       if video.width >= video.height { found.insert(.notVertical) }
       if platforms.contains(.instagram), video.width > Self.widest { found.insert(.tooWide) }
-      if platforms.contains(.instagram), Double(video.bytes) * 8 > video.seconds * Self.heaviest { found.insert(.tooHeavy) }
+      for platform in platforms { if let largest = platform.largest, video.bytes > largest { found.insert(.tooLarge(platform)) } }
       if platforms.contains(.facebook), !Self.isForFacebook(video) { found.insert(.badFacebookShape) }
       if platforms.contains(where: \.isPublishedByService) {
-        if video.bytes > Upload.largest { found.insert(.tooLarge) }
         if !video.hasGoodFormat { found.insert(.badFormat) }
         if video.hasHiddenCut { found.insert(.hiddenCut) }
       }

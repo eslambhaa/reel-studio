@@ -66,7 +66,7 @@ private func sharedCases() throws -> [Case] {
   }
 
   @Test func onlyWhatMayStillGoOutIsAWarning() {
-    #expect(ReelProblem.allCases.filter { !$0.blocks }.map(\.name) == ["notVertical", "tooHeavy"])
+    #expect(ReelProblem.allCases.filter { !$0.blocks }.map(\.name) == ["notVertical"])
   }
 
   @Test func marksInsideWordsAreNotCounted() {
