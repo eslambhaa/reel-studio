@@ -35,6 +35,9 @@ import Testing
         ("replies-news", .paper, CGSize(width: 1280, height: 820)),
         ("reply", .paper, CGSize(width: 1280, height: 900)),
         ("reply-new", .grey, CGSize(width: 1280, height: 900)),
+        ("site-link", .paper, CGSize(width: 1280, height: 900)),
+        ("site-file", .paper, CGSize(width: 1280, height: 1000)),
+        ("site-settings", .paper, CGSize(width: 1280, height: 2200)),
         ("title", .paper, CGSize(width: 520, height: 300)),
         ("approve", .paper, CGSize(width: 620, height: 560)),
         ("delete", .paper, CGSize(width: 540, height: 460)),
@@ -72,7 +75,12 @@ import Testing
       let directory = FileManager.default.temporaryDirectory.appending(path: "reelstudio-\(UUID())")
       defer { try? FileManager.default.removeItem(at: directory) }
       let licensing = name == "licence" ? Licensing(publicKey: Data(count: 32).base64EncodedString(), secrets: Self.secrets) : nil
-      let model = AppModel(replies: name.hasSuffix("-working") ? Self.working : Replies(secrets: Self.secrets), licensing: licensing) {
+      let suite = "reelstudio-\(UUID())"
+      defer { UserDefaults.discard(suite) }
+      let defaults = UserDefaults(suiteName: suite)!
+      defaults.set("files.example.com", forKey: Site.addressKey)
+      let site = name.hasPrefix("site") ? Site(defaults: defaults, secrets: Self.secrets) : nil
+      let model = AppModel(replies: name.hasSuffix("-working") ? Self.working : Replies(secrets: Self.secrets), licensing: licensing, site: site) {
         if name == "error" { throw DatabaseError.damaged }
         return try Library(directory: directory)
       }
@@ -90,6 +98,16 @@ import Testing
           model.newReel.linkText = "drive.google.com/file/d/1"
           model.newReel.draft.scheduledAt = .now.addingTimeInterval(86400)
         }
+      case "site-link", "site-file":
+        await model.show(.newReel)
+        if name == "site-file" {
+          let file = directory.appending(path: "wan-guide.pdf")
+          try (Data("%PDF-".utf8) + Data(count: 1_900_000)).write(to: file)
+          model.newReel.choose(pdf: file)
+          model.newReel.file?.file.title = "دليل Wan المجاني خطوة بخطوة"
+          model.newReel.draft.reel.replyKeyword = "wan"
+        }
+      case "site-settings": await model.show(.settings)
       case "review", "approved", "missed":
         let status: PostStatus = name == "review" ? .awaitingApproval : name == "approved" ? .scheduled : .missed
         await model.show(.reel(try #require(model.entries.first { $0.status == status }).id))

@@ -10,24 +10,27 @@ final class CarouselForm {
   private(set) var images: [URL] = []
   var draft = ReelDraft(reel: Reel(title: "", videoPath: ""), platforms: [.instagram])
   var linkText = ""
+  let site: Site?
   private(set) var failure: String?
   private(set) var isSaving = false
   /// The pictures of the carousel it was opened from again, where the app keeps them.
   @ObservationIgnored private let opened: [URL: String]
   var isOpened: Bool { !opened.isEmpty }
 
-  init(defaults: UserDefaults = .standard) {
-    opened = [:]
+  init(defaults: UserDefaults = .standard, site: Site? = nil) {
+    (opened, self.site) = ([:], site)
+    if let site { (linkText, draft.reel.answers) = (site.link, .any) }
   }
 
   /// One that is saved, to change anything in it.
-  init(opening entry: ReelEntry, files: [URL]) {
+  init(opening entry: ReelEntry, files: [URL], site: Site? = nil) {
+    self.site = site
     (draft, images) = (entry.draft, files)
     opened = Dictionary(zip(files, entry.reel.slides)) { first, _ in first }
     linkText = entry.reel.replyLink?.absoluteString ?? ""
   }
 
-  var isUntouched: Bool { images.isEmpty && draft.reel.caption.isEmpty && linkText.isEmpty && draft.scheduledAt == nil }
+  var isUntouched: Bool { images.isEmpty && draft.reel.caption.isEmpty && [site?.link ?? "", ""].contains(linkText) && draft.scheduledAt == nil }
   var canSave: Bool { Reel.slideCount.contains(images.count) && !isSaving }
 
   /// In the order they were chosen in, and no picture twice.
@@ -132,6 +135,7 @@ struct CarouselView: View {
           }
           Card("الرد على الكومنتات", .reply) {
             LabeledField(title: "الكلمة اللي هيكتبوها", text: $form.draft.reel.replyKeyword.orEmpty, prompt: "اختياري")
+              .onChange(of: form.draft.reel.replyKeyword) { if model.site != nil { form.draft.keywordChanged(from: $0, to: $1) } }
             LabeledField(title: "رابط الملف", text: $form.linkText, prompt: "اختياري", isLatin: true)
             SwitchRow(title: "الملف للمتابعين بس", detail: "اللي مش متابع هيتطلب منه يتابع الأول", isOn: $form.draft.reel.followersOnly)
             AnswersRow(answers: $form.draft.reel.answers, keyword: form.draft.reel.replyKeyword ?? "")

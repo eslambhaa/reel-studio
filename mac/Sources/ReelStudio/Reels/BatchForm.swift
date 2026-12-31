@@ -7,8 +7,9 @@ import ReelStudioCore
 final class BatchForm {
   /// In the order they go out.
   private(set) var items: [NewReel] = []
-  var shared = NewReel().draft
-  var linkText = ""
+  var shared: ReelDraft
+  var linkText: String
+  let site: Site?
   var start: Date? { didSet { kept = [:] } }
   var everyDays = 1 { didSet { kept = [:] } }
   /// The times of those that could not be saved. The ones before them are taken.
@@ -23,6 +24,11 @@ final class BatchForm {
   static let most = 30
 
   var isUntouched: Bool { items.isEmpty }
+
+  init(site: Site? = nil) {
+    let first = NewReel(site: site)
+    (shared, linkText, self.site) = (first.draft, first.linkText, site)
+  }
 
   func add(_ files: [URL], in media: MediaStore, defaults: UserDefaults = .standard) async {
     guard !isAdding else { return }
