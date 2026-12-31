@@ -147,7 +147,7 @@ private struct VideoWell: View {
   private func videoProblems(_ info: VideoInfo) -> [ReelProblem] {
     new.draft.problems(video: info, now: .now).filter { problem in
       switch problem {
-      case .tooShort, .tooLong, .notVertical, .tooWide, .tooLarge, .tooHeavy, .badFormat, .hiddenCut, .badFacebookShape: true
+      case .tooShort, .tooLong, .notVertical, .tooWide, .tooLarge, .badFormat, .hiddenCut, .badFacebookShape: true
       default: false
       }
     }
