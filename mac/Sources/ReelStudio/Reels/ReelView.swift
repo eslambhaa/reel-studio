@@ -78,7 +78,7 @@ struct ReelView: View {
           }
           Card("الرد على الكومنتات", .reply) {
             LabeledField(
-              title: "الكلمة اللي هيكتبوها", text: $editor.draft.reel.replyKeyword.orEmpty, prompt: "مثلًا: إضاءة")
+              title: "الكلمة اللي هيكتبوها", text: $editor.draft.keyword(on: model.site, hasLink: editor.draft.reel.replyLink != nil), prompt: "مثلًا: إضاءة")
             LabeledField(
               title: "رابط الملف", text: $editor.linkText, prompt: "الصق الرابط من Google Drive", isLatin: true)
             SwitchRow(

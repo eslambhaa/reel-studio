@@ -67,7 +67,7 @@ final class AppModel {
   /// Kept while its reel is on screen, even if the window is closed and opened again.
   func editor(for entry: ReelEntry, in library: Library) -> ReelEditor {
     if let openEditor, openEditor.entry.id == entry.id { return openEditor }
-    let editor = ReelEditor(entry, in: library) { [publisher] in try await publisher.recall($0, in: library, forEditing: $1) }
+    let editor = ReelEditor(entry, in: library, hasSite: site != nil) { [publisher] in try await publisher.recall($0, in: library, forEditing: $1) }
     openEditor = editor
     return editor
   }

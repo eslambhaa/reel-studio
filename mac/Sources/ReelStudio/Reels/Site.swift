@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import ReelStudioCore
+import SwiftUI
 
 /// The owner's own page of files. Only on a Mac where its address was set: everyone else sees the app without it.
 @MainActor @Observable
@@ -13,8 +14,11 @@ final class Site {
   @ObservationIgnored private let http: HTTP
   @ObservationIgnored private var isFollowing = false
 
-  init?(defaults: UserDefaults = .standard, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.http) {
-    guard let page = defaults.string(forKey: Self.addressKey).flatMap(ReplyLink.parse) else { return nil }
+  init?(defaults: UserDefaults = .standard, secrets: SecretStore = SecretStore(), http: @escaping HTTP = Web.httpWithoutRedirects) {
+    // The demo has reels of its own, and would take the real files off the page.
+    guard ProcessInfo.processInfo.environment["REELSTUDIO_DEMO"] != "1",
+      let page = defaults.string(forKey: Self.addressKey).flatMap(ReplyLink.parse)
+    else { return nil }
     (self.page, self.defaults, self.secrets, self.http) = (page, defaults, secrets, http)
   }
 
@@ -39,7 +43,7 @@ final class Site {
   /// Off the page until its reel is approved. See `follow`.
   func upload(_ picked: PickedFile, keyword: String) async throws -> URL {
     var file = picked.file
-    (file.title, file.keyword) = (file.title.trimmingCharacters(in: .whitespacesAndNewlines), String(keyword.prefix(80)))
+    (file.title, file.keyword) = (String(file.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)), String(keyword.prefix(80)))
     let link = try await files().upload(picked.data, as: file, showsAt: nil)
     shown[file.id] = ""
     return link
@@ -52,17 +56,29 @@ final class Site {
   }
 
   /// Each file shows on the page when its reel goes out, also while this Mac is off. What could not be told is told next time.
-  func follow(_ entries: [ReelEntry]) async {
+  func follow(_ entries: [ReelEntry], at now: Date = .now) async {
     guard !isFollowing else { return }
     isFollowing = true
     defer { isFollowing = false }
     let reels = Dictionary(grouping: entries) { $0.reel.replyLink.flatMap { SiteFile.id(in: $0, on: page) } ?? "" }
+    var changes: [(id: String, date: Date?, wanted: String)] = []
     for (id, told) in shown {
-      guard let mine = reels[id] else { continue }
-      let date = SiteFile.showsAt(mine.flatMap(\.posts))
+      // Its reel is gone. A file that did not show yet never will, and one that did stays.
+      if reels[id] == nil, (try? Date(told, strategy: .iso8601)).map({ $0 <= now }) ?? true { continue }
+      let date = SiteFile.showsAt((reels[id] ?? []).flatMap(\.posts))
       let wanted = date.map { $0.formatted(.iso8601) } ?? ""
-      guard wanted != told, let files = try? files(), (try? await files.show(id, at: date)) != nil else { continue }
-      shown[id] = wanted
+      if wanted != told { changes.append((id, date, wanted)) }
+    }
+    // The Keychain is asked once, and only when there is something to tell.
+    guard !changes.isEmpty, let files = try? files() else { return }
+    for change in changes {
+      do throws(SiteProblem) {
+        try await files.show(change.id, at: change.date)
+        shown[change.id] = change.wanted
+      } catch {
+        if error == .notThere { shown[change.id] = nil }  // removed on the page itself
+        if error == .badKey { return }
+      }
     }
   }
 }
@@ -88,10 +104,21 @@ struct PickedFile: Equatable {
 }
 
 extension ReelDraft {
+  var hasKeyword: Bool { !(reel.replyKeyword ?? "").allSatisfy(\.isWhitespace) }
+
   /// With the page's link already there, no word means every comment, and a word means that word.
-  mutating func keywordChanged(from old: String?, to new: String?) {
-    let (had, has) = (!(old ?? "").allSatisfy(\.isWhitespace), !(new ?? "").allSatisfy(\.isWhitespace))
-    if had != has, reel.answers == (has ? .any : .word) { reel.answers = has ? .word : .any }
+  mutating func setKeyword(_ new: String, hasLink: Bool) {
+    let had = hasKeyword
+    reel.replyKeyword = new.isEmpty ? nil : new
+    if had != hasKeyword, reel.answers == (hasKeyword ? .any : .word) { reel.answers = hasKeyword || !hasLink ? .word : .any }
+  }
+}
+
+extension Binding where Value == ReelDraft {
+  /// `site`: only its owner's word chooses what is answered. For everyone else it is only a word.
+  @MainActor func keyword(on site: Site?, hasLink: Bool = true) -> Binding<String> {
+    guard site != nil else { return self.reel.replyKeyword.orEmpty }
+    return Binding<String> { wrappedValue.reel.replyKeyword ?? "" } set: { wrappedValue.setKeyword($0, hasLink: hasLink) }
   }
 }
 
@@ -103,7 +130,7 @@ extension SiteProblem {
     case .gone: "مش قادرين نقرا الملف ده. اتأكد إنه لسه في مكانه."
     case .noKey: "اربط موقعك من الإعدادات الأول، وبعدها احفظ تاني."
     case .badKey: "موقعك رفض المفتاح. اربطه تاني من الإعدادات."
-    case .noAnswer: "الملف ما اترفعش، موقعك ما ردّش. اللي كتبته لسه هنا، جرّب تاني."
+    case .noAnswer, .notThere: "الملف ما اترفعش، موقعك ما ردّش. اللي كتبته لسه هنا، جرّب تاني."
     }
   }
 }

@@ -28,10 +28,9 @@ struct NewReelView: View {
         VStack(spacing: 16) {
           Card("الرد على الكومنتات", .reply) {
             LabeledField(
-              title: "الكلمة اللي هيكتبوها", text: $new.draft.reel.replyKeyword.orEmpty, prompt: "مثلًا: إضاءة")
+              title: "الكلمة اللي هيكتبوها", text: $new.draft.keyword(on: model.site), prompt: "مثلًا: إضاءة")
             if let site = model.site {
               SiteFileField(new: new, site: site)
-                .onChange(of: new.draft.reel.replyKeyword) { new.draft.keywordChanged(from: $0, to: $1) }
             } else {
               LabeledField(
                 title: "رابط الملف اللي هيوصلهم", text: $new.linkText, prompt: "الصق الرابط من Google Drive",

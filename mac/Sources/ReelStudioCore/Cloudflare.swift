@@ -17,6 +17,17 @@ public enum Web {
     return (data, response)
   }
 
+  /// For a key in a header of its own, which would go along to wherever a redirect points.
+  public static let httpWithoutRedirects: HTTP = { request in
+    let (data, response) = try await session.data(for: request, delegate: StaysPut())
+    guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+    return (data, response)
+  }
+
+  private final class StaysPut: NSObject, URLSessionTaskDelegate {
+    func urlSession(_: URLSession, task _: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest) async -> URLRequest? { nil }
+  }
+
   static func request(_ method: String, _ url: URL, headers: [String: String], json: (any Encodable)? = nil) throws
     -> URLRequest
   {

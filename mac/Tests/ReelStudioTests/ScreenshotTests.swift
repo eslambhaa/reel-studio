@@ -103,7 +103,7 @@ import Testing
         if name == "site-file" {
           let file = directory.appending(path: "wan-guide.pdf")
           try (Data("%PDF-".utf8) + Data(count: 1_900_000)).write(to: file)
-          model.newReel.choose(pdf: file)
+          await model.newReel.choose(pdf: file)
           model.newReel.file?.file.title = "دليل Wan المجاني خطوة بخطوة"
           model.newReel.draft.reel.replyKeyword = "wan"
         }

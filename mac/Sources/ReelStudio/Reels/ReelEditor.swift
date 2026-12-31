@@ -18,9 +18,15 @@ final class ReelEditor {
       guard linkText != oldValue, !isShowing else { return }
       if isLocked || isFrozen { return show(entry) }
       if let link = ReplyLink.parse(linkText) {
+        var draft = draft
+        if hasSite, draft.reel.replyLink == nil, !draft.hasKeyword { draft.reel.answers = .any }
         draft.reel.replyLink = link
+        self.draft = draft
       } else if linkIsEmpty {
+        var draft = draft
+        if hasSite { draft.reel.answers = .word }  // nothing to answer with
         draft.reel.replyLink = nil
+        self.draft = draft
       }
     }
   }
@@ -32,6 +38,8 @@ final class ReelEditor {
   private(set) var isWorking = false
 
   let library: Library
+  /// The owner's page is set on this Mac. See `Site`.
+  private let hasSite: Bool
   /// Takes an approved reel back from the service, only to change it or for good. Nothing here changes before it returns.
   private let recall: (ReelEntry, _ forEditing: Bool) async throws -> Void
   @ObservationIgnored private var saving: Task<Bool, Never>?
@@ -40,8 +48,8 @@ final class ReelEditor {
   /// From the press of a button to its result: what is typed in between would not be what was approved.
   @ObservationIgnored private var isFrozen = false
 
-  init(_ entry: ReelEntry, in library: Library, recall: @escaping (ReelEntry, _ forEditing: Bool) async throws -> Void = { _, _ in }) {
-    (self.entry, self.library, self.recall) = (entry, library, recall)
+  init(_ entry: ReelEntry, in library: Library, hasSite: Bool = false, recall: @escaping (ReelEntry, _ forEditing: Bool) async throws -> Void = { _, _ in }) {
+    (self.entry, self.library, self.hasSite, self.recall) = (entry, library, hasSite, recall)
     draft = entry.draft
     linkText = entry.reel.replyLink?.absoluteString ?? ""
   }

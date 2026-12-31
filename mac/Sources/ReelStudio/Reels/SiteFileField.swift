@@ -15,10 +15,17 @@ struct SiteFileField: View {
     .contentShape(.rect)
     .dropDestination(for: URL.self) { files, _ in
       guard let file = files.first(where: \.isFileURL) else { return false }
-      new.choose(pdf: file)
+      Task { await new.choose(pdf: file) }
       return true
     } isTargeted: { isTargeted = $0 }
     .focusMark(isTargeted, radius: 18)
+    // A field with the cursor in it takes the drop itself, and writes where the file is.
+    .onChange(of: new.linkText) { _, text in
+      let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard path.lowercased().hasSuffix(".pdf"), let file = path.hasPrefix("/") ? URL(filePath: path) : URL(string: path), file.isFileURL else { return }
+      new.linkText = site.link
+      Task { await new.choose(pdf: file) }
+    }
   }
 
   @ViewBuilder private var link: some View {
@@ -67,7 +74,7 @@ struct SiteFileField: View {
   }
 
   private func pick() {
-    Task { if let file = await FilePanel.pick([.pdf]).first { new.choose(pdf: file) } }
+    Task { if let file = await FilePanel.pick([.pdf]).first { await new.choose(pdf: file) } }
   }
 }
 

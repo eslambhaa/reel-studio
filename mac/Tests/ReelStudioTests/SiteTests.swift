@@ -36,13 +36,13 @@ import Testing
       let new = NewReel(site: site)
       #expect(new.linkText == "https://files.example.com" && new.draft.reel.answers == .any && new.isUntouched)
       #expect(BatchForm(site: site).linkText == site.link && CarouselForm(site: site).isUntouched)
-      new.choose(pdf: pdf)
+      await new.choose(pdf: pdf)
       #expect(new.file?.name == "wan.pdf" && !new.isUntouched)
       let id = new.file?.file.id
       new.file?.file.title = "اسم"
-      new.choose(pdf: pdf)
+      await new.choose(pdf: pdf)
       #expect(new.file?.file.title == "اسم" && new.file?.file.id != id)
-      new.choose(pdf: folder.appending(path: "nothing.pdf"))
+      await new.choose(pdf: folder.appending(path: "nothing.pdf"))
       #expect(new.file != nil && new.failure == SiteProblem.gone.text, "a bad file does not take the good one away")
     }
   }
@@ -50,16 +50,37 @@ import Testing
   @Test func aWordChoosesWhatIsAnswered() {
     var draft = ReelDraft(reel: Reel(title: "", videoPath: ""), platforms: [])
     draft.reel.answers = .any
-    draft.keywordChanged(from: nil, to: "w")
-    #expect(draft.reel.answers == .word)
+    draft.setKeyword("w", hasLink: true)
+    #expect(draft.reel.answers == .word && draft.reel.replyKeyword == "w")
     draft.reel.answers = .similar
-    draft.keywordChanged(from: "w", to: "wa")
-    #expect(draft.reel.answers == .similar)
-    draft.keywordChanged(from: "wa", to: nil)
-    #expect(draft.reel.answers == .similar, "chosen by hand")
+    draft.setKeyword("wa", hasLink: true)
+    draft.setKeyword("", hasLink: true)
+    #expect(draft.reel.answers == .similar && draft.reel.replyKeyword == nil, "chosen by hand")
+    draft.setKeyword("w", hasLink: true)
     draft.reel.answers = .word
-    draft.keywordChanged(from: "wa", to: " ")
+    draft.setKeyword(" ", hasLink: true)
     #expect(draft.reel.answers == .any)
+    draft.setKeyword("w", hasLink: false)
+    draft.setKeyword("", hasLink: false)
+    #expect(draft.reel.answers == .word, "no link and no word: no reply")
+  }
+
+  /// The page where a saved reel is reviewed. No video is needed for this.
+  @Test func theReviewPageFollowsTheWordToo() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = try Library(directory: folder)
+    let reel = Reel(title: "x", videoPath: "v.mp4", replyLink: URL(string: "https://files.example.com"))
+    let entry = try await library.store.save(ReelDraft(reel: reel, platforms: [.instagram]), at: .now)
+    for hasSite in [true, false] {
+      let editor = ReelEditor(entry, in: library, hasSite: hasSite)
+      editor.draft.reel.answers = .any
+      editor.linkText = ""
+      #expect(editor.draft.reel.replyLink == nil && editor.draft.reel.answers == (hasSite ? .word : .any))
+      editor.draft.reel.answers = .word
+      editor.linkText = "files.example.com"
+      #expect(editor.draft.reel.replyLink != nil && editor.draft.reel.answers == (hasSite ? .any : .word))
+      _ = await editor.finishSaving()
+    }
   }
 
   @Test func theKeyIsKeptOnlyWhenThePageTakesIt() async throws {
@@ -95,11 +116,31 @@ import Testing
       await site.follow([entry(.awaitingApproval)])
       #expect(await told().last?.contains("9999-12-31") == true, "taken back")
       await site.follow([])
-      #expect(await told().count == 2, "the reel is gone, its file is left alone")
+      #expect(await told().count == 2)
+      // Its reel is deleted before its time, and then after it.
+      await site.follow([entry(.scheduled)])
+      let due = Date(timeIntervalSince1970: 1_800_000_000)
+      await site.follow([], at: due.addingTimeInterval(-60))
+      let gone = await told()
+      #expect(gone.count == 4 && gone.last?.contains("9999-12-31") == true)
+      await site.follow([entry(.scheduled)])
+      await site.follow([], at: due)
+      #expect(await told().count == 5, "it was out: its file stays")
       // One that was put there from elsewhere.
       reel.replyLink = URL(string: "https://files.example.com/f/fwanfree2k026.pdf")
-      await site.follow([entry(.scheduled)])
-      #expect(await told().count == 2)
+      await site.follow([entry(.awaitingApproval)], at: due)
+      #expect(await told().count == 5)
+    }
+  }
+
+  @Test func aFileRemovedOnThePageIsForgotten() async throws {
+    try await with({ call, _ in call.method == "PATCH" ? .json("", 404) : .json(#"{"ok":true}"#) }) { site, server, pdf in
+      try await site.connect("k")
+      var reel = Reel(title: "", videoPath: "")
+      reel.replyLink = try await site.upload(PickedFile(pdf, title: "x"), keyword: "")
+      let post = Post(reelID: reel.id, platform: .instagram, status: .scheduled, scheduledAt: .now, approvedAt: nil)
+      for _ in 1...2 { await site.follow(ReelEntry.group([reel], [post])) }
+      #expect(await server.calls.count { $0.method == "PATCH" } == 1)
     }
   }
 }
@@ -121,7 +162,7 @@ import Testing
         await new.choose(video, in: library.media)
         let pdf = directory.appending(path: "wan.pdf")
         try Data("%PDF-1.4".utf8).write(to: pdf)
-        new.choose(pdf: pdf)
+        await new.choose(pdf: pdf)
         let id = try #require(new.file?.file.id)
         #expect(await new.save(in: library, at: now) == nil && new.failure == SiteProblem.noAnswer.text && new.file != nil)
         #expect(try await library.store.reels().isEmpty)

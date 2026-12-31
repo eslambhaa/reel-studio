@@ -50,15 +50,19 @@ final class NewReel {
   func look() async { if let video { info = try? await MediaStore.info(of: video) } }
 
   var isUntouched: Bool {
-    video == nil && file == nil && [site?.link ?? "", ""].contains(linkText) && (draft.reel.replyKeyword ?? "").isEmpty && draft.scheduledAt == nil
+    video == nil && file == nil && linkText == (site?.link ?? "") && (draft.reel.replyKeyword ?? "").isEmpty && draft.scheduledAt == nil
   }
 
-  func choose(pdf: URL) {
-    do throws(SiteProblem) {
-      let new = try PickedFile(pdf, title: file?.file.title ?? draft.reel.title)
-      if file == nil { file = new } else { file = file?.replaced(by: new) }
-      failure = nil
-    } catch { failure = error.text }
+  func choose(pdf: URL) async {
+    guard !isSaving else { return }
+    let title = draft.reel.title
+    // Not on the main thread: iCloud may have to bring it first.
+    let read = await Task.detached { Result { () throws(SiteProblem) in try PickedFile(pdf, title: title) } }.value
+    guard !isSaving else { return }
+    switch read {
+    case .success(let new): (file, failure) = (file?.replaced(by: new) ?? new, nil)
+    case .failure(let problem): failure = problem.text
+    }
   }
 
   /// `file` may be the user's own file or one that `MediaStore.stage` copied from a drop.

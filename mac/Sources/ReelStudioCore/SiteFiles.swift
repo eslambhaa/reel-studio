@@ -1,6 +1,6 @@
 import Foundation
 
-public enum SiteProblem: Error, Equatable { case notPDF, tooLarge, gone, noKey, badKey, noAnswer }
+public enum SiteProblem: Error, Equatable { case notPDF, tooLarge, gone, noKey, badKey, notThere, noAnswer }
 
 /// One PDF on the owner's own page of files.
 public struct SiteFile: Sendable, Equatable {
@@ -40,7 +40,10 @@ public struct SiteFile: Sendable, Equatable {
     posts.compactMap { post in
       switch post.status {
       case .published: post.delivery.publishedAt ?? post.scheduledAt
-      case .scheduled, .publishing: post.scheduledAt
+      // TikTok's is posted by hand, whenever that is.
+      case .scheduled: post.platform == .tiktok ? nil : post.scheduledAt
+      // Sent, and most likely out.
+      case .publishing, .unknown: post.scheduledAt
       default: nil
       }
     }.min()
@@ -53,7 +56,7 @@ public struct SiteFiles: Sendable {
   let key: String
   let http: HTTP
 
-  public init(page: URL, key: String, http: @escaping HTTP = Web.http) { (self.page, self.key, self.http) = (page, key, http) }
+  public init(page: URL, key: String, http: @escaping HTTP = Web.httpWithoutRedirects) { (self.page, self.key, self.http) = (page, key, http) }
 
   public func check() async throws(SiteProblem) { try await call("GET", "site-files") }
 
@@ -83,6 +86,7 @@ public struct SiteFiles: Sendable {
     struct Answer: Decodable { let ok: Bool }
     guard let (data, response) = try? await http(request) else { throw .noAnswer }
     guard response.statusCode != 403 else { throw .badKey }
+    guard response.statusCode != 404 else { throw .notThere }
     guard response.statusCode == 200, (try? JSONDecoder().decode(Answer.self, from: data))?.ok == true else { throw .noAnswer }
   }
 }

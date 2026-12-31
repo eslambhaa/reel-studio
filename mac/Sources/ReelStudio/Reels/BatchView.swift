@@ -28,8 +28,7 @@ struct BatchView: View {
             }
             Card("مشترك بينهم", .edit) {
               LabeledField(title: "الكابشن", text: $form.shared.reel.caption, prompt: "ممكن تسيبه فاضي وتكتب لكل ريل لوحده بعدين", lines: 4)
-              LabeledField(title: "كلمة الرد", text: $form.shared.reel.replyKeyword.orEmpty, prompt: "اختياري")
-                .onChange(of: form.shared.reel.replyKeyword) { if model.site != nil { form.shared.keywordChanged(from: $0, to: $1) } }
+              LabeledField(title: "كلمة الرد", text: $form.shared.keyword(on: model.site), prompt: "اختياري")
               LabeledField(title: "رابط الملف", text: $form.linkText, prompt: "اختياري", isLatin: true)
               if !(form.shared.reel.replyKeyword ?? "").isEmpty || form.shared.reel.answersAll || !form.linkText.isEmpty {
                 AnswersRow(answers: $form.shared.reel.answers, keyword: form.shared.reel.replyKeyword ?? "")

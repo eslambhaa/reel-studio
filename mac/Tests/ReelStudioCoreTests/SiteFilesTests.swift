@@ -67,14 +67,16 @@ import Testing
   @Test func theFileShowsWithItsReel() {
     let (early, late) = (Date(timeIntervalSince1970: 1000), Date(timeIntervalSince1970: 2000))
     let id = UUID()
-    func post(_ status: PostStatus, _ at: Date?, out: Date? = nil) -> Post {
-      var post = Post(reelID: id, platform: .instagram, status: status, scheduledAt: at, approvedAt: nil)
+    func post(_ status: PostStatus, _ at: Date?, out: Date? = nil, on platform: Platform = .instagram) -> Post {
+      var post = Post(reelID: id, platform: platform, status: status, scheduledAt: at, approvedAt: nil)
       post.delivery.publishedAt = out
       return post
     }
     #expect(SiteFile.showsAt([post(.awaitingApproval, early)]) == nil)
     #expect(SiteFile.showsAt([post(.scheduled, late), post(.scheduled, early)]) == early)
     #expect(SiteFile.showsAt([post(.published, late, out: early)]) == early)
+    #expect(SiteFile.showsAt([post(.unknown, early)]) == early)
+    #expect(SiteFile.showsAt([post(.scheduled, early, on: .tiktok), post(.scheduled, late)]) == late)
     #expect(SiteFile.showsAt([post(.failed, early)]) == nil)
   }
 }
